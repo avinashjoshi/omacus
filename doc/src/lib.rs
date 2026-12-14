@@ -264,31 +264,35 @@ impl Library {
         let Some((_, page)) = self.find_page(page_id) else {
             return false;
         };
-        let pending = self.read_conflicts(&page);
-        let Some((_, ours, other)) = pending.iter().find(|(id, _, _)| id == line_id) else {
+        let mut pending = self.read_conflicts(&page);
+        let Some(at) = pending.iter().position(|(id, _, _)| id == line_id) else {
             return false;
         };
-        let chosen = if theirs { other.clone() } else { ours.clone() };
+        let (_, ours, other) = pending.remove(at);
+        let chosen = if theirs { &other } else { &ours };
         if line_id == "body" || self.bool_at(&page, "sealed") {
             let _ = self.doc.put(&page, "body", chosen.as_str());
             let _ = self.doc.put(&page, "sealed", true);
-        } else if let Some(lines) = self.child(&page, "lines") {
-            let n = self.doc.length(&lines);
-            for i in 0..n {
-                let Some((_, line)) = self.doc.get(&lines, i).ok().flatten() else {
-                    continue;
-                };
-                if self.str_at(&line, "id").as_deref() == Some(line_id) {
-                    let _ = self.doc.put(&line, "text", chosen.as_str());
-                    break;
-                }
+        } else {
+            let Some(lines) = self.child(&page, "lines") else {
+                return false;
+            };
+            let mut matches = self
+                .doc
+                .list_range(&lines, ..)
+                .map(|item| item.id())
+                .filter(|line| {
+                    self.str_at(line, "id").as_deref() == Some(line_id)
+                        && self.all_str(line, "text").contains(&ours)
+                });
+            let Some(line) = matches.next() else {
+                return false;
+            };
+            if matches.next().is_some() || self.doc.put(&line, "text", chosen.as_str()).is_err() {
+                return false;
             }
         }
-        let rest: Vec<_> = pending
-            .into_iter()
-            .filter(|(id, _, _)| id != line_id)
-            .collect();
-        self.write_conflicts(&page, &rest);
+        self.write_conflicts(&page, &pending);
         self.doc.commit();
         true
     }
@@ -586,27 +590,30 @@ impl Library {
                 Piece::Keep { line, text } => (line, text, None),
                 Piece::Conflict { line, ours, theirs } => (line, ours, Some(theirs)),
             };
-            let minted;
-            let id = if let Some(line) = line {
+            let (object, id) = if let Some(line) = line {
                 if line.text != *text {
                     let _ = self.doc.put(&line.exid, "text", text.as_str());
                     self.doc.commit();
                 }
-                &line.id
+                if theirs.is_none() {
+                    continue;
+                }
+                (line.exid.clone(), line.id.clone())
             } else {
-                minted = self.mint();
+                let id = self.mint();
                 let Ok(ex) = self.doc.insert_object(&list, at, ObjType::Map) else {
                     continue;
                 };
-                let _ = self.doc.put(&ex, "id", minted.as_str());
+                let _ = self.doc.put(&ex, "id", id.as_str());
                 let _ = self.doc.put(&ex, "text", text.as_str());
                 self.doc.commit();
-                &minted
+                (ex, id)
             };
             if let Some(theirs) = theirs {
-                conflicts.push((id.clone(), text.clone(), theirs.clone()));
+                conflicts.push((object, id, text.clone(), theirs.clone()));
             }
         }
+        let conflicts = self.bind_line_conflicts(&list, conflicts, Vec::new());
         self.write_conflicts(&page, &conflicts);
         self.doc.commit();
         conflicts
@@ -618,6 +625,49 @@ impl Library {
                 theirs,
             })
             .collect()
+    }
+
+    fn bind_line_conflicts(
+        &mut self,
+        list: &automerge::ObjId,
+        found: Vec<(automerge::ObjId, String, String, String)>,
+        mut pending: Vec<(String, String, String)>,
+    ) -> Vec<(String, String, String)> {
+        if found.is_empty() {
+            return pending;
+        }
+        let mut used = HashSet::new();
+        let mut repeated = HashSet::new();
+        for item in self.doc.list_range(list, ..) {
+            if let Some(id) = self.str_at(&item.id(), "id")
+                && !used.insert(id.clone())
+            {
+                repeated.insert(id);
+            }
+        }
+        used.extend(pending.iter().map(|(id, _, _)| id.clone()));
+        let known = pending.len();
+        for (line, mut id, ours, theirs) in found {
+            if repeated.contains(&id)
+                && let Some(fresh) = (0..=used.len())
+                    .map(|_| self.mint())
+                    .find(|key| used.insert(key.clone()))
+                && self.doc.put(&line, "id", fresh.as_str()).is_ok()
+            {
+                if let Some(old) = pending[..known]
+                    .iter_mut()
+                    .find(|(key, a, b)| key == &id && a == &ours && b == &theirs)
+                {
+                    old.0 = fresh;
+                    continue;
+                }
+                id = fresh;
+            }
+            if !pending[..known].iter().any(|(key, _, _)| key == &id) {
+                pending.push((id, ours, theirs));
+            }
+        }
+        pending
     }
 
     fn harvest_conflicts(&mut self) {
@@ -645,16 +695,11 @@ impl Library {
                 let all = self.all_str(&line, "text");
                 if all.len() > 1 {
                     let lid = self.str_at(&line, "id").unwrap_or_else(|| format!("c{i}"));
-                    found.push((lid, all[0].clone(), all[1].clone()));
+                    found.push((line, lid, all[0].clone(), all[1].clone()));
                 }
             }
             if !found.is_empty() {
-                let mut pending = self.read_conflicts(&page);
-                for item in found {
-                    if !pending.iter().any(|(id, _, _)| id == &item.0) {
-                        pending.push(item);
-                    }
-                }
+                let pending = self.bind_line_conflicts(&lines, found, self.read_conflicts(&page));
                 self.write_conflicts(&page, &pending);
             }
         }
@@ -1622,12 +1667,7 @@ mod tests {
 
     #[test]
     fn saving_concurrent_appends_keeps_both_objects_even_with_the_same_line_id() {
-        let (bytes, _) = device("Trip");
-        let mut a = Library::load(&bytes).unwrap();
-        let mut b = Library::load(&bytes).unwrap();
-        a.reconcile("trip", "Trip\nferry", None);
-        b.reconcile("trip", "Trip\nhotel", None);
-        let mut merged = a.union(b);
+        let mut merged = concurrent_appends();
         let (_, page) = merged.find_page("trip").unwrap();
         let list = merged.child(&page, "lines").unwrap();
         let lines = merged.line_refs(&list);
@@ -1643,6 +1683,94 @@ mod tests {
         merged.reconcile("trip", &kept, None);
         assert_eq!(merged.snapshot("trip").unwrap(), kept);
         assert_eq!(merged.line_refs(&list)[1].exid, lines[2].exid);
+    }
+
+    fn concurrent_appends() -> Library {
+        let (bytes, _) = device("Trip");
+        let mut a = Library::load(&bytes).unwrap();
+        let mut b = Library::load(&bytes).unwrap();
+        a.reconcile("trip", "Trip\nferry", None);
+        b.reconcile("trip", "Trip\nhotel", None);
+        a.union(b)
+    }
+
+    #[test]
+    fn picking_the_second_concurrent_append_keeps_the_first_even_after_reload() {
+        let mut lib = concurrent_appends();
+        let before = lib.base_lines("trip");
+        let first = &before[1].text;
+        let bytes = lib.save();
+        for local in ["milk", first] {
+            let mut lib = Library::load(&bytes).unwrap();
+            let ours = format!("Trip\n{first}\n{local}");
+            let theirs = format!("Trip\n{first}\ntea");
+            let conflicts = lib.reconcile("trip", &ours, Some(&theirs));
+            assert_eq!(conflicts.len(), 1);
+            assert_eq!(lib.snapshot("trip").unwrap(), ours);
+            let saved = lib.save();
+            for other in [false, true] {
+                let mut opened = Library::load(&saved).unwrap();
+                assert_eq!(opened.conflicts(), conflicts);
+                assert!(opened.pick("trip", &conflicts[0].line_id, other));
+                let opened = Library::load(&opened.save()).unwrap();
+                assert_eq!(
+                    opened.snapshot("trip").unwrap(),
+                    if other { &theirs } else { &ours }.as_str()
+                );
+                assert!(opened.conflicts().is_empty());
+                let after = opened.base_lines("trip");
+                assert_eq!(after[1], before[1]);
+                assert_eq!(after[2].exid, before[2].exid);
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_conflict_with_a_shared_id_uses_the_text_not_the_first_row() {
+        let mut lib = concurrent_appends();
+        let (_, page) = lib.find_page("trip").unwrap();
+        let before = lib.base_lines("trip");
+        let id = &before[2].id;
+        lib.write_conflicts(&page, &[(id.clone(), before[2].text.clone(), "tea".into())]);
+        let mut reopened = Library::load(&lib.save()).unwrap();
+        assert!(reopened.pick("trip", id, true));
+        assert_eq!(
+            reopened.snapshot("trip").unwrap(),
+            format!("Trip\n{}\ntea", before[1].text)
+        );
+
+        lib.doc
+            .put(&before[1].exid, "text", before[2].text.as_str())
+            .unwrap();
+        let mut ambiguous = Library::load(&lib.save()).unwrap();
+        let heads = ambiguous.heads();
+        assert!(!ambiguous.pick("trip", id, true));
+        assert_eq!(ambiguous.heads(), heads);
+        assert_eq!(ambiguous.conflicts(), lib.conflicts());
+    }
+
+    #[test]
+    fn concurrent_edits_to_both_appends_get_independent_choices() {
+        let bytes = concurrent_appends().save();
+        let mut a = Library::load(&bytes).unwrap();
+        let mut b = Library::load(&bytes).unwrap();
+        a.reconcile("trip", "Trip\ntin 3\njar 5", None);
+        b.reconcile("trip", "Trip\ntin 7\njar 9", None);
+        let mut merged = a.union(b);
+        let conflicts = merged.conflicts();
+        assert_eq!(conflicts.len(), 2);
+        assert_ne!(conflicts[0].line_id, conflicts[1].line_id);
+        let mut lib = Library::load(&merged.save()).unwrap();
+        let first = lib.base_lines("trip")[1].clone();
+        assert!(lib.pick("trip", &conflicts[1].line_id, true));
+        assert_eq!(lib.base_lines("trip")[1], first);
+        assert_eq!(lib.conflicts(), conflicts[..1]);
+        assert!(lib.pick("trip", &conflicts[0].line_id, false));
+        assert_eq!(
+            lib.snapshot("trip").unwrap(),
+            format!("Trip\n{}\n{}", conflicts[0].ours, conflicts[1].theirs)
+        );
+        assert!(lib.conflicts().is_empty());
     }
 
     #[test]
