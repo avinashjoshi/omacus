@@ -6256,7 +6256,9 @@ async function start() {
       setSyncPlaces,
     });
   }
-  if (matchMedia("(min-width: 761px)").matches && typeOnOpen()) view.focus();
+  if (matchMedia("(min-width: 761px)").matches && typeOnOpen() && document.activeElement === document.body) {
+    view.focus();
+  }
 }
 
 start().catch((e) => {
