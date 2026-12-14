@@ -9,6 +9,7 @@
 
 import init, { Calc } from "./pkg/omacus_web.js";
 
+const EARLY_SLICE_MS = 16;
 const SLICE_MS = 50;
 
 let calc;
@@ -30,6 +31,7 @@ self.onmessage = (e) => {
     started?.then(() => calc.setRates(m.rates));
   } else if (m.type === "sheet") {
     latest = m;
+    latest.slices = 0;
   } else if (m.type === "copy") {
     copies.push(m);
   }
@@ -66,11 +68,12 @@ async function run() {
         }
       } else {
         const job = latest;
-        const pages = JSON.stringify(job.pages || []);
+        const budget = job.pages || job.slices >= 2 ? SLICE_MS : EARLY_SLICE_MS;
+        job.slices++;
         const out = JSON.parse(
           job.pages
-            ? calc.evaluateSheetForWith(job.sheet, job.handle || "", job.text, pages, SLICE_MS)
-            : calc.evaluateSheetFor(job.sheet, job.text, SLICE_MS),
+            ? calc.evaluateSheetForWith(job.sheet, job.handle || "", job.text, JSON.stringify(job.pages), budget)
+            : calc.evaluateSheetFor(job.sheet, job.text, budget),
         );
         if (out.done && latest === job) latest = null;
         self.postMessage({

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Quicker answers on the web**
+
+Answers appear sooner as you type, and editing a long page keeps the lines above and below the screen intact. On a phone, use the row above the keyboard to move between lines, copy an answer, or tap Done to read.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**

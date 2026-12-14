@@ -345,6 +345,13 @@ The page fills the sheet. Focusing it shows the caret, not a ring, a shadow, or 
 Do: keep the accent focus ring on buttons, menus, sidebar rows, and fields. Keep `img.cm-widgetBuffer` inline, so a short line holds its answer beside the text.
 Don't: outline the editor, or restyle the empty-page hint. It stays secondary text.
 
+### Current line on a phone
+
+With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column.
+
+Do: keep the caret in view, disable the arrows at the ends, and copy the complete answer even when the label is shortened.
+Don't: offer a stale answer, cover the last line, or show the row while reading, searching, or using a hardware keyboard alone.
+
 ### Empty states
 
 An empty page shows `empty_sheet_hint`: where pages are, and Ctrl+B / Ctrl+J. Secondary text, wrapped, left aligned with the editor. Don't add an illustration, and don't say "sheet".
