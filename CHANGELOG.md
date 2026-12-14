@@ -6,6 +6,10 @@
 
 Long pages scroll more smoothly while Omacus looks up values under the pointer. Press Ctrl+F (Command+F on Mac) to find a word, then choose Edit match to select it on the page.
 
+**Faster answers as you type**
+
+Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**
