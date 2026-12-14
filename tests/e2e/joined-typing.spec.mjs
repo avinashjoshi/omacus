@@ -6,21 +6,17 @@
 // the way a browser does the first time. Joining used to replace the set's
 // theme with that default. A line from the desktop used to send the web
 // cursor to the top of the page and drop the letters typed meanwhile.
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { BOX, LIVE, startBox, mint, startDriver, secretFile, joinWith } from "./joined-driver.mjs";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 import { includeExistingPages } from "./sync-setup.mjs";
 
 // OMACUS_LIVE_SYNC names a real sync server. The run then uses that server,
 // the built web app at OMACUS_LIVE_APP, and the invite code in the file
 // OMACUS_LIVE_ACCESS. Each run starts one new set there.
-const LIVE = process.env.OMACUS_LIVE_SYNC || "";
-const BOX = LIVE || "http://127.0.0.1:8798";
 const APP = process.env.OMACUS_LIVE_APP || "/app/";
-const BIN = process.env.OMACUS_BIN || "target/debug/omacus";
-const ROOT = "/tmp/omacus-joined-typing";
 
 test.skip(!process.env.OMACUS_JOINED, "joined proof needs the desktop binary");
 test.skip(({ browserName }) => browserName !== "chromium", "joined proof runs in chromium");
@@ -30,26 +26,6 @@ test.use({
   actionTimeout: 20000,
   launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"] },
 });
-
-function startBox() {
-  const child = spawn(process.execPath, ["--import", "./relay/worker/register-cf.mjs", "tests/e2e/relay-box.mjs"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("sync box did not start")), 8000);
-    child.stdout.on("data", (buf) => {
-      if (String(buf).includes("ready")) {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`sync box exited ${code}`));
-    });
-  });
-  return { child, ready };
-}
 
 async function handle(route) {
   const request = route.request();
@@ -87,62 +63,6 @@ async function arm(context) {
   if (!LIVE) await context.route("**/v1/**", handle);
 }
 
-function secretFile(path, text) {
-  writeFileSync(path, text.endsWith("\n") ? text : `${text}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
-}
-
-async function mint() {
-  const minted = await fetch(BOX + "/v1/admin/codes", {
-    method: "POST",
-    headers: { authorization: "Bearer admin-test-key-value", "content-type": "application/json" },
-    body: JSON.stringify({ uses: 8, label: "Harbor", expires: "2099-01-01" }),
-  });
-  if (!minted.ok) throw new Error(`access code ${minted.status}`);
-  return (await minted.json()).code;
-}
-
-function startDriver(dir, env) {
-  const child = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      OMACUS_E2E_SYNC: "1",
-      OMACUS_E2E_DIR: dir,
-      OMACUS_DATA_DIR: dir,
-      OMACUS_SYNC_URL: BOX,
-      OMACUS_NO_UPDATE_CHECK: "1",
-      RUST_LOG: "",
-      ...env,
-    },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const pending = [];
-  const waiters = [];
-  const rl = createInterface({ input: child.stdout });
-  rl.on("line", (line) => {
-    if (!line.startsWith("{")) return;
-    if (waiters.length) waiters.shift()(line);
-    else pending.push(line);
-  });
-  return {
-    child,
-    send(cmd, ms = 60000) {
-      child.stdin.write(`${cmd}\n`);
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`driver timed out on ${cmd.split(" ")[0]}`)), ms);
-        const take = (line) => {
-          clearTimeout(timer);
-          const msg = JSON.parse(line);
-          if (!msg.ok) reject(new Error(`${msg.cmd || cmd} ${msg.error || "sync failed"}`));
-          else resolve(msg);
-        };
-        if (pending.length) take(pending.shift());
-        else waiters.push(take);
-      });
-    },
-  };
-}
-
 async function sideState(page) {
   return page.evaluate(() => ({
     rows: [...document.querySelectorAll("[data-sheets] .side-row .side-name span")].map((node) => node.textContent.trim()),
@@ -150,15 +70,6 @@ async function sideState(page) {
     trash: [...document.querySelectorAll("[data-deleted] .deleted-rows button:not(.deleted-empty)")].map((node) => node.textContent.trim()),
     chip: document.querySelector(".sync-chip")?.innerText?.replace(/\s+/g, " ").trim() || "",
   }));
-}
-
-async function joinWith(page, code, name) {
-  await page.getByRole("button", { name: "Turn on sync" }).first().click();
-  await page.getByRole("button", { name: "Set up sync" }).click();
-  await page.getByRole("button", { name: "My pages already sync on another device" }).click();
-  await page.getByRole("textbox", { name: "Name this phone or computer" }).fill(name);
-  await page.locator("[data-join-code]").fill(code);
-  await page.getByRole("button", { name: "Join", exact: true }).click();
 }
 
 async function settings(page) {
@@ -188,8 +99,7 @@ async function openPage(page, title) {
 
 test("desktop and web keep each other's lines while both type", async ({ browser }) => {
   test.setTimeout(300000);
-  rmSync(ROOT, { recursive: true, force: true });
-  mkdirSync(ROOT, { recursive: true });
+  const ROOT = mkdtempSync(`${tmpdir()}/omacus-joined-typing-`);
   const children = [];
   if (!LIVE) {
     const box = startBox();
@@ -343,12 +253,15 @@ test("desktop and web keep each other's lines while both type", async ({ browser
     await page.locator("[data-deleted] .deleted-head").click();
     await page.locator("[data-deleted] .deleted-rows button", { hasText: "Kettle" }).click();
     await page.locator("[data-action='restore-trash']").click();
+    await expect(page.locator('.side-row[data-id="kettle"]')).toBeVisible();
+    await expect(page.locator('[data-deleted] .deleted-rows button', { hasText: "Kettle" })).toHaveCount(0);
     await expect
       .poll(async () => {
         await driver.send("sync");
         return (await driver.send("status")).detail.pages.some((row) => row.startsWith("kettle:"));
       }, { timeout: 15000 })
       .toBe(true);
+    expect((await deskText(driver, "kettle")).trim()).toBe("# Kettle\nsteam 5");
 
     // Emptying Recently deleted sends a permanent removal, even when an older
     // copy of the trash is folded in again by the other device.
@@ -371,7 +284,9 @@ test("desktop and web keep each other's lines while both type", async ({ browser
     }));
     await driver.send(`overlay ${ROOT}/stale-trash.json`, 40000);
     expect((await driver.send("sync")).detail.present.trash.some((row) => row.id === "kettle")).toBe(false);
-    await expect(deleted).toBeHidden();
+    await expect(deleted.locator(".deleted-head")).toHaveText("Recently deleted");
+    await expect(deleted.locator(".deleted-rows")).toBeHidden();
+    await expect(deleted.locator(".deleted-rows button")).toHaveCount(0);
 
     // A setting changed on either side reaches the other.
     await page.locator("[data-setting=theme]").evaluate((node) => {
@@ -455,5 +370,6 @@ test("desktop and web keep each other's lines while both type", async ({ browser
     await context.close();
   } finally {
     for (const child of children) child.kill();
+    rmSync(ROOT, { recursive: true, force: true });
   }
 });

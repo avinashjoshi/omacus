@@ -18,6 +18,7 @@ const LEGACY = {
   selfId: "sync-self-id",
   names: "sync-names",
   membership: "sync-membership",
+  tombstones: "sync-tombstones",
 };
 
 function text(value) {
@@ -40,6 +41,8 @@ export function normalizeVault(raw) {
     selfId: text(row.selfId),
     names: text(row.names || "[]"),
     membership: text(row.membership || "[]"),
+    tombstones: text(row.tombstones || "[]"),
+    pendingPages: text(row.pendingPages || "[]"),
   };
 }
 
@@ -62,10 +65,11 @@ export function vaultFromLegacy(get) {
     selfId: get(LEGACY.selfId) || "",
     names: get(LEGACY.names) || "[]",
     membership: get(LEGACY.membership) || "[]",
+    tombstones: get(LEGACY.tombstones) || "[]",
   });
 }
 
-function parseBook(raw) {
+function parseBook(raw, get) {
   if (!raw) return null;
   try {
     const value = JSON.parse(raw);
@@ -73,6 +77,13 @@ function parseBook(raw) {
     if (!rows) return null;
     const vaults = rows.map(normalizeVault);
     const active = text(value && value.active).trim().toLowerCase();
+    const open = activeVault({ active, vaults });
+    if (open && rows[vaults.indexOf(open)]?.tombstones == null) {
+      const account = text(get(LEGACY.account)).trim().toLowerCase();
+      if (account === open.account || (!account && rows.length === 1)) {
+        open.tombstones = text(get(LEGACY.tombstones) || "[]");
+      }
+    }
     return { active, vaults };
   } catch {
     return null;
@@ -81,7 +92,7 @@ function parseBook(raw) {
 
 // A saved list wins. The older single slot is copied in once, then left alone.
 export function loadVaultBook(get) {
-  const parsed = parseBook(get(VAULTS_KEY));
+  const parsed = parseBook(get(VAULTS_KEY), get);
   if (parsed) return { active: parsed.active, vaults: parsed.vaults, migrated: false };
   const one = vaultFromLegacy(get);
   if (!one) return { active: "", vaults: [], migrated: false };
@@ -123,7 +134,6 @@ export function legacyMirror(vault) {
     };
   }
   const set = {
-    [LEGACY.revision]: vault.revision || "0",
     [LEGACY.slots]: vault.slots || "[]",
     [LEGACY.base]: vault.base || "[]",
     [LEGACY.name]: vault.name || "My pages",
@@ -133,6 +143,7 @@ export function legacyMirror(vault) {
     [LEGACY.selfId]: vault.selfId || "",
     [LEGACY.names]: vault.names || "[]",
     [LEGACY.membership]: vault.membership || "[]",
+    [LEGACY.tombstones]: vault.tombstones || "[]",
   };
   if (vault.deviceFile) set[LEGACY.deviceFile] = vault.deviceFile;
   else remove.push(LEGACY.deviceFile);
@@ -140,5 +151,35 @@ export function legacyMirror(vault) {
   else remove.push(LEGACY.account);
   if (vault.paused) set[LEGACY.paused] = "1";
   else remove.push(LEGACY.paused);
+  set[LEGACY.revision] = vault.revision || "0";
   return { set, remove };
+}
+
+export function vaultStore(api) {
+  let book = loadVaultBook(api.storeGet);
+  let writes = Promise.resolve();
+  const current = () => activeVault(book);
+
+  function write(patch) {
+    const job = writes.then(async () => {
+      const previous = current();
+      const same = !patch.account || patch.account === previous?.account;
+      const vault = normalizeVault({ ...(same ? previous : null), ...patch });
+      if (!book.migrated && previous && Object.keys(vault).every((key) => previous[key] === vault[key])) return;
+      const next = upsertVault(book, vault);
+      if (await api.storeSet(VAULTS_KEY, bookJson(next)) === false) throw new Error("The sync copy could not be saved.");
+      book = next;
+      const mirror = legacyMirror(vault);
+      for (const key of mirror.remove) {
+        if (api.storeGet(key) != null) await api.storeRemove?.(key);
+      }
+      for (const [key, value] of Object.entries(mirror.set)) {
+        if (api.storeGet(key) !== value && await api.storeSet(key, value) === false) break;
+      }
+    });
+    writes = job.catch(() => {});
+    return job;
+  }
+
+  return { current, write, migrated: book.migrated };
 }

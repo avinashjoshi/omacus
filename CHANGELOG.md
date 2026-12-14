@@ -6,6 +6,10 @@
 
 Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
 
+**Keep edits moving between your devices**
+
+Reopen Omacus after working offline and your changes still sync, including pages you deleted or restored. If two devices change the same line, you can choose which copy to keep.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**

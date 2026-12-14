@@ -516,6 +516,215 @@ fn start_relay() -> (String, String) {
     (format!("http://127.0.0.1:{port}"), code)
 }
 
+fn linked_pair(dir: &Path, origin: &str, code: &str) -> (Session, Session) {
+    let mut desk = Session::open(dir.join("desk"), origin);
+    desk.begin_setup();
+    desk.choose_first();
+    desk.set_access(code);
+    desk.continue_access().unwrap();
+    let words = desk.words_grid().unwrap().clone();
+    desk.set_wrote(true);
+    desk.go_check();
+    for (i, n) in desk.asks().into_iter().enumerate() {
+        desk.pick(i, &words[usize::from(n - 1)]);
+    }
+    let (doc, pages) = library(&[("trip", "Trip\ntrain 8"), ("map", "Map\nroute 3")]);
+    desk.adopt(LocalPages {
+        doc,
+        pages,
+        ..LocalPages::default()
+    });
+    desk.confirm().unwrap();
+    desk.bring().unwrap();
+    desk.start_invite().unwrap();
+    let mut phone = Session::open(dir.join("phone"), origin);
+    phone.submit_join(desk.invite_code()).unwrap();
+    desk.poll_requests().unwrap();
+    desk.open_approve();
+    assert_eq!(desk.numbers(), phone.numbers());
+    assert_eq!(desk.four_words(), phone.four_words());
+    desk.approve().unwrap();
+    phone.poll().unwrap();
+    phone.accept_match().unwrap();
+    desk.done();
+    phone.done();
+    for client in [&mut desk, &mut phone] {
+        client.sync_now().unwrap();
+        if client.is_dirty() {
+            client.sync_now().unwrap();
+        }
+    }
+    desk.sync_now().unwrap();
+    (desk, phone)
+}
+
+#[test]
+fn a_restarted_reader_can_write_the_page_it_pulled() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut desk, mut phone) = linked_pair(dir.path(), &origin, &code);
+    phone.note_edit("trip", "Trip\ntrain 9");
+    phone.sync_now().unwrap();
+    desk.sync_now().unwrap();
+    assert_eq!(desk.page_text("trip"), Some("Trip\ntrain 9"));
+    drop(desk);
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    desk.note_edit("trip", "Trip\ntrain 10");
+    desk.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    assert_eq!(phone.page_text("trip"), Some("Trip\ntrain 10"));
+    desk.note_edit("trip", "Trip\ntrain 11");
+    phone.note_edit("trip", "Trip\ntrain 12");
+    phone.sync_now().unwrap();
+    desk.sync_now().unwrap();
+    let library = omacus_doc::Library::load(&desk.library_bytes()).unwrap();
+    let choices = library.conflicts();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].ours, "train 11");
+    assert_eq!(choices[0].theirs, "train 12");
+}
+
+#[test]
+fn a_failed_key_checkpoint_does_not_acknowledge_a_pull() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut desk, mut phone) = linked_pair(dir.path(), &origin, &code);
+    let book = dir.path().join("desk/sync/book.json");
+    let before = fs::read(&book).unwrap();
+    phone.note_edit("trip", "Trip\nboat 2");
+    phone.sync_now().unwrap();
+    desk.fail_next_key_write();
+    assert!(desk.sync_now().is_err());
+    assert_eq!(fs::read(&book).unwrap(), before);
+    drop(desk);
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    desk.sync_now().unwrap();
+    assert_eq!(desk.page_text("trip"), Some("Trip\nboat 2"));
+    desk.note_edit("trip", "Trip\nboat 3");
+    desk.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    assert_eq!(phone.page_text("trip"), Some("Trip\nboat 3"));
+}
+
+#[test]
+fn quitting_after_approval_does_not_skip_a_failed_key_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut desk, _phone) = linked_pair(dir.path(), &origin, &code);
+    desk.start_invite().unwrap();
+    let mut guest = Session::open(dir.path().join("guest"), &origin);
+    guest.submit_join(desk.invite_code()).unwrap();
+    desk.poll_requests().unwrap();
+    desk.open_approve();
+    desk.fail_next_key_write();
+    assert!(desk.approve().is_err());
+    assert!(desk.approval_waiting());
+    drop(desk);
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    assert!(desk.claim_retry_save());
+    desk.run_work(super::session::Work::SaveKey);
+    desk.sync_now().unwrap();
+    assert_eq!(desk.devices().len(), 3);
+    guest.poll().unwrap();
+    guest.accept_match().unwrap();
+    assert_eq!(guest.page_text("map"), Some("Map\nroute 3"));
+}
+
+#[test]
+fn only_the_computer_showing_the_invite_can_approve_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut desk, mut phone) = linked_pair(dir.path(), &origin, &code);
+    phone.start_invite().unwrap();
+    let mut guest = Session::open(dir.path().join("guest"), &origin);
+    guest.submit_join(phone.invite_code()).unwrap();
+    desk.poll_requests().unwrap();
+    assert!(!desk.has_pending());
+    phone.poll_requests().unwrap();
+    assert!(phone.has_pending());
+    phone.open_approve();
+    assert_eq!(guest.numbers(), phone.numbers());
+    assert_eq!(guest.four_words(), phone.four_words());
+    phone.deny().unwrap();
+    assert!(guest.poll().is_err());
+    assert!(guest.page_text("trip").is_none());
+}
+
+#[test]
+fn window_changes_survive_the_background_session_and_a_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut worker, mut phone) = linked_pair(dir.path(), &origin, &code);
+    let mut window = worker.display_shell(&super::session::Work::Poll);
+    window.set_in_set("scratch", false);
+    window.delete_page("map");
+    phone.note_edit("trip", "Trip\ntrain 9");
+    phone.sync_now().unwrap();
+    worker.sync_now().unwrap();
+    window.resume(worker);
+    assert_eq!(window.page_text("trip"), Some("Trip\ntrain 9"));
+    window.note_edit("scratch", "Scratch\ntea 3");
+    assert!(!window.in_set("scratch"));
+    window.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    assert_eq!(phone.page_text("map"), None);
+    assert_eq!(phone.page_text("scratch"), None);
+    let mut shell = window.display_shell(&super::session::Work::Poll);
+    shell.set_in_set("local", false);
+    fs::write(dir.path().join("desk/pages/local.txt"), "Local\nbus 5").unwrap();
+    shell.restore_page("map", "Map\nroute 5");
+    drop(shell);
+    drop(window);
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    assert!(desk.is_dirty());
+    assert!(!desk.in_set("local"));
+    desk.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    assert_eq!(phone.page_text("map"), Some("Map\nroute 5"));
+    assert_eq!(phone.page_text("local"), None);
+    assert_eq!(desk.page_text("local"), Some("Local\nbus 5"));
+}
+
+#[test]
+fn offline_edits_and_deletes_survive_relaunch_and_another_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (mut desk, mut phone) = linked_pair(dir.path(), &origin, &code);
+    desk.set_origin("http://127.0.0.1:1");
+    desk.note_edit("trip", "Trip\ntrain 8\nlunch 6");
+    desk.delete_page("map");
+    desk.set_in_set("scratch", false);
+    desk.note_edit("scratch", "Scratch\ntea 3");
+    assert!(desk.sync_now().unwrap_err().starts_with("Offline"));
+    drop(desk);
+    phone.note_edit("trip", "Trip\ntrain 8\nsnack 2");
+    phone.sync_now().unwrap();
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    assert!(desk.is_dirty());
+    assert!(!desk.in_set("scratch"));
+    desk.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    let text = phone.page_text("trip").unwrap();
+    assert!(
+        text.contains("lunch 6") && text.contains("snack 2"),
+        "{text}"
+    );
+    assert_eq!(desk.page_text("trip"), Some(text));
+    assert_eq!(phone.page_text("scratch"), None);
+    assert_eq!(desk.page_text("scratch"), Some("Scratch\ntea 3"));
+    assert_eq!(desk.page_text("map"), None);
+    assert_eq!(phone.page_text("map"), None);
+    assert!(!dir.path().join("desk/sync/outbox.bin").exists());
+    desk.restore_page("map", "Map\nroute 4");
+    drop(desk);
+    phone.note_edit("trip", &format!("{text}\ntaxi 7"));
+    phone.sync_now().unwrap();
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    desk.sync_now().unwrap();
+    phone.sync_now().unwrap();
+    assert_eq!(phone.page_text("map"), Some("Map\nroute 4"));
+}
+
 #[test]
 fn a_half_finished_sync_offers_setup_and_keeps_pages() {
     let dir = scratch("half");

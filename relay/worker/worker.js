@@ -344,14 +344,13 @@ export class Mailboxes extends DurableObject {
       const value = url.searchParams.get(key);
       if (value) headers.set(`x-omacus-${key}`, value);
     }
-    let mailbox;
-    try { mailbox = await this.load(account); }
-    catch { return json(404, { message: ERR.Unknown[1] }); }
-    const auth = await authorize("GET", path, "", headers, mailbox.record, this.now(), mailbox);
-    if (auth && auth.clock) return json(ERR.Clock[0], { message: ERR.Clock[1] });
-    if (!auth || auth.busy) return json(auth && auth.busy ? 429 : 404, { message: (auth && auth.busy ? ERR.Busy : ERR.Unknown)[1] });
-    await this.save(account, mailbox);
-    const rev = Number.isInteger(mailbox.revision) ? mailbox.revision : 0;
+    const rev = await this.change(account, async (mailbox) => {
+      const auth = await authorize("GET", path, "", headers, mailbox.record, this.now(), mailbox);
+      if (auth?.clock) fail("Clock");
+      if (auth?.busy) fail("Busy");
+      if (!auth) fail("Unknown");
+      return Number.isInteger(mailbox.revision) ? mailbox.revision : 0;
+    });
     const payload = JSON.stringify({ rev });
     if (typeof WebSocketPair === "function" && this.ctx && typeof this.ctx.acceptWebSocket === "function") {
       const pair = new WebSocketPair();
@@ -422,10 +421,6 @@ export class Mailboxes extends DurableObject {
       return json(status, { message });
     }
   }
-  async load(account) {
-    return (await this.store.get("m:" + account)) || fail("Unknown");
-  }
-  async save(account, m) { await this.store.put("m:" + account, m); }
   // A put and an approval can overlap on a slow phone. One transaction keeps
   // both changes; the last write must not roll the saved pages back.
   async change(account, update) {

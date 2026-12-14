@@ -21,8 +21,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MARK: &[u8] = b"OMACUS-LOCAL/1\n";
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 const SERVICE: &str = "omacus-sync";
+#[cfg(all(target_os = "macos", test))]
+const SERVICE: &str = "omacus-sync.ci-reopen";
 #[cfg(target_os = "macos")]
 const ACCOUNT: &str = "device";
 
@@ -500,12 +502,17 @@ fn keychain_write_options(protected: bool) -> security_framework::passwords::Pas
 #[cfg_attr(test, allow(dead_code))]
 #[cfg(target_os = "macos")]
 fn keychain_put(plain: &[u8]) -> Result<(), String> {
-    use security_framework::passwords::set_generic_password_options;
-    let _ = keychain_delete();
+    use security_framework::passwords::{generic_password, set_generic_password_options};
+    for protected in [true, false] {
+        if let Ok(mut previous) = generic_password(keychain_query(protected)) {
+            zeroize::Zeroize::zeroize(&mut previous);
+            return set_generic_password_options(plain, keychain_query(protected))
+                .map_err(|e| e.to_string());
+        }
+    }
     if set_generic_password_options(plain, keychain_write_options(true)).is_ok() {
         return Ok(());
     }
-    let _ = keychain_delete();
     set_generic_password_options(plain, keychain_write_options(false)).map_err(|e| e.to_string())
 }
 
@@ -1608,6 +1615,21 @@ object path \"/org/freedesktop/secrets/prompt/u1\"
         remove(&dir).unwrap();
         assert!(!has_pass_file(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_ci_reopens_an_updated_device_checkpoint() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        assert_ne!(SERVICE, "omacus-sync");
+        keychain_put(b"first synthetic checkpoint").unwrap();
+        assert_eq!(keychain_get().unwrap(), b"first synthetic checkpoint");
+        keychain_put(b"second synthetic checkpoint").unwrap();
+        assert_eq!(keychain_get().unwrap(), b"second synthetic checkpoint");
+        let _ = keychain_delete();
+        assert!(keychain_get().is_err());
     }
 
     #[cfg(target_os = "macos")]

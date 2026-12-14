@@ -2,7 +2,12 @@
 // Two phones that each edit offline both keep their lines: the one that was
 // offline merges when its pages differ from the last synced copy.
 import { readFileSync } from "node:fs";
-import { approvalCard, beginSave, chipLabel, dedupeWelcome, declinedCovers, finishSave, followWaits, keepUnlessTombstone, leaveMessage, liveDeliveryMs, noteLocalEdit, NOTICE_PULL_MS, noticeWait, openedLabel, POLL_SOON_MS, noteTombstone, pagesDiffer, pagesLeftBehind, pagesOnlyHere, pollWait, removalSentence, setMark, showTurnOnSync } from "../site/app/sync-save.mjs";
+import {
+  approvalCard, beginSave, chipLabel, dedupeWelcome, declinedCovers, finishSave, followWaits,
+  keepUnlessTombstone, leaveMessage, liveDeliveryMs, mergeTombstones, noteLocalEdit, NOTICE_PULL_MS,
+  noticeWait, openedLabel, POLL_SOON_MS, noteTombstone, pagesDiffer, pagesLeftBehind, pagesOnlyHere,
+  pollWait, publishedSlots, removalSentence, setMark, showTurnOnSync,
+} from "../site/app/sync-save.mjs";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -11,6 +16,7 @@ function assert(cond, message) {
 // A joining device has the set's settings in the copy it is installing. A
 // background pull beside that install wrote this device's own over them.
 assert(followWaits("join-confirm") === true, "a pull ran beside the first copy of a join");
+assert(followWaits("pages-here") === true, "a pull ran before the choice to bring local pages into sync");
 assert(followWaits("join") === true, "a pull ran while a join was waiting");
 assert(followWaits("recover") === true, "a pull ran beside recovery");
 assert(followWaits("linked") === false, "a linked device stopped following");
@@ -51,6 +57,20 @@ noteLocalEdit(earlier);
 const again = beginSave(earlier);
 finishSave(earlier, again);
 assert(earlier.dirty === false, "the edit that started the save was left unsaved");
+
+const sealed = {
+  objects: [{ id: "trip" }],
+  slots: JSON.stringify([{ objectId: "trip", serverRev: 3 }, { objectId: "pantry", serverRev: 8 }]),
+};
+const slots = JSON.parse(publishedSlots(sealed, { objects: [{ id: "trip", revision: 4 }] }));
+assert(slots[0].serverRev === 4 && slots[1].serverRev === 8, "the checkpoint dropped changed or unchanged slot revisions");
+let refused = false;
+try {
+  publishedSlots(sealed, { objects: [] });
+} catch {
+  refused = true;
+}
+assert(refused, "a missing object acknowledgement was checkpointed");
 
 const synced = [["trip", "ferry = 40\n"]];
 const phoneA = [["trip", "ferry = 40\nbread $2\n"]];
@@ -119,6 +139,16 @@ assert(removalSentence(3).includes("3 pages") && removalSentence(3).includes("ke
 const tombs = noteTombstone([], "pantry");
 assert(tombs.length === 1 && tombs[0].id === "pantry" && tombs[0].rev === 1, "a delete was not recorded");
 assert(noteTombstone(tombs, "pantry")[0].rev === 2, "deleting again did not advance the record");
+const pending = new Set(["pantry"]);
+const activeDelete = mergeTombstones(tombs, [], desktop, pending, desktop);
+assert(activeDelete.length === 1, "a pending delete was undone by the other device's old copy");
+assert(keepUnlessTombstone(phone, desktop, activeDelete).pages.length === 1, "an offline delete was reimported from the other device");
+assert(keepUnlessTombstone(phone, desktop, activeDelete).removed.includes("pantry"), "the deleted page was left in the incoming document");
+assert(mergeTombstones(tombs, [], desktop, pending, [["pantry", "bread\n"]]).length === 0, "an offline delete discarded a newer edit to the same page");
+assert(mergeTombstones(tombs, [], desktop, new Set()).length === 0, "a restore did not supersede an acknowledged delete");
+assert(mergeTombstones([], tombs, phone, pending).length === 0, "a pending restore was undone by the other device's delete");
+assert(mergeTombstones([], tombs, phone, new Set())[0].rev === 1, "a signed delete was lost when the page was already absent");
+assert(mergeTombstones(tombs, [{ id: "pantry", rev: 4 }], phone, pending)[0].rev === 4, "concurrent deletes rewound the signed revision");
 const remoteKept = [["kept", "ferry = 40\n"]];
 const localBoth = [["kept", "ferry = 40\n"], ["pantry", "oats\n"]];
 const onlyHere = pagesOnlyHere(localBoth, remoteKept);
@@ -144,6 +174,11 @@ assert(pollWait({ soon: true }) === 800, "a focus pull waited for the idle delay
 assert(pollWait({}) === 2000, "a quiet tab with no socket waited half a minute");
 assert(pollWait({ live: true }) === 30000, "a live socket still polled every couple of seconds");
 assert(pollWait({ hidden: true }) === 60000, "a hidden tab polled as if it were visible");
+assert(pollWait({ hidden: true, dirty: true }) === 400, "backgrounding postponed an edit");
+assert(pollWait({ offline: true, dirty: true }) === 30000, "the offline client kept hammering the mailbox");
+assert(pollWait({ failures: 1, dirty: true, live: true }) === 2000, "a failed save hid behind a live socket");
+assert(pollWait({ failures: 2, dirty: true }) === 4000, "a repeated failure did not back off");
+assert(pollWait({ failures: 9, dirty: true }) === 30000, "backoff grew without a bound");
 assert(liveDeliveryMs() === 400, "a desktop edit was not scheduled inside half a second");
 assert(approvalCard([{ id: "pantry", state: "pending", created: 1_000 }], "pantry", 2_000, 1_000, 5 * 60 * 1000) === "open", "a fresh approval closed");
 assert(approvalCard([], "pantry", 2_000, 1_000, 5 * 60 * 1000) === "expired", "a missing approval stayed open");

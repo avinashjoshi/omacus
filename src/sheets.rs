@@ -2928,7 +2928,7 @@ fn fresh_folder_name(nodes: &[Node]) -> String {
 /// Write to a temporary file, flush it to disk, then rename it over the original,
 /// so a crash or power cut leaves either the old file or the new one. The temporary
 /// name is unique, so two Omacus windows never write the same one.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);

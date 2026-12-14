@@ -42,6 +42,11 @@ pub fn e2e_drive() -> i32 {
         };
         let result = match cmd {
             "setup" => setup(&mut session, &dir),
+            "unlock" if session.screen == Screen::PassEnter => read_secret("OMACUS_E2E_PASS_FILE")
+                .and_then(|password| {
+                    *session.pass_buf() = password;
+                    session.submit_pass().map(|()| status(&session))
+                }),
             "invite" => invite(&mut session),
             "join" => join(&mut session),
             "approve" => approve(&mut session),

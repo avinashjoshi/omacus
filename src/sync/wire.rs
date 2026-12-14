@@ -14,6 +14,7 @@ pub struct Reply {
 
 pub struct Client {
     origin: String,
+    #[cfg(test)]
     pub sent: Vec<String>,
 }
 
@@ -21,6 +22,7 @@ impl Client {
     pub fn new(origin: &str) -> Self {
         Self {
             origin: origin.trim_end_matches('/').to_string(),
+            #[cfg(test)]
             sent: Vec::new(),
         }
     }
@@ -68,6 +70,7 @@ impl Client {
             .as_ref()
             .map(|value| value.to_string())
             .unwrap_or_default();
+        #[cfg(test)]
         if !text.is_empty() {
             self.sent.push(text.clone());
         }

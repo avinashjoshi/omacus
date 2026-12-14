@@ -2,7 +2,7 @@
 // same Content-Security-Policy app.omacus.com sends. sw.js can change generation
 // so a waiting update can be checked without publishing.
 
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { connect as connectNet } from "node:net";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
@@ -56,6 +56,18 @@ const server = createServer((req, res) => {
       return;
     }
     const url = new URL(req.url, "http://127.0.0.1");
+    if (process.env.OMACUS_JOINED && url.pathname.startsWith("/v1/")) {
+      const relay = request({
+        host: "127.0.0.1", port: 8798, method: req.method,
+        path: url.pathname + url.search, headers: req.headers,
+      }, (reply) => {
+        res.writeHead(reply.statusCode, reply.headers);
+        reply.pipe(res);
+      });
+      relay.on("error", () => res.destroy());
+      req.pipe(relay);
+      return;
+    }
     let path = decodeURIComponent(url.pathname);
     if (path.endsWith("/")) path += "index.html";
     const file = normalize(join(site, path));
