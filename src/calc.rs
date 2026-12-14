@@ -1,6 +1,6 @@
 //! Calculation off the window's thread. A worker owns its own engine and each
-//! sheet's last calculation, so an edit redoes only the lines from the first one
-//! that changed, and the window never waits on math (`100000!` can take its full
+//! sheet's last calculation, so edits resume near the first changed line
+//! and the window never waits on math (`100000!` can take its full
 //! time limit while typing carries on). Answers come back every SLICE as they're
 //! worked out, so a long, slow sheet fills in from the top even while it's edited.
 
@@ -56,8 +56,7 @@ impl Calculator {
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let mut sheets: HashMap<String, Sheet> = HashMap::new();
-                let mut book_fp = 0u64;
-                let mut book = None;
+                let mut book = xref::Cache::default();
                 while let Ok(mut job) = inbox.recv() {
                     // Only the newest text matters.
                     while let Ok(next) = inbox.try_recv() {
@@ -66,17 +65,13 @@ impl Calculator {
                     if sheets.len() > KEEP && !sheets.contains_key(&job.sheet) {
                         sheets.clear();
                     }
-                    let fp = xref::fingerprint(&job.pages);
-                    if book.as_ref().is_none_or(|_| book_fp != fp) {
-                        book = Some(xref::resolve(&engine, &job.pages));
-                        book_fp = fp;
-                    }
                     let sheet = sheets.entry(job.sheet.clone()).or_default();
-                    let guard = xref::install_for(book.as_ref().unwrap(), &job.handle);
+                    let _guard = book.install_for(&engine, &job.handle, &job.text, &job.pages);
                     loop {
                         let newer = || newest.load(Ordering::Relaxed) != job.id;
                         let until = Instant::now() + SLICE;
-                        let stop = || newer() || Instant::now() > until;
+                        let started = std::cell::Cell::new(false);
+                        let stop = || newer() || (started.replace(true) && Instant::now() > until);
                         let results = engine.eval_sheet_until(&job.text, sheet, stop);
                         if results.is_none() && newer() {
                             break;
@@ -96,7 +91,6 @@ impl Calculator {
                             break;
                         }
                     }
-                    drop(guard);
                 }
             })
             .expect("start the calculation thread");
@@ -119,7 +113,11 @@ impl Calculator {
             sheet: sheet.to_string(),
             handle: handle.to_string(),
             text: text.to_string(),
-            pages: pages.to_vec(),
+            pages: if text.contains('@') {
+                pages.to_vec()
+            } else {
+                Vec::new()
+            },
         });
     }
 
@@ -148,6 +146,21 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30), "no answers");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn linked_answers_follow_new_rates_even_when_the_pages_did_not_change() {
+        let rates = Rates::fixed(&[("USD", 1.), ("EUR", 0.9)]);
+        let calc = Calculator::new(Engine::new(rates.clone()), || {});
+        let pages = [
+            Page::new("trip", "Trip", "cost = $10 in EUR"),
+            Page::new("plan", "Plan", "@trip.cost * 2"),
+        ];
+        calc.request_with("s", "plan", &pages[1].text, &pages);
+        assert_eq!(wait(&calc).results[0].display, "18 EUR");
+        rates.set([("USD".into(), 1.), ("EUR".into(), 0.8)].into());
+        calc.request_with("s", "plan", &pages[1].text, &pages);
+        assert_eq!(wait(&calc).results[0].display, "16 EUR");
     }
 
     #[test]
