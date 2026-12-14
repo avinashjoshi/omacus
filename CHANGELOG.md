@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Faster imports and saves for long pages**
+Omacus spends less time opening a long page for the first time and saving edits as you type. Lines added on two devices also stay separate when you save again.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**

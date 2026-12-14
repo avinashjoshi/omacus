@@ -50,18 +50,25 @@ pub struct FolderSeed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceLine {
+    index: usize,
+    exid: automerge::ObjId,
     id: String,
     text: String,
 }
 
+#[cfg(test)]
+thread_local! {
+    static LINE_REFS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Piece {
+enum Piece<'a> {
     Keep {
-        id: Option<String>,
+        line: Option<&'a SourceLine>,
         text: String,
     },
     Conflict {
-        id: Option<String>,
+        line: Option<&'a SourceLine>,
         ours: String,
         theirs: String,
     },
@@ -523,24 +530,30 @@ impl Library {
         let Some(lines) = self.child(&page, "lines") else {
             return Vec::new();
         };
-        let n = self.doc.length(&lines);
+        self.line_refs(&lines)
+    }
+
+    fn line_refs(&self, list: &automerge::ObjId) -> Vec<SourceLine> {
+        let n = self.doc.length(list);
+        #[cfg(test)]
+        LINE_REFS_READ.set(LINE_REFS_READ.get() + n);
         let mut out = Vec::with_capacity(n);
-        for i in 0..n {
-            let Some((_, line)) = self.doc.get(&lines, i).ok().flatten() else {
-                continue;
-            };
-            let Some(id) = self.str_at(&line, "id") else {
+        for item in self.doc.list_range(list, ..) {
+            let exid = item.id();
+            let Some(id) = self.str_at(&exid, "id") else {
                 continue;
             };
             out.push(SourceLine {
+                index: item.index,
+                text: self.str_at(&exid, "text").unwrap_or_default(),
+                exid,
                 id,
-                text: self.str_at(&line, "text").unwrap_or_default(),
             });
         }
         out
     }
 
-    fn install(&mut self, page_id: &str, pieces: &[Piece]) -> Vec<LineConflict> {
+    fn install(&mut self, page_id: &str, pieces: &[Piece<'_>]) -> Vec<LineConflict> {
         let page = self.ensure_page(page_id);
         let _ = self.doc.put(&page, "sealed", false);
         let _ = self.doc.delete(&page, "body");
@@ -552,76 +565,48 @@ impl Library {
                 .unwrap_or_else(|_| self.child(&page, "lines").unwrap_or(ROOT))
         };
         self.doc.commit();
-        let mut have = self.line_refs(&list);
-        let keep: HashSet<String> = pieces.iter().filter_map(piece_id).collect();
-        let drop_at: Vec<usize> = have
+        let mut retained = pieces
             .iter()
-            .enumerate()
-            .filter(|(_, line)| !keep.contains(&line.id))
-            .map(|(i, _)| i)
-            .collect();
-        for idx in drop_at.into_iter().rev() {
-            let _ = self.doc.delete(&list, idx);
+            .rev()
+            .filter_map(|piece| match piece {
+                Piece::Keep { line, .. } | Piece::Conflict { line, .. } => line.map(|l| l.index),
+            })
+            .peekable();
+        for index in (0..self.doc.length(&list)).rev() {
+            if retained.next_if_eq(&index).is_none() {
+                let _ = self.doc.delete(&list, index);
+            }
         }
+        debug_assert!(retained.next().is_none());
         self.doc.commit();
-        have = self.line_refs(&list);
 
         let mut conflicts = Vec::new();
-        let mut at = 0usize;
-        for piece in pieces {
-            let (id_opt, text, theirs) = match piece {
-                Piece::Keep { id, text } => (id.clone(), text.clone(), None),
-                Piece::Conflict { id, ours, theirs } => {
-                    (id.clone(), ours.clone(), Some(theirs.clone()))
-                }
+        for (at, piece) in pieces.iter().enumerate() {
+            let (line, text, theirs) = match piece {
+                Piece::Keep { line, text } => (line, text, None),
+                Piece::Conflict { line, ours, theirs } => (line, ours, Some(theirs)),
             };
-            let id = if let Some(id) = id_opt.clone() {
-                if have.iter().any(|line| line.id == id) {
-                    id
-                } else {
-                    self.mint()
-                }
-            } else {
-                self.mint()
-            };
-            if let Some(pos) = have.iter().position(|line| line.id == id) {
-                if pos != at {
-                    let _ = self.doc.delete(&list, pos);
+            let minted;
+            let id = if let Some(line) = line {
+                if line.text != *text {
+                    let _ = self.doc.put(&line.exid, "text", text.as_str());
                     self.doc.commit();
-                    let ex = self
-                        .doc
-                        .insert_object(&list, at, ObjType::Map)
-                        .unwrap_or(ROOT);
-                    let _ = self.doc.put(&ex, "id", id.as_str());
-                    let _ = self.doc.put(&ex, "text", text.as_str());
-                } else if have[pos].text != text {
-                    let _ = self.doc.put(&have[pos].exid, "text", text.as_str());
                 }
+                &line.id
             } else {
-                let ex = self
-                    .doc
-                    .insert_object(&list, at, ObjType::Map)
-                    .unwrap_or(ROOT);
-                let _ = self.doc.put(&ex, "id", id.as_str());
+                minted = self.mint();
+                let Ok(ex) = self.doc.insert_object(&list, at, ObjType::Map) else {
+                    continue;
+                };
+                let _ = self.doc.put(&ex, "id", minted.as_str());
                 let _ = self.doc.put(&ex, "text", text.as_str());
-            }
-            self.doc.commit();
-            have = self.line_refs(&list);
+                self.doc.commit();
+                &minted
+            };
             if let Some(theirs) = theirs {
-                conflicts.push((id, text, theirs));
+                conflicts.push((id.clone(), text.clone(), theirs.clone()));
             }
-            at += 1;
         }
-        let mut guard = self.doc.length(&list);
-        while at < self.doc.length(&list) && guard > 0 {
-            guard -= 1;
-            let last = self.doc.length(&list) - 1;
-            if self.doc.delete(&list, last).is_err() {
-                break;
-            }
-            self.doc.commit();
-        }
-        let page = self.ensure_page(page_id);
         self.write_conflicts(&page, &conflicts);
         self.doc.commit();
         conflicts
@@ -633,25 +618,6 @@ impl Library {
                 theirs,
             })
             .collect()
-    }
-
-    fn line_refs(&self, list: &automerge::ObjId) -> Vec<LineRef> {
-        let n = self.doc.length(list);
-        let mut out = Vec::with_capacity(n);
-        for i in 0..n {
-            let Some((_, exid)) = self.doc.get(list, i).ok().flatten() else {
-                continue;
-            };
-            let Some(id) = self.str_at(&exid, "id") else {
-                continue;
-            };
-            out.push(LineRef {
-                id,
-                text: self.str_at(&exid, "text").unwrap_or_default(),
-                exid,
-            });
-        }
-        out
     }
 
     fn harvest_conflicts(&mut self) {
@@ -1179,18 +1145,6 @@ fn union_many(texts: &[&str]) -> String {
     combined
 }
 
-struct LineRef {
-    id: String,
-    text: String,
-    exid: automerge::ObjId,
-}
-
-fn piece_id(piece: &Piece) -> Option<String> {
-    match piece {
-        Piece::Keep { id, .. } | Piece::Conflict { id, .. } => id.clone(),
-    }
-}
-
 fn is_sealed(text: &str) -> bool {
     text.starts_with(LOCK_PREFIX)
 }
@@ -1227,7 +1181,7 @@ fn union_lines(ours: &str, theirs: &str) -> String {
     text
 }
 
-fn merge_pieces(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<Piece> {
+fn merge_pieces<'a>(base: &'a [SourceLine], ours: &[String], theirs: &[String]) -> Vec<Piece<'a>> {
     let base_text: Vec<String> = base.iter().map(|l| l.text.clone()).collect();
     let ma = lcs(&base_text, ours);
     let mb = lcs(&base_text, theirs);
@@ -1247,7 +1201,7 @@ fn merge_pieces(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<
         let t_here = mb.get(ib).copied().filter(|&(b, t)| b == bp && t == tp);
         if a_here.is_some() && t_here.is_some() && bp < base.len() {
             out.push(Piece::Keep {
-                id: Some(base[bp].id.clone()),
+                line: Some(&base[bp]),
                 text: base[bp].text.clone(),
             });
             bp += 1;
@@ -1287,31 +1241,31 @@ fn merge_pieces(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<
         if b_end == bp && o_end == op && t_end == tp {
             let o = ours.get(op).cloned().unwrap_or_default();
             let t = theirs.get(tp).cloned().unwrap_or_default();
-            let id = base.get(bp).map(|l| l.id.clone());
+            let line = base.get(bp);
             if bp < base.len() && o == base[bp].text {
                 if tp < theirs.len() {
-                    out.push(Piece::Keep { id, text: t });
+                    out.push(Piece::Keep { line, text: t });
                 }
             } else if bp < base.len() && t == base[bp].text {
                 if op < ours.len() {
-                    out.push(Piece::Keep { id, text: o });
+                    out.push(Piece::Keep { line, text: o });
                 }
             } else if bp >= base.len() {
                 if op < ours.len() {
                     out.push(Piece::Keep {
-                        id: None,
+                        line: None,
                         text: o.clone(),
                     });
                 }
                 if tp < theirs.len() && t != o {
                     out.push(Piece::Keep {
-                        id: None,
+                        line: None,
                         text: theirs[tp].clone(),
                     });
                 }
             } else if op < ours.len() || tp < theirs.len() {
                 out.push(Piece::Conflict {
-                    id,
+                    line,
                     ours: o,
                     theirs: t,
                 });
@@ -1341,7 +1295,7 @@ fn merge_pieces(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<
     out
 }
 
-fn merge_hunk(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<Piece> {
+fn merge_hunk<'a>(base: &'a [SourceLine], ours: &[String], theirs: &[String]) -> Vec<Piece<'a>> {
     if ours == theirs {
         return adopt(base, ours);
     }
@@ -1358,7 +1312,7 @@ fn merge_hunk(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<Pi
     }
     if base.len() == 1 && ours.len() == 1 && theirs.len() == 1 {
         return vec![Piece::Conflict {
-            id: Some(base[0].id.clone()),
+            line: Some(&base[0]),
             ours: ours[0].clone(),
             theirs: theirs[0].clone(),
         }];
@@ -1368,25 +1322,31 @@ fn merge_hunk(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<Pi
     for i in 0..n {
         let o = ours.get(i).cloned();
         let t = theirs.get(i).cloned();
-        let id = base.get(i).map(|l| l.id.clone());
+        let line = base.get(i);
         match (o, t) {
-            (Some(o), Some(t)) if o == t => out.push(Piece::Keep { id, text: o }),
+            (Some(o), Some(t)) if o == t => out.push(Piece::Keep { line, text: o }),
             (Some(o), Some(t)) => {
-                let base_text = base.get(i).map(|l| l.text.as_str());
+                let base_text = line.map(|l| l.text.as_str());
                 if base_text == Some(o.as_str()) {
-                    out.push(Piece::Keep { id, text: t });
+                    out.push(Piece::Keep { line, text: t });
                 } else if base_text == Some(t.as_str()) {
-                    out.push(Piece::Keep { id, text: o });
+                    out.push(Piece::Keep { line, text: o });
                 } else {
                     out.push(Piece::Conflict {
-                        id,
+                        line,
                         ours: o,
                         theirs: t,
                     });
                 }
             }
-            (Some(o), None) => out.push(Piece::Keep { id: None, text: o }),
-            (None, Some(t)) => out.push(Piece::Keep { id: None, text: t }),
+            (Some(o), None) => out.push(Piece::Keep {
+                line: None,
+                text: o,
+            }),
+            (None, Some(t)) => out.push(Piece::Keep {
+                line: None,
+                text: t,
+            }),
             (None, None) => {}
         }
     }
@@ -1395,9 +1355,9 @@ fn merge_hunk(base: &[SourceLine], ours: &[String], theirs: &[String]) -> Vec<Pi
 
 /// Lines both sides added, in order. A line that shows up on each side once
 /// stays once. A line only one side added stays too.
-fn merge_inserts(ours: &[String], theirs: &[String]) -> Vec<Piece> {
+fn merge_inserts(ours: &[String], theirs: &[String]) -> Vec<Piece<'static>> {
     let keep = |text: &String| Piece::Keep {
-        id: None,
+        line: None,
         text: text.clone(),
     };
     if ours.is_empty() {
@@ -1438,7 +1398,7 @@ fn chunk_eq(base: &[SourceLine], side: &[String]) -> bool {
     base.len() == side.len() && base.iter().zip(side).all(|(line, text)| line.text == *text)
 }
 
-fn adopt(base: &[SourceLine], side: &[String]) -> Vec<Piece> {
+fn adopt<'a>(base: &'a [SourceLine], side: &[String]) -> Vec<Piece<'a>> {
     if side.is_empty() {
         return Vec::new();
     }
@@ -1454,16 +1414,15 @@ fn adopt(base: &[SourceLine], side: &[String]) -> Vec<Piece> {
         let side_gap = sm.saturating_sub(si);
         if base_gap == side_gap {
             for k in 0..side_gap {
-                let id = base.get(bi + k).map(|l| l.id.clone());
                 out.push(Piece::Keep {
-                    id,
+                    line: base.get(bi + k),
                     text: side[si + k].clone(),
                 });
             }
         } else if base_gap == 0 {
             for k in 0..side_gap {
                 out.push(Piece::Keep {
-                    id: None,
+                    line: None,
                     text: side[si + k].clone(),
                 });
             }
@@ -1471,20 +1430,20 @@ fn adopt(base: &[SourceLine], side: &[String]) -> Vec<Piece> {
             let n = base_gap.min(side_gap);
             for k in 0..n {
                 out.push(Piece::Keep {
-                    id: base.get(bi + k).map(|l| l.id.clone()),
+                    line: base.get(bi + k),
                     text: side[si + k].clone(),
                 });
             }
             for k in n..side_gap {
                 out.push(Piece::Keep {
-                    id: None,
+                    line: None,
                     text: side[si + k].clone(),
                 });
             }
         }
         if bm < base.len() && sm < side.len() {
             out.push(Piece::Keep {
-                id: Some(base[bm].id.clone()),
+                line: Some(&base[bm]),
                 text: side[sm].clone(),
             });
             bi = bm + 1;
@@ -1607,6 +1566,98 @@ mod tests {
             Some("# Trip Budget\nferry = 40\n")
         );
         assert_eq!(loaded.folders()[0].name, "Trips");
+    }
+
+    #[test]
+    fn importing_and_saving_read_the_source_lines_only_once() {
+        let mut lib = Library::new();
+        let original = (1..=32)
+            .map(|i| format!("{i} + 2"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let edited = original.replace("16 + 2", "16 + 3");
+        let inserted = format!("fare = 40\n{edited}");
+        let mut previous = 0;
+        for text in [&original, &edited, &edited, &inserted, &original] {
+            LINE_REFS_READ.set(0);
+            assert!(lib.reconcile("trip", text, None).is_empty());
+            assert_eq!(LINE_REFS_READ.get(), previous);
+            assert_eq!(lib.snapshot("trip").as_ref(), Some(text));
+            previous = text.lines().count();
+        }
+    }
+
+    #[test]
+    fn inserts_and_deletes_keep_repeated_lines_and_conflicts_in_place() {
+        let mut lib = Library::new();
+        let original = "# Trip\nmilk\nmilk\nold\n\nfare = 5\n";
+        lib.reconcile("trip", original, None);
+        lib.note_written("trip", original);
+        let heads = lib.heads();
+        let mut lib = Library::load(&lib.save()).unwrap();
+        let ours = "dock\n# Trip\nmilk\nmilk\n\nfare = 6\n";
+        let theirs = "# Trip\nmilk\nmilk\nold\n\nfare = 7\n";
+        let conflicts = lib.reconcile("trip", ours, Some(theirs));
+        assert_eq!(
+            conflicts,
+            [LineConflict {
+                page_id: "trip".into(),
+                line_id: "l6".into(),
+                ours: "fare = 6".into(),
+                theirs: "fare = 7".into(),
+            }]
+        );
+        let mut lib = Library::load(&lib.save()).unwrap();
+        assert_eq!(lib.conflicts(), conflicts);
+        assert_eq!(lib.snapshot("trip").as_deref(), Some(ours));
+        assert_eq!(lib.page_text_at("trip", &heads).as_deref(), Some(original));
+        assert_eq!(lib.page_origin("trip").as_deref(), Some(original));
+        let ids: Vec<_> = lib.base_lines("trip").into_iter().map(|l| l.id).collect();
+        assert_eq!(ids, ["l8", "l1", "l2", "l3", "l5", "l6", "l7"]);
+        assert!(lib.pick("trip", "l6", true));
+        assert_eq!(lib.snapshot("trip").unwrap(), ours.replace("6", "7"));
+        lib.reconcile("budget", "due = @trip.fare", None);
+        assert_eq!(lib.base_lines("budget")[0].id, "l9");
+    }
+
+    #[test]
+    fn saving_concurrent_appends_keeps_both_objects_even_with_the_same_line_id() {
+        let (bytes, _) = device("Trip");
+        let mut a = Library::load(&bytes).unwrap();
+        let mut b = Library::load(&bytes).unwrap();
+        a.reconcile("trip", "Trip\nferry", None);
+        b.reconcile("trip", "Trip\nhotel", None);
+        let mut merged = a.union(b);
+        let (_, page) = merged.find_page("trip").unwrap();
+        let list = merged.child(&page, "lines").unwrap();
+        let lines = merged.line_refs(&list);
+        assert_eq!(lines[1].id, lines[2].id);
+        assert_ne!(lines[1].exid, lines[2].exid);
+        let text = merged.snapshot("trip").unwrap();
+        let heads = merged.heads();
+        merged.reconcile("trip", &text, None);
+        assert_eq!(merged.snapshot("trip").unwrap(), text);
+        assert_eq!(merged.heads(), heads);
+
+        let kept = format!("Trip\n{}", lines[2].text);
+        merged.reconcile("trip", &kept, None);
+        assert_eq!(merged.snapshot("trip").unwrap(), kept);
+        assert_eq!(merged.line_refs(&list)[1].exid, lines[2].exid);
+    }
+
+    #[test]
+    fn a_missing_line_id_does_not_shift_the_neighbors() {
+        let mut lib = Library::new();
+        let text = "one\ntwo\nthree";
+        lib.reconcile("trip", text, None);
+        let before = lib.base_lines("trip");
+        lib.doc.delete(&before[1].exid, "id").unwrap();
+
+        lib.reconcile("trip", text, None);
+        let after = lib.base_lines("trip");
+        assert_eq!(lib.snapshot("trip").as_deref(), Some(text));
+        assert_eq!(after[0].exid, before[0].exid);
+        assert_eq!(after[2].exid, before[2].exid);
     }
 
     #[test]
