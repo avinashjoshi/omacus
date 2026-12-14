@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Faster answers as you type**
+
+Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**

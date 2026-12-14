@@ -27,12 +27,11 @@ extern "C" {
 pub struct Calc {
     engine: Engine,
     rates: Rates,
-    /// Each sheet's last calculation, so an edit redoes only the lines from the
-    /// first one that changed.
+    /// Saved results and state checkpoints so edits resume near the first
+    /// changed line and a worker can continue between slices.
     sheets: RefCell<HashMap<String, Sheet>>,
     /// The last resolved catalog, so a slice doesn't resolve every page again.
-    book: RefCell<Option<xref::Book>>,
-    book_fp: RefCell<u64>,
+    book: RefCell<xref::Cache>,
 }
 
 impl Default for Calc {
@@ -54,7 +53,6 @@ impl Calc {
             rates,
             sheets: RefCell::default(),
             book: RefCell::default(),
-            book_fp: RefCell::new(0),
         }
     }
 
@@ -65,7 +63,6 @@ impl Calc {
         match serde_json::from_str::<HashMap<String, f64>>(json) {
             Ok(table) if !table.is_empty() => {
                 self.rates.set(table);
-                *self.book.borrow_mut() = None;
                 true
             }
             _ => false,
@@ -154,13 +151,14 @@ impl Calc {
         }
         let sheet = sheets.entry(id.to_string()).or_default();
         let deadline = clock() + ms;
-        let done = self
+        let started = std::cell::Cell::new(ms <= 0.);
+        let results = self
             .engine
-            .eval_sheet_until(text, sheet, || clock() > deadline)
-            .is_some();
+            .eval_sheet_until(text, sheet, || started.replace(true) && clock() > deadline);
+        let done = results.is_some();
         format!(
             r#"{{"done":{done},"results":{}}}"#,
-            to_json(sheet.done().to_vec())
+            to_json(results.unwrap_or_else(|| sheet.done().to_vec()))
         )
     }
 
@@ -173,7 +171,7 @@ impl Calc {
         text: &str,
         pages_json: &str,
     ) -> String {
-        let _guard = self.install_pages(handle, pages_json);
+        let _guard = self.install_pages(handle, text, pages_json);
         self.evaluate_sheet(id, text)
     }
 
@@ -187,7 +185,7 @@ impl Calc {
         pages_json: &str,
         ms: f64,
     ) -> String {
-        let _guard = self.install_pages(handle, pages_json);
+        let _guard = self.install_pages(handle, text, pages_json);
         self.evaluate_sheet_for(id, text, ms)
     }
 
@@ -221,19 +219,15 @@ impl Calc {
 impl Calc {
     /// Resolve `pages_json` (reusing the last book when nothing changed) and
     /// install it for the page being calculated.
-    fn install_pages(&self, handle: &str, pages_json: &str) -> xref::Guard {
-        let pages = parse_pages(pages_json);
-        let fp = xref::fingerprint(&pages);
-        let book = {
-            let mut slot = self.book.borrow_mut();
-            let mut seen = self.book_fp.borrow_mut();
-            if slot.is_none() || *seen != fp {
-                *slot = Some(xref::resolve(&self.engine, &pages));
-                *seen = fp;
-            }
-            slot.clone().expect("book was just stored")
+    fn install_pages(&self, handle: &str, text: &str, pages_json: &str) -> Option<xref::Guard> {
+        let pages = if text.contains('@') {
+            parse_pages(pages_json)
+        } else {
+            Vec::new()
         };
-        xref::install_for(&book, handle)
+        self.book
+            .borrow_mut()
+            .install_for(&self.engine, handle, text, &pages)
     }
 }
 
@@ -1294,6 +1288,42 @@ mod tests {
         assert!(doc_conflicts(&picked) == "[]");
         let again = doc_apply(&picked, "trip", &doc_snapshot(&picked, "trip"));
         assert!(doc_snapshot(&again, "trip").contains("ferry = 60"));
+    }
+
+    #[test]
+    fn a_positive_slice_always_advances_the_worker() {
+        let calc = Calc::new();
+        let pages = r#"[{"handle":"stock","text":"units = 4"}]"#;
+        let text = "@stock.units\nprev * 3\nprev + 2";
+        let mut lines = 0;
+        while lines < 3 {
+            let json = calc.evaluate_sheet_for_with("plan", "plan", text, pages, f64::MIN_POSITIVE);
+            let out: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let count = out["results"].as_array().unwrap().len();
+            assert!(count > lines);
+            assert_eq!(out["done"], count == 3);
+            lines = count;
+        }
+    }
+
+    #[test]
+    fn linked_copies_resume_across_slices_without_changing_the_original() {
+        let calc = Calc::new();
+        let pages = r#"[{"handle":"stock","text":"units = 4"}]"#;
+        calc.evaluate_sheet_with("plan", "plan", "@stock.units\nprev * 3", pages);
+        calc.fork_sheet("plan", "copy");
+        let slice = |id: &str, text: &str, ms: f64| -> serde_json::Value {
+            serde_json::from_str(&calc.evaluate_sheet_for_with(id, "plan", text, pages, ms))
+                .unwrap()
+        };
+        let paused = slice("copy", "@stock.units\nprev * 5", -1.);
+        assert_eq!(paused["done"], false);
+        assert_eq!(paused["results"][0]["display"], "4");
+        let copied = slice("copy", "@stock.units\nprev * 5", f64::INFINITY);
+        assert_eq!(copied["results"][1]["display"], "20");
+        let original = slice("plan", "@stock.units\nprev * 3", -1.);
+        assert_eq!(original["done"], true);
+        assert_eq!(original["results"][1]["display"], "12");
     }
 
     #[test]
