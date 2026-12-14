@@ -12,6 +12,7 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use regex::Regex;
+use xref::Prepared;
 
 pub mod complete;
 pub mod extras;
@@ -84,20 +85,19 @@ struct Term {
 /// A sheet's last calculation, kept between edits by `Engine::eval_sheet`.
 #[derive(Clone, Default)]
 pub struct Sheet {
-    lines: Vec<String>,
+    /// Compare the actual input to the evaluator, including substituted page values.
+    lines: Vec<Prepared>,
     results: Vec<LineResult>,
-    /// The state after each line.
-    after: Vec<State>,
-    rates_version: u64,
+    /// State by completed line count: regular checkpoints plus the edit, tail and pause.
+    checkpoints: Vec<(usize, State)>,
+    rates: Option<rates::Revision>,
     /// Names assigned anywhere in the text last calculated. A hint on an earlier
     /// line ("z is defined below") depends on them, so a new assignment can't
     /// reuse those lines.
     defs: HashSet<String>,
-    /// Fingerprint of the other pages last used for `@handle.name`. A change
-    /// there (or a reference anywhere in this page) drops the saved answers:
-    /// a later edit can change an earlier line.
-    xref_fp: u64,
 }
+
+const CHECKPOINTS: usize = 32;
 
 impl Sheet {
     /// The answers worked out so far for the text last asked for: all of them, or
@@ -635,6 +635,24 @@ fn typing_char(c: char) -> Option<char> {
     })
 }
 
+fn prepare_line(line: &str) -> Prepared {
+    let line = normalize_typing(line);
+    if line.contains('@') {
+        xref::prepare(&line)
+    } else {
+        Prepared::Ready(line.into_owned())
+    }
+}
+
+fn same_input(line: &str, previous: &Prepared) -> bool {
+    match previous {
+        Prepared::Ready(s) if !line.contains('@') => {
+            line == s || normalize_typing(line) == s.as_str()
+        }
+        _ => prepare_line(line) == *previous,
+    }
+}
+
 impl Engine {
     pub fn new(rates: Rates) -> Self {
         Self { rates, clock: None }
@@ -659,13 +677,12 @@ impl Engine {
         let mut st = self.fresh();
         text.split('\n')
             .enumerate()
-            .map(|(i, line)| self.eval_in(&mut st, i, line, &defs))
+            .map(|(i, line)| self.eval_in(&mut st, i, &prepare_line(line), &defs))
             .collect()
     }
 
-    /// Like `eval_document`, reusing `sheet`'s work from the last call: lines above
-    /// the first one that changed keep their answers, and calculation resumes from
-    /// the state just before it. Typing at the end of a long sheet redoes one line.
+    /// Like `eval_document`, resuming from a checkpoint before the first changed
+    /// input. Typing at the end of a long sheet redoes one line.
     pub fn eval_sheet(&self, text: &str, sheet: &mut Sheet) -> Vec<LineResult> {
         self.eval_sheet_until(text, sheet, || false)
             .expect("never stopped")
@@ -680,49 +697,55 @@ impl Engine {
         sheet: &mut Sheet,
         stop: impl Fn() -> bool,
     ) -> Option<Vec<LineResult>> {
-        let lines: Vec<&str> = text.split('\n').collect();
+        let lines: Vec<_> = text.split('\n').collect();
         let defs = defined_variables(text);
-        let defs_changed = sheet.defs != defs;
-        sheet.defs = defs.clone();
-        let version = self.rates.version();
-        // A page reference reads the final value, which a later line or another
-        // page can change, so the prefix above an edit is not reusable.
-        let fp = crate::xref::current_fingerprint();
-        let refs = crate::xref::contains_page_ref(text);
-        let same =
-            if !refs && sheet.xref_fp == fp && sheet.rates_version == version && !defs_changed {
-                lines
-                    .iter()
-                    .zip(&sheet.lines)
-                    .take_while(|(a, b)| **a == b.as_str())
-                    .count()
-            } else {
-                0
-            };
-        sheet.lines.truncate(same);
-        sheet.results.truncate(same);
-        sheet.after.truncate(same);
-        sheet.rates_version = version;
-        sheet.xref_fp = fp;
+        let rates = self.rates.revision();
+        let same = if sheet.rates.as_ref() == Some(&rates) && sheet.defs == defs {
+            lines
+                .iter()
+                .zip(&sheet.lines)
+                .take_while(|(a, b)| same_input(a, b))
+                .count()
+        } else {
+            0
+        };
+        sheet.defs = defs;
+        sheet.rates = Some(rates);
+        let len = lines.len();
+        let stride = len.div_ceil(CHECKPOINTS).next_power_of_two();
+        sheet.checkpoints.retain(|(at, _)| *at <= same);
+        let (start, mut st) = sheet.checkpoints.pop().unwrap_or_else(|| (0, self.fresh()));
+        sheet
+            .checkpoints
+            .retain(|(at, _)| at.is_multiple_of(stride) || *at + 1 == len);
+        sheet.lines.truncate(start);
+        sheet.results.truncate(start);
         // Answers from the clock ("today", "time in Tokyo") are fresh every time;
         // they never change the state the lines below see.
         for (line, result) in sheet.lines.iter().zip(sheet.results.iter_mut()) {
             if result.clock
+                && let Prepared::Ready(line) = line
                 && let Some(now) = crate::time::eval(markdown::math_body(line).trim())
             {
                 result.display = now;
             }
         }
-        let mut st = sheet.after.last().cloned().unwrap_or_else(|| self.fresh());
-        for (i, line) in lines.iter().enumerate().skip(same) {
+        for (i, line) in lines.into_iter().enumerate().skip(start) {
             if stop() {
+                if i > 0 {
+                    sheet.checkpoints.push((i, st));
+                }
                 return None;
             }
-            let result = self.eval_in(&mut st, i, line, &defs);
-            sheet.lines.push((*line).to_string());
+            if i > 0 && (i.is_multiple_of(stride) || i == same || i + 1 == len) {
+                sheet.checkpoints.push((i, st.clone()));
+            }
+            let input = prepare_line(line);
+            let result = self.eval_in(&mut st, i, &input, &sheet.defs);
+            sheet.lines.push(input);
             sheet.results.push(result);
-            sheet.after.push(st.clone());
         }
+        sheet.checkpoints.push((len, st));
         Some(sheet.results.clone())
     }
 
@@ -737,17 +760,18 @@ impl Engine {
     }
 
     /// Line `i` of a sheet, given the state the lines above it left.
-    fn eval_in(&self, st: &mut State, i: usize, line: &str, defs: &HashSet<String>) -> LineResult {
-        let normalized = normalize_typing(line);
-        // `@handle.name` becomes that page's final value before markdown and
-        // fend see the line, so `- cost = @trip.total` still assigns `cost`.
-        // A bare `@name` with no dot is left as written.
-        let prepared = match crate::xref::prepare(normalized.as_ref()) {
-            crate::xref::Prepared::Hint(note) => return LineResult::hint(note),
-            crate::xref::Prepared::Wait => return LineResult::error(None),
-            crate::xref::Prepared::Ready(text) => text,
+    fn eval_in(
+        &self,
+        st: &mut State,
+        i: usize,
+        input: &Prepared,
+        defs: &HashSet<String>,
+    ) -> LineResult {
+        let line = match input {
+            Prepared::Hint(note) => return LineResult::hint(note.clone()),
+            Prepared::Wait => return LineResult::error(None),
+            Prepared::Ready(text) => text.as_str(),
         };
-        let line = prepared.as_str();
         let class = markdown::classify(line);
         match class.form {
             markdown::Form::Blank => {
@@ -1262,10 +1286,10 @@ impl Engine {
         let mut st = self.fresh();
         let defs = defined_variables(text);
         for (i, prev) in lines.iter().enumerate().take(line_idx) {
-            self.eval_in(&mut st, i, prev, &defs);
+            self.eval_in(&mut st, i, &prepare_line(prev), &defs);
         }
         let value = if token_is_definition(line, &token) {
-            shown_value(&self.eval_in(&mut st, line_idx, line, &defs))?
+            shown_value(&self.eval_in(&mut st, line_idx, &prepare_line(line), &defs))?
         } else if token.number {
             let value = shown_value(&self.eval_math(&mut st, line_idx, &token.text, &defs))?;
             if value == token.text {
@@ -1433,6 +1457,7 @@ pub fn markdown_table(text: &str, results: &[LineResult]) -> String {
 /// Names assigned anywhere in the sheet (`rent = $1200`), for highlighting.
 pub fn defined_variables(text: &str) -> std::collections::HashSet<String> {
     text.lines()
+        .filter(|line| line.contains('='))
         .filter_map(|l| {
             ASSIGN
                 .captures(markdown::math_body(l))
@@ -2999,6 +3024,87 @@ mod tests {
 
     fn one(line: &str) -> String {
         eval(line).pop().unwrap()
+    }
+
+    #[test]
+    fn linked_slices_make_progress_and_refresh_a_changed_source() {
+        let engine = Engine::new(Rates::default());
+        let mut sheet = Sheet::default();
+        let mut pages = [xref::Page::new("stock", "Stock", "count = 12")];
+        let text = "cost = @stock.count * 2\nprev + 3\ntotal\ncost";
+        for lines in 1..=4 {
+            let book = xref::resolve(&engine, &pages);
+            let _guard = xref::install(&book);
+            let stop = std::cell::Cell::new(false);
+            let done = engine.eval_sheet_until(text, &mut sheet, || stop.replace(true));
+            assert_eq!(sheet.done().len(), lines);
+            assert_eq!(done.is_some(), lines == 4);
+        }
+        assert_eq!(sheet.done()[2].display, "51");
+        pages[0].text = "count = 15".into();
+        let _guard = xref::install(&xref::resolve(&engine, &pages));
+        let fresh = engine.eval_sheet(text, &mut sheet);
+        assert_eq!(fresh[2].display, "63");
+        assert_eq!(fresh[3].display, "30");
+    }
+
+    #[test]
+    fn changing_unrelated_pages_does_not_restart_a_local_edit() {
+        let engine = Engine::new(Rates::default());
+        let mut sheet = Sheet::default();
+        let pages = [xref::Page::new("work", "Work", "hours = 3\nhours * 4")];
+        {
+            let _guard = xref::install(&xref::resolve(&engine, &pages));
+            engine.eval_sheet(&pages[0].text, &mut sheet);
+        }
+        let _guard = xref::install(&xref::resolve(&engine, &[]));
+        let stop = std::cell::Cell::new(false);
+        let done = engine
+            .eval_sheet_until("hours = 3\nhours * 5", &mut sheet, || stop.replace(true))
+            .unwrap();
+        assert_eq!(done[1].display, "15");
+    }
+
+    #[test]
+    fn a_sheet_cannot_reuse_another_engines_exchange_rates() {
+        let mut sheet = Sheet::default();
+        for (rate, want) in [(0.9, "9 EUR"), (0.8, "8 EUR")] {
+            let engine = Engine::new(Rates::fixed(&[("USD", 1.0), ("EUR", rate)]));
+            let results = engine.eval_sheet("$10 in EUR", &mut sheet);
+            assert_eq!(results[0].display, want);
+        }
+    }
+
+    #[test]
+    fn checkpoints_bound_saved_states_and_keep_the_tail_after_a_refresh() {
+        let engine = Engine::new(Rates::default());
+        let mut sheet = Sheet::default();
+        let mut text = String::from("price = 10\ntax = 5%\nprice + tax");
+        for _ in 0..140 {
+            text.push_str("\nprev + 1");
+        }
+        for _ in 0..2 {
+            engine.eval_sheet(&text, &mut sheet);
+            assert!(sheet.checkpoints.len() <= CHECKPOINTS + 3);
+        }
+        text.push_str(" + 1");
+        let stop = std::cell::Cell::new(false);
+        let tail = engine
+            .eval_sheet_until(&text, &mut sheet, || stop.replace(true))
+            .unwrap();
+        assert_eq!(tail.last().unwrap().display, "151.5");
+        let changed = text.replacen("prev + 1\nprev", "prev + 2\nprev", 1);
+        let mut fork = sheet.clone();
+        for (input, cache) in [(&changed, &mut fork), (&text, &mut sheet)] {
+            let cached = engine.eval_sheet(input, cache);
+            let fresh = engine.eval_document(input);
+            assert!(
+                cached
+                    .iter()
+                    .zip(fresh)
+                    .all(|(a, b)| a.display == b.display)
+            );
+        }
     }
 
     #[test]

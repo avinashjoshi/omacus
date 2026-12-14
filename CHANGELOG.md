@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+**Faster answers as you type**
+
+Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
+
 **Faster imports and saves for long pages**
-Omacus spends less time opening a long page for the first time and saving edits as you type. Lines added on two devices also stay separate when you save again.
+
+Omacus spends less time opening a long page for the first time and saving edits as you type. Lines added on two devices stay separate when you save or choose between conflicting edits.
 
 ## 1.0.20
 
