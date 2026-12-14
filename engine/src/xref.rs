@@ -110,6 +110,80 @@ pub struct Book {
     current: String,
 }
 
+/// The last book used by a calculation worker. Only the pages reachable from
+/// the requested text can affect the answers, including links back to itself.
+#[derive(Default)]
+pub struct Cache {
+    resolved: Option<(crate::rates::Revision, Book)>,
+}
+
+impl Cache {
+    pub fn install_for(
+        &mut self,
+        engine: &crate::Engine,
+        current: &str,
+        text: &str,
+        pages: &[Page],
+    ) -> Option<Guard> {
+        if !text.contains('@') {
+            self.resolved = None;
+            return None;
+        }
+        let inputs = dependencies(text, pages);
+        let rates = engine.rates.revision();
+        if let Some((revision, book)) = &self.resolved
+            && rates == *revision
+            && book.pages.len() == inputs.len()
+            && book.pages.iter().zip(&inputs).all(|(m, p)| {
+                m.handle == p.handle.to_lowercase()
+                    && m.title == p.title
+                    && m.text == p.text
+                    && m.locked == p.locked
+                    && m.deleted == p.deleted
+            })
+        {
+            return Some(install_for(book, current));
+        }
+        let inputs: Vec<_> = inputs.into_iter().cloned().collect();
+        let book = resolve(engine, &inputs);
+        let guard = install_for(&book, current);
+        self.resolved = Some((rates, book));
+        Some(guard)
+    }
+}
+
+fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
+    let mut by_handle: HashMap<_, Vec<_>> = HashMap::new();
+    for (i, page) in pages.iter().enumerate() {
+        by_handle
+            .entry(page.handle.to_lowercase())
+            .or_default()
+            .push(i);
+    }
+    let mut needed = vec![false; pages.len()];
+    let mut pending = vec![text];
+    while let Some(text) = pending.pop() {
+        for line in text.split('\n').filter(|line| line.contains('@')) {
+            for link in page_refs(&crate::normalize_typing(line)) {
+                if let Some(indices) = by_handle.remove(&link.handle) {
+                    for i in indices {
+                        needed[i] = true;
+                        let page = &pages[i];
+                        if !page.locked && !page.deleted {
+                            pending.push(&page.text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pages
+        .iter()
+        .zip(needed)
+        .filter_map(|(p, used)| used.then_some(p))
+        .collect()
+}
+
 struct Ctx {
     book: Book,
 }
@@ -220,6 +294,9 @@ fn assignment_name(line: &str) -> Option<String> {
 /// `@handle.name` on this line. A bare `@name` is not a reference: see the
 /// module note. `mail@trip.total` is not one either; `@` has to start a token.
 pub fn page_refs(line: &str) -> Vec<AtRef> {
+    if !line.contains('@') {
+        return Vec::new();
+    }
     let comment_at = markdown::classify(line).comment_at.unwrap_or(line.len());
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
@@ -406,11 +483,11 @@ fn missing(name: &str, title: &str) -> String {
     format!("{name} isn't defined on {title}")
 }
 
-fn last_assignments(text: &str) -> HashMap<String, usize> {
+fn last_assignments(text: &str) -> HashMap<String, (usize, &str)> {
     let mut map = HashMap::new();
     for (i, line) in text.split('\n').enumerate() {
         if let Some(name) = assignment_name(line) {
-            map.insert(name, i);
+            map.insert(name, (i, line));
         }
     }
     map
@@ -433,20 +510,10 @@ fn slot_from(line: &str, result: Option<&crate::LineResult>) -> Slot {
     }
 }
 
-fn settled_changed(old: Option<&Slot>, new: &Slot) -> bool {
-    match (old, new) {
-        (Some(Slot::Value(a)), Slot::Value(b)) => a != b,
-        (Some(Slot::Hint(a)), Slot::Hint(b)) => a != b,
-        (Some(Slot::Value(_)), Slot::Hint(_)) | (Some(Slot::Hint(_)), Slot::Value(_)) => true,
-        (None | Some(Slot::Pending | Slot::Unset), Slot::Value(_) | Slot::Hint(_)) => true,
-        _ => false,
-    }
-}
-
 /// The final value of every name on every unlocked page.
 ///
-/// Each round calculates every page with the values known so far, and keeps
-/// only the last assignment of each name. A reference whose value is not ready
+/// Each round recalculates pages with references using the values known so far,
+/// keeping the last assignment of each name. A reference whose value is not ready
 /// waits. When a round changes nothing, a name that is still waiting and whose
 /// last assignment line itself contains a page reference is a cycle
 /// ("circular reference"). A last assignment that never referred to another
@@ -454,32 +521,35 @@ fn settled_changed(old: Option<&Slot>, new: &Slot) -> bool {
 /// defined. Chains resolve one hop per round.
 pub fn resolve(engine: &crate::Engine, pages: &[Page]) -> Book {
     let mut book = Book::from_pages(pages);
+    let assigned: Vec<_> = pages
+        .iter()
+        .zip(&book.pages)
+        .filter(|(_, meta)| {
+            !meta.locked && !meta.deleted && valid_handle(&meta.handle) && !meta.names.is_empty()
+        })
+        .map(|(page, meta)| (page, meta.handle.clone(), last_assignments(&page.text)))
+        .collect();
     book.resolving = true;
-    for _ in 0..128 {
+    for round in 0..128 {
         let guard = install(&book);
-        let mut next = book.slots.clone();
-        let mut progress = false;
-        for page in pages {
-            if page.locked || page.deleted || !valid_handle(&page.handle.to_lowercase()) {
-                continue;
-            }
-            let handle = page.handle.to_lowercase();
-            let results = engine.eval_document(&page.text);
-            for (name, line_idx) in last_assignments(&page.text) {
-                let line = page.text.split('\n').nth(line_idx).unwrap_or("");
-                let slot = slot_from(line, results.get(line_idx));
-                let key = (handle.clone(), name);
-                if settled_changed(book.slots.get(&key), &slot) {
-                    progress = true;
-                }
+        let mut next = HashMap::with_capacity(book.slots.len());
+        for (page, handle, assignments) in &assigned {
+            let results =
+                (round == 0 || page.text.contains('@')).then(|| engine.eval_document(&page.text));
+            for (name, (line_idx, line)) in assignments {
+                let key = (handle.clone(), name.clone());
+                let slot = match &results {
+                    Some(results) => slot_from(line, results.get(*line_idx)),
+                    None => book.slots[&key].clone(),
+                };
                 next.insert(key, slot);
             }
         }
         drop(guard);
-        book.slots = next;
-        if !progress {
+        if book.slots == next {
             break;
         }
+        book.slots = next;
     }
     book.seal();
     book
@@ -1237,6 +1307,68 @@ mod tests {
     fn hint(result: &crate::LineResult) -> &str {
         assert!(result.hint, "expected a hint, got {result:?}");
         result.note.as_deref().unwrap_or("")
+    }
+
+    #[test]
+    fn worker_follows_links_and_cycles_but_not_prose_or_locked_pages() {
+        let mut pages = vec![
+            page("plan", "Plan", "cost = @TRIP.fare * 2\n@plan.cost"),
+            page("trip", "Trip", "fare = @rail.price"),
+            page("rail", "Train", "price = 4"),
+            page("other", "Other", "x = 7"),
+        ];
+        let text = "@plan.cost\n“@other.x”\n// @other.x";
+        assert_eq!(dependencies(text, &pages).len(), 3);
+        let engine = engine();
+        let mut cache = Cache::default();
+        let mut sheet = crate::Sheet::default();
+        let mut run = |pages: &[Page]| {
+            let _guard = cache.install_for(&engine, "summary", text, pages);
+            engine.eval_sheet(text, &mut sheet).remove(0)
+        };
+        assert_eq!(run(&pages).display, "8");
+        pages[2].text = "price = 7".into();
+        assert_eq!(run(&pages).display, "14");
+        pages[1].locked = true;
+        assert_eq!(dependencies(text, &pages).len(), 2);
+        assert_eq!(hint(&run(&pages)), "🔒 locked");
+        pages[1].locked = false;
+        pages[2].deleted = true;
+        assert_eq!(hint(&run(&pages)), "page in Recently deleted");
+        pages[2].deleted = false;
+        pages[2].text = "price = @plan.cost".into();
+        assert_eq!(hint(&run(&pages)), "circular reference");
+        pages[2].text = "price = 5".into();
+        assert_eq!(run(&pages).display, "10");
+    }
+
+    #[test]
+    fn a_missing_value_propagates_without_an_unrelated_page_to_advance_the_round() {
+        let pages = [
+            page("source", "Fares", "price = 7pm"),
+            page("middle", "Trip", "cost = @source.price"),
+            page("plan", "Plan", "@middle.cost"),
+            page("other", "Other", "n = 7"),
+        ];
+        let engine = engine();
+        let mut cache = Cache::default();
+        let _guard = cache.install_for(&engine, "plan", &pages[2].text, &pages);
+        let result = engine.eval_document(&pages[2].text);
+        assert_eq!(hint(&result[0]), "price isn't defined on Fares");
+    }
+
+    #[test]
+    fn worker_rechecks_a_forward_link_after_a_later_assignment_changes() {
+        let engine = engine();
+        let mut cache = Cache::default();
+        let mut sheet = crate::Sheet::default();
+        for count in [2, 5] {
+            let text = format!("@stock.count * 3\ncount = {count}");
+            let pages = [page("stock", "Stock", &text)];
+            let _guard = cache.install_for(&engine, "stock", &text, &pages);
+            let answer = engine.eval_sheet(&text, &mut sheet);
+            assert_eq!(answer[0].display, (3 * count).to_string());
+        }
     }
 
     #[test]

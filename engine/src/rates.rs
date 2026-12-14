@@ -13,6 +13,15 @@ pub struct Rates {
     version: Arc<AtomicU64>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Revision(Arc<AtomicU64>, u64);
+
+impl PartialEq for Revision {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) && self.1 == other.1
+    }
+}
+
 impl Rates {
     pub fn fixed(pairs: &[(&str, f64)]) -> Self {
         let rates = Self::default();
@@ -31,6 +40,10 @@ impl Rates {
 
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn revision(&self) -> Revision {
+        Revision(self.version.clone(), self.version())
     }
 
     pub fn knows(&self, code: &str) -> bool {
