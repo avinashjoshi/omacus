@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Scroll and find calculations more easily on desktop**
+
+Long pages scroll more smoothly while Omacus looks up values under the pointer. Press Ctrl+F (Command+F on Mac) to find a word, then choose Edit match to select it on the page.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**
