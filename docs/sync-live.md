@@ -35,10 +35,13 @@ cargo build --locked
 .github/scripts/build-web.sh --into site
 unset OMACUS_LIVE_SYNC OMACUS_LIVE_APP OMACUS_LIVE_ACCESS
 export OMACUS_JOINED=1 OMACUS_BIN="$PWD/target/debug/omacus" OMACUS_ART="$(mktemp -d)"
+node tests/e2e/joined-native.mjs
 npx playwright test tests/e2e/joined-{live,typing,mobile}.spec.mjs
 ```
 
 On headless Linux, prefix the last command with `xvfb-run -a -s '-screen 0 1700x1100x24'`. Use a fresh scratch directory for the screenshots; pairing screens can contain private codes. These tests run the Worker with in-memory storage on loopback, not the deployed service. Publishing the app does not [deploy the Worker](sync-ops.md).
+
+The native-only check also runs in macOS CI. It needs just the debug binary and Node, not a display or browser. It pairs two fresh profiles, exchanges edits in both directions and verifies the saved page after restarting each process. Each profile has a different temporary passphrase; the check never asks for a personal login or key.
 
 The mobile test uses a real service worker and emulated touch screens. Chromium goes offline; in WebKit the test server drops requests. Both reload offline, reconnect and check that each line arrived exactly once. Then both sides edit the same line. The test picks the desktop version on the phone and checks that it survives a reload.
 
