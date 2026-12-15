@@ -18,6 +18,10 @@ Reopen Omacus after working offline and your changes still sync, including pages
 
 Editing a long page on the web now keeps the lines above and below the screen intact. On a phone, use the row above the keyboard to move between lines, copy an answer, or tap Done to read.
 
+**Faster imports and saves for long pages**
+
+Omacus spends less time opening a long page for the first time and saving edits as you type. Lines added on two devices stay separate when you save or choose between conflicting edits.
+
 ## 1.0.20
 
 **Keep sync connected when reopening Omacus on Mac**
