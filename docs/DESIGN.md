@@ -517,3 +517,8 @@ Don't restyle the PDF operators to follow the screen theme. A printed page is bl
 ### Find in page
 
 Ctrl/Cmd+F or Find in page in the page menu opens a compact bar above the editor without expanding the sidebar. Search is literal and case-insensitive, with highlighted matches, a current/total count, previous and next buttons, and Close. Enter advances, Shift+Enter goes back, and both wrap. Escape closes the bar and returns focus to the page. An empty query has no highlights; a failed query says No matches. The sidebar field continues to filter page names independently. Use existing field, spacing, selection, and accent tokens; keep touch inputs at 16px.
+
+On desktop, Find uses the empty part of the page menu row so opening it leaves the writing in place. In a narrow window the controls wrap below the row. Reopening Find selects the previous query. The current match has the selection fill and an accent underline. Edit match (Ctrl/Cmd+Enter) closes Find and selects that text in the page; Esc leaves the original caret alone.
+
+Do: give the field and controls 32px targets and keep the arrows in place as the count changes.
+Don't: obscure the words with the highlight, shift the menu button, or show a value card while the page scrolls.
