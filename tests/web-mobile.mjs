@@ -1259,7 +1259,8 @@ if (pkg) {
   check(pasted === "fare2", `paste left ${JSON.stringify(pasted)}`);
   await evalJson(`document.querySelector(".rename-pop input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
 
-  await evalJson(`document.querySelector(".side-head [data-action=new-folder]").click()`);
+  await evalJson(`document.querySelector("[data-side-create-toggle]").click()`);
+  await evalJson(`document.querySelector("[data-side-create]:not([hidden]) [data-action=new-folder]").click()`);
   await waitFor(`document.querySelector("[data-rename]") && !document.querySelector("[data-rename]").hidden`, 2000);
   const folderSelected = await evalJson(`(() => {
     const input = document.querySelector("[data-rename-input]");
@@ -1379,7 +1380,8 @@ if (pkg) {
   })()`);
   check(railOpened === true, "the collapsed-rail gear did not open settings");
   const aboutTab = await evalJson(`(() => {
-    document.querySelector('[data-action="about"]').click();
+    document.querySelector(".side-tools [data-action=settings]").click();
+    document.querySelector('[data-settings-tab="about"]').click();
     const about = document.querySelector('[data-settings-tab="about"]')?.getAttribute("aria-selected");
     const panel = document.querySelector('[data-settings-panel="about"]');
     const settingsPanel = document.querySelector('[data-settings-panel="settings"]')?.hidden;

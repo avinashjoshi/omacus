@@ -345,6 +345,13 @@ The page fills the sheet. Focusing it shows the caret, not a ring, a shadow, or 
 Do: keep the accent focus ring on buttons, menus, sidebar rows, and fields. Keep `img.cm-widgetBuffer` inline, so a short line holds its answer beside the text.
 Don't: outline the editor, or restyle the empty-page hint. It stays secondary text.
 
+### Current line on a phone
+
+With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column.
+
+Do: keep the caret in view, disable the arrows at the ends, and copy the complete answer even when the label is shortened.
+Don't: offer a stale answer, cover the last line, or show the row while reading, searching, or using a hardware keyboard alone.
+
 ### Empty states
 
 An empty page shows `empty_sheet_hint`: where pages are, and Ctrl+B / Ctrl+J. Secondary text, wrapped, left aligned with the editor. Don't add an illustration, and don't say "sheet".
@@ -510,3 +517,8 @@ Don't restyle the PDF operators to follow the screen theme. A printed page is bl
 ### Find in page
 
 Ctrl/Cmd+F or Find in page in the page menu opens a compact bar above the editor without expanding the sidebar. Search is literal and case-insensitive, with highlighted matches, a current/total count, previous and next buttons, and Close. Enter advances, Shift+Enter goes back, and both wrap. Escape closes the bar and returns focus to the page. An empty query has no highlights; a failed query says No matches. The sidebar field continues to filter page names independently. Use existing field, spacing, selection, and accent tokens; keep touch inputs at 16px.
+
+On desktop, Find uses the empty part of the page menu row so opening it leaves the writing in place. In a narrow window the controls wrap below the row. Reopening Find selects the previous query. The current match has the selection fill and an accent underline. Edit match (Ctrl/Cmd+Enter) closes Find and selects that text in the page; Esc leaves the original caret alone.
+
+Do: give the field and controls 32px targets and keep the arrows in place as the count changes.
+Don't: obscure the words with the highlight, shift the menu button, or show a value card while the page scrolls.

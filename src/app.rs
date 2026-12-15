@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -90,10 +91,34 @@ struct Popup {
 }
 
 /// The value under the pointer, kept so a hover does not recompute every frame.
+#[derive(Default)]
 struct HoverCache {
-    text: String,
-    cursor: usize,
+    cursor: Option<usize>,
     hit: Option<engine::Hover>,
+    pending: Option<mpsc::Receiver<Option<engine::Hover>>>,
+}
+
+impl HoverCache {
+    fn invalidate(&mut self) {
+        self.cursor = None;
+        self.hit = None;
+    }
+
+    fn needs_lookup(&mut self, cursor: usize) -> bool {
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Ok(hit) if self.cursor.is_some() => self.hit = hit,
+                _ => {}
+            }
+            self.pending = None;
+        }
+        self.cursor != Some(cursor)
+            && !self
+                .hit
+                .as_ref()
+                .is_some_and(|hit| (hit.start..=hit.end).contains(&cursor))
+    }
 }
 
 /// F2 or Rename variable: an inline field for the new name.
@@ -419,6 +444,7 @@ pub struct OmacusApp {
     results_text: String,
     results_exact: bool,
     vars: HashSet<String>,
+    highlighted: Option<Arc<egui::text::LayoutJob>>,
     /// For the help's examples.
     engine: Engine,
     /// The sheet on screen is calculated by `calc`. Copies whose answers aren't on
@@ -473,7 +499,7 @@ pub struct OmacusApp {
     ctx: egui::Context,
     evaluated_at: Instant,
     popup: Option<Popup>,
-    hover: Option<HoverCache>,
+    hover: HoverCache,
     /// Inline rename, opened with F2 or Rename variable.
     rename: Option<RenameSession>,
     /// Enter was pressed in the rename field this frame.
@@ -564,8 +590,8 @@ pub struct OmacusApp {
 }
 
 impl OmacusApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        install_fonts(&cc.egui_ctx);
+    fn new(cc: &eframe::CreationContext<'_>, fonts: FontDefinitions) -> Self {
+        cc.egui_ctx.set_fonts(fonts);
 
         let ctx = cc.egui_ctx.clone();
         let rates = Rates::load(move || ctx.request_repaint());
@@ -611,6 +637,7 @@ impl OmacusApp {
             results_text: String::new(),
             results_exact: false,
             vars: HashSet::new(),
+            highlighted: None,
             engine: Engine::new(rates.table()).with_clock(engine::monotonic_ms),
             calc: {
                 let repaint = cc.egui_ctx.clone();
@@ -653,7 +680,7 @@ impl OmacusApp {
             ctx: cc.egui_ctx.clone(),
             evaluated_at: Instant::now(),
             popup: None,
-            hover: None,
+            hover: HoverCache::default(),
             rename: None,
             rename_commit: false,
             rename_folder_commit: false,
@@ -903,6 +930,7 @@ rental = rent + 50
 
     /// Ask for fresh answers; they arrive in `take_answers`.
     fn evaluate(&mut self) {
+        self.hover.invalidate();
         self.refresh_trash(false);
         let pages = self.page_catalog(false);
         let sheet = self.store.current();
@@ -913,7 +941,11 @@ rental = rent + 50
             self.results_text = sheet.text.clone();
             self.results_exact = false;
         }
-        self.vars = engine::defined_variables(&sheet.text);
+        let vars = engine::defined_variables(&sheet.text);
+        if self.vars != vars {
+            self.highlighted = None;
+            self.vars = vars;
+        }
         self.evaluated_at = Instant::now();
     }
 
@@ -989,6 +1021,7 @@ rental = rent + 50
 
     fn sheet_switched(&mut self) {
         self.preview = None;
+        self.highlighted = None;
         self.popup = None;
         self.copied = None;
         // Another sheet's answers mustn't show against this one's lines.
@@ -1487,6 +1520,7 @@ rental = rent + 50
                     self.page_find.focus = true;
                     self.page_find.reveal = true;
                     self.page_preview = false;
+                    self.popup = None;
                     self.focus_editor = false;
                 }
                 Shortcut::ToggleSwitcher => toggle_switcher = true,
@@ -2394,6 +2428,7 @@ rental = rent + 50
     }
 
     fn reload_theme(&mut self, ctx: &egui::Context) {
+        self.highlighted = None;
         self.theme = Theme::resolve(self.settings.theme, self.system_dark);
         apply_visuals(ctx, &self.theme);
     }
@@ -2796,6 +2831,9 @@ rental = rent + 50
         }
         self.synced_at = Instant::now();
         let synced = self.store.sync();
+        if synced.changed {
+            self.hover.invalidate();
+        }
         if synced.active_changed {
             self.popup = None;
             self.pending_cursor = Some(self.store.current().cursor);
@@ -3392,6 +3430,22 @@ rental = rent + 50
         if let Some(a) = action {
             self.apply(a);
             if self.lock_ask.is_none() {
+                self.focus_editor = !self.page_find.focus;
+            }
+        }
+        if self.page_find.open {
+            let mut space = row;
+            space.set_right(dots_rect.left() - theme::token::SPACE_2);
+            let sheet = &self.store.sheets[self.store.active];
+            show_page_find(
+                ui,
+                &self.theme,
+                &mut self.page_find,
+                &sheet.id,
+                &sheet.text,
+                space,
+            );
+            if !self.page_find.open {
                 self.focus_editor = true;
             }
         }
@@ -4193,70 +4247,6 @@ rental = rent + 50
         painter.galley(rect.min + vec2(8.0, 4.0), galley, theme.foreground);
     }
 
-    fn show_page_find(&mut self, ui: &mut egui::Ui) {
-        if !self.page_find.open {
-            return;
-        }
-        if self.page_find.page != self.store.current().id {
-            self.page_find.page = self.store.current().id.clone();
-            self.page_find.index = 0;
-            self.page_find.reveal = true;
-        }
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                TextEdit::singleline(&mut self.page_find.query)
-                    .id(egui::Id::unique("find-in-page"))
-                    .hint_text("Find in page…")
-                    .font(FontId::proportional(theme::token::TYPE_BODY))
-                    .desired_width((ui.available_width() - 160.0).clamp(80.0, 240.0)),
-            );
-            if std::mem::take(&mut self.page_find.focus) {
-                response.request_focus();
-            }
-            if response.changed() {
-                self.page_find.index = 0;
-                self.page_find.reveal = true;
-            }
-            let count =
-                crate::page_find::matches(&self.store.current().text, &self.page_find.query).len();
-            self.page_find.index = self.page_find.index.min(count.saturating_sub(1));
-            ui.label(if self.page_find.query.is_empty() {
-                String::new()
-            } else if count == 0 {
-                "No matches".into()
-            } else {
-                format!("{} / {}", self.page_find.index + 1, count)
-            });
-            let enter = (response.has_focus() || response.lost_focus())
-                && ui.input(|i| i.key_pressed(Key::Enter));
-            if enter {
-                response.request_focus();
-            }
-            let backwards = ui.input(|i| i.modifiers.shift);
-            let previous = ui
-                .add_enabled(count > 0, egui::Button::new("↑"))
-                .on_hover_text("Previous match (Shift+Enter)")
-                .clicked();
-            let next = ui
-                .add_enabled(count > 0, egui::Button::new("↓"))
-                .on_hover_text("Next match (Enter)")
-                .clicked();
-            if count > 0 && (enter || previous || next) {
-                self.page_find.index = crate::page_find::step(
-                    self.page_find.index,
-                    count,
-                    previous || (enter && backwards),
-                );
-                self.page_find.reveal = true;
-            }
-            if ui.button("×").on_hover_text("Close find (Esc)").clicked() {
-                self.page_find.open = false;
-                self.focus_editor = true;
-            }
-        });
-        ui.add_space(theme::token::SPACE_2);
-    }
-
     fn sheet(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
         let font = FontId::monospace(FONT_SIZE);
@@ -4300,13 +4290,6 @@ rental = rent + 50
         let min_rows = (ui.available_height() / row_height).floor().max(1.0) as usize;
 
         let sheet_id = self.store.current().id.clone();
-        let vars = &self.vars;
-        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-            let mut job = highlight::layout(buf.as_str(), vars, &theme, font.clone());
-            job.wrap.max_width = wrap_width;
-            let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
-            make_room_for_answers(galley, &answers, wrap_width, row_height)
-        };
 
         // A name field is a real text editor. The page must not keep the keys.
         if self.naming() {
@@ -4317,7 +4300,25 @@ rental = rent + 50
         }
 
         // One editor per sheet, so each keeps its own cursor and undo history.
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+            let mut job = self
+                .highlighted
+                .as_deref()
+                .filter(|job| job.text == buf.as_str())
+                .cloned()
+                .unwrap_or_else(|| {
+                    highlight::layout(buf.as_str(), &self.vars, &theme, font.clone())
+                });
+            job.wrap.max_width = wrap_width;
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            self.highlighted = Some(Arc::clone(&galley.job));
+            make_room_for_answers(galley, &answers, wrap_width, row_height)
+        };
         let before_edit = self.store.sheets[self.store.active].text.clone();
+        let highlights = self
+            .page_find
+            .open
+            .then(|| ui.painter().add(egui::Shape::Noop));
         let output = TextEdit::multiline(&mut self.store.sheets[self.store.active].text)
             .id_salt(("sheet", &sheet_id))
             .font(font.clone())
@@ -4350,7 +4351,21 @@ rental = rent + 50
             self.pending_cursor
                 .get_or_insert(self.store.current().cursor);
         }
-        if let Some(pos) = self.pending_cursor.take() {
+        if let Some(range) = self.page_find.selection.take() {
+            self.pending_cursor = None;
+            let mut state = output.state.clone();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(range.start),
+                CCursor::new(range.end),
+            )));
+            state.store(ui.ctx(), response.id);
+            let rect = output
+                .galley
+                .pos_from_cursor(CCursor::new(range.start))
+                .translate(output.galley_pos.to_vec2());
+            ui.scroll_to_rect(rect, None);
+            ui.ctx().request_repaint();
+        } else if let Some(pos) = self.pending_cursor.take() {
             let mut state = output.state.clone();
             state
                 .cursor
@@ -4365,37 +4380,36 @@ rental = rent + 50
             response.request_focus();
         }
 
-        if self.page_find.open {
-            let matches =
-                crate::page_find::matches(&self.store.current().text, &self.page_find.query);
-            for (index, range) in matches.iter().enumerate() {
-                for at in range.clone() {
-                    let start = output.galley.pos_from_cursor(CCursor::new(at));
-                    let end = output.galley.pos_from_cursor(CCursor::new(at + 1));
-                    let width = if (start.top() - end.top()).abs() < 1.0 {
-                        end.left() - start.left()
-                    } else {
-                        font.size * 0.6
-                    };
-                    let rect = Rect::from_min_size(
-                        output.galley_pos + start.min.to_vec2(),
-                        vec2(width.max(1.0), start.height()),
-                    );
-                    ui.painter().rect_filled(
-                        rect,
-                        0.0,
-                        theme
-                            .accent
-                            .linear_multiply(if index == self.page_find.index {
-                                0.30
-                            } else {
-                                0.12
-                            }),
-                    );
-                }
+        if let Some(layer) = highlights {
+            if response.changed() {
+                self.page_find.refresh(&self.store.current().text);
             }
+            let offset = output.galley_pos.to_vec2();
+            let mut shapes = Vec::new();
+            crate::page_find::visible_matches(
+                &output.galley,
+                ui.clip_rect().translate(-offset),
+                &self.page_find.ranges,
+                |index, rect| {
+                    let rect = rect.translate(offset);
+                    let current = index == self.page_find.index;
+                    let fill = if current {
+                        theme.selection
+                    } else {
+                        theme.accent.linear_multiply(0.12)
+                    };
+                    shapes.push(egui::Shape::rect_filled(rect, 0.0, fill));
+                    if current {
+                        shapes.push(egui::Shape::line_segment(
+                            [rect.left_bottom(), rect.right_bottom()],
+                            egui::Stroke::new(1.5, theme.accent),
+                        ));
+                    }
+                },
+            );
+            ui.painter().set(layer, egui::Shape::Vec(shapes));
             if std::mem::take(&mut self.page_find.reveal)
-                && let Some(range) = matches.get(self.page_find.index)
+                && let Some(range) = self.page_find.ranges.get(self.page_find.index)
             {
                 let rect = output
                     .galley
@@ -4547,7 +4561,9 @@ rental = rent + 50
                 } else {
                     AnswerAnchor::Right(column_right)
                 };
-                self.paint_result(ui, line, anchor, y, h, &font);
+                if y + h >= ui.clip_rect().top() && y <= ui.clip_rect().bottom() {
+                    self.paint_result(ui, line, anchor, y, h, &font);
+                }
             }
             line += 1;
         }
@@ -4823,9 +4839,21 @@ rental = rent + 50
         let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) else {
             return;
         };
-        let cc = galley.cursor_from_pos(pointer - origin);
-        let text = self.store.current().text.clone();
-        let Some(hit) = self.lookup_hover(&text, cc.index.0) else {
+        if ui.input(|i| i.smooth_scroll_delta() != Vec2::ZERO || i.pointer.delta() != Vec2::ZERO) {
+            ui.ctx().request_repaint();
+            return;
+        }
+        let pos = pointer - origin;
+        let row = galley.rows.partition_point(|row| row.max_y() < pos.y);
+        if !galley
+            .rows
+            .get(row)
+            .is_some_and(|row| row.rect().expand(3.0).contains(pos.to_pos2()))
+        {
+            return;
+        }
+        let cc = galley.cursor_from_pos(pos);
+        let Some(hit) = self.lookup_hover(cc.index.0) else {
             return;
         };
         let start = galley.pos_from_cursor(CCursor::new(hit.start));
@@ -5508,29 +5536,31 @@ rental = rent + 50
         state.store(ctx, id);
     }
 
-    fn lookup_hover(&mut self, text: &str, cursor: usize) -> Option<engine::Hover> {
-        if let Some(cache) = &self.hover
-            && cache.text == text
-        {
-            if let Some(hit) = &cache.hit
-                && cursor >= hit.start
-                && cursor <= hit.end
-            {
-                return Some(hit.clone());
-            }
-            if cache.hit.is_none() && cache.cursor == cursor {
-                return None;
-            }
+    fn lookup_hover(&mut self, cursor: usize) -> Option<engine::Hover> {
+        if !self.hover.needs_lookup(cursor) {
+            return self.hover.hit.clone();
         }
+        let engine = self.engine.clone();
+        let ctx = self.ctx.clone();
         let pages = self.page_catalog(false);
-        let handle = self.store.current().handle.clone();
-        let hit = self.engine.hover_with(text, cursor, &handle, &pages);
-        self.hover = Some(HoverCache {
-            text: text.to_string(),
-            cursor,
-            hit: hit.clone(),
-        });
-        hit
+        let active = self.store.active;
+        let (send, pending) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("omacus-hover".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let page = &pages[active];
+                let hit = engine.hover_with(&page.text, cursor, &page.handle, &pages);
+                if send.send(hit).is_ok() {
+                    ctx.request_repaint();
+                }
+            });
+        self.hover = HoverCache {
+            cursor: Some(cursor),
+            hit: None,
+            pending: worker.ok().map(|_| pending),
+        };
+        None
     }
 
     /// A narrow strip when the sidebar is collapsed: the sidebar button on the top
@@ -6416,7 +6446,6 @@ impl eframe::App for OmacusApp {
                     self.sync_title(ui);
                 }
                 self.sheet_bar(ui);
-                self.show_page_find(ui);
                 egui::ScrollArea::vertical()
                     .id_salt(("scroll", &self.store.sheets[self.store.active].id))
                     .auto_shrink([false, false])
@@ -6475,6 +6504,163 @@ impl eframe::App for OmacusApp {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         self.theme.background.to_normalized_gamma_f32()
+    }
+}
+
+fn show_page_find(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    find: &mut crate::page_find::PageFind,
+    page: &str,
+    text: &str,
+    space: Rect,
+) {
+    use theme::token::{
+        HIT, SPACE_1, SPACE_2, SPACE_4, SPACE_6, TYPE_BODY, TYPE_CAPTION, TYPE_TITLE,
+    };
+
+    if find.page != page {
+        page.clone_into(&mut find.page);
+        find.index = 0;
+        find.reveal = true;
+    }
+    let field = egui::Id::unique("find-in-page");
+    if std::mem::take(&mut find.focus) {
+        ui.memory_mut(|m| m.request_focus(field));
+        let mut state = TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(CCursorRange::select_all_str(&find.query)));
+        state.store(ui.ctx(), field);
+    }
+    let inline = space.width() >= HIT * 13.0;
+    let controls = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(SPACE_1);
+        let width = if inline {
+            (space.width() - HIT * 9.0).min(HIT * 10.0)
+        } else {
+            ui.available_width()
+        };
+        let response = ui.add(
+            TextEdit::singleline(&mut find.query)
+                .id(field)
+                .hint_text("Find in page…")
+                .font(FontId::proportional(TYPE_BODY))
+                .frame(Frame::NONE.inner_margin(Margin {
+                    left: SPACE_6 as i8,
+                    right: SPACE_2 as i8,
+                    top: 0,
+                    bottom: 0,
+                }))
+                .align(Align2::LEFT_CENTER)
+                .min_size(vec2(width, HIT))
+                .desired_width(width)
+                .return_key(None),
+        );
+        let rect = response.rect;
+        paint_icon(
+            ui.painter(),
+            Icon::Search,
+            pos2(rect.left() + SPACE_4, rect.center().y),
+            theme.text_secondary(),
+        );
+        let stroke = if response.has_focus() {
+            egui::Stroke::new(1.5, theme.accent)
+        } else {
+            egui::Stroke::new(1.0, theme.border())
+        };
+        ui.painter()
+            .rect_stroke(rect, design::radius_row(), stroke, egui::StrokeKind::Inside);
+        if response.changed() {
+            find.index = 0;
+            find.reveal = true;
+        }
+        find.refresh(text);
+        let count = find.ranges.len();
+        let enter = response
+            .has_focus()
+            .then(|| {
+                ui.input(|input| {
+                    input.events.iter().find_map(|event| match event {
+                        egui::Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } => Some(*modifiers),
+                        _ => None,
+                    })
+                })
+            })
+            .flatten();
+        let (counter, _) = ui.allocate_exact_size(vec2(HIT * 2.0 + SPACE_4, HIT), Sense::hover());
+        if !inline && ui.available_size_before_wrap().x < HIT * 2.0 + SPACE_1 {
+            ui.end_row();
+        }
+        let arrow = |ui: &mut egui::Ui, label: &str, hint: &str| {
+            ui.add_enabled(
+                count > 0,
+                egui::Button::new(egui::RichText::new(label).size(TYPE_TITLE))
+                    .min_size(Vec2::splat(HIT)),
+            )
+            .on_hover_text(hint)
+            .clicked()
+        };
+        let previous = arrow(ui, "↑", "Previous match (Shift+Enter)");
+        let next = arrow(ui, "↓", "Next match (Enter)");
+        if !inline && ui.available_size_before_wrap().x < HIT * 4.0 {
+            ui.end_row();
+        }
+        let edit = ui
+            .add_enabled_ui(count > 0, |ui| design::quiet(ui, theme, "Edit match"))
+            .inner
+            .on_hover_text(if cfg!(target_os = "macos") {
+                "Select this text in the page (Cmd+Enter)"
+            } else {
+                "Select this text in the page (Ctrl+Enter)"
+            })
+            .clicked();
+        let close = ui
+            .add(
+                egui::Button::new(egui::RichText::new("×").size(TYPE_TITLE))
+                    .min_size(Vec2::splat(HIT)),
+            )
+            .on_hover_text("Close find (Esc)")
+            .clicked();
+        if close {
+            find.open = false;
+        } else if count > 0 && (edit || enter.is_some_and(|m| m.command)) {
+            find.selection = Some(find.ranges[find.index].clone());
+            find.open = false;
+        } else if count > 0 && (previous || next || enter.is_some()) {
+            let backwards = previous || enter.is_some_and(|m| m.shift);
+            find.index = crate::page_find::step(find.index, count, backwards);
+            find.reveal = true;
+            if !response.has_focus() {
+                response.request_focus();
+            }
+        }
+        if !find.query.is_empty() {
+            let status = if count == 0 {
+                "No matches".into()
+            } else {
+                format!("{} of {count}", find.index + 1)
+            };
+            ui.painter().text(
+                counter.center(),
+                Align2::CENTER_CENTER,
+                status,
+                FontId::proportional(TYPE_CAPTION),
+                theme.text_secondary(),
+            );
+        }
+    };
+    if inline {
+        let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(space));
+        bar.horizontal_centered(controls);
+    } else {
+        ui.horizontal_wrapped(controls);
+        ui.add_space(SPACE_2);
     }
 }
 
@@ -7268,7 +7454,7 @@ fn system_font() -> Option<Vec<u8>> {
     None
 }
 
-fn install_fonts(ctx: &egui::Context) {
+fn editor_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let mut chain = Vec::new();
     // The user's font first, then the bundled ones for anything it lacks.
@@ -7302,7 +7488,7 @@ fn install_fonts(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name("bold".into()), bold_chain);
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 /// Width a colour swatch and its gap take beside a result.
@@ -7363,6 +7549,9 @@ fn is_system_dark(ctx: &egui::Context) -> bool {
 }
 
 pub fn run() -> eframe::Result {
+    let fonts = std::thread::Builder::new()
+        .name("omacus-fonts".into())
+        .spawn(editor_fonts);
     let size = if std::env::var("OMACUS_SYNC_SCREEN").is_ok()
         || std::env::var("OMACUS_SYNC_CARD").is_ok()
         || std::env::var_os("OMACUS_E2E_SHOT_DIR").is_some()
@@ -7385,7 +7574,13 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         "Omacus",
         options,
-        Box::new(|cc| Ok(Box::new(OmacusApp::new(cc)))),
+        Box::new(move |cc| {
+            let fonts = fonts
+                .ok()
+                .and_then(|job| job.join().ok())
+                .unwrap_or_else(editor_fonts);
+            Ok(Box::new(OmacusApp::new(cc, fonts)))
+        }),
     )
 }
 
@@ -7424,17 +7619,19 @@ fn owns_key(command: bool, alt: bool, shift: bool, key: Key) -> bool {
 fn take_chords(events: &mut Vec<egui::Event>) -> Vec<Shortcut> {
     let mut swallow_text = false;
     let mut actions = Vec::new();
-    for event in events.iter() {
-        if let egui::Event::Key {
+    events.retain(|event| match event {
+        egui::Event::Key {
             key,
             modifiers,
-            pressed: true,
+            pressed,
             repeat,
             ..
-        } = event
-            && owns_key(modifiers.command, modifiers.alt, modifiers.shift, *key)
-        {
-            swallow_text = true;
+        } => {
+            swallow_text =
+                *pressed && owns_key(modifiers.command, modifiers.alt, modifiers.shift, *key);
+            if !swallow_text {
+                return true;
+            }
             if let Some(shortcut) = shortcut_for(
                 modifiers.command,
                 modifiers.alt,
@@ -7444,16 +7641,9 @@ fn take_chords(events: &mut Vec<egui::Event>) -> Vec<Shortcut> {
             ) {
                 actions.push(shortcut);
             }
+            false
         }
-    }
-    events.retain(|event| match event {
-        egui::Event::Key {
-            key,
-            modifiers,
-            pressed: true,
-            ..
-        } if owns_key(modifiers.command, modifiers.alt, modifiers.shift, *key) => false,
-        egui::Event::Text(_) if swallow_text => false,
+        egui::Event::Text(_) => !std::mem::take(&mut swallow_text),
         _ => true,
     });
     actions
@@ -7764,6 +7954,122 @@ mod tests {
         assert!(owns_key(true, false, false, Key::F));
         assert!(!owns_key(false, false, false, Key::F));
         assert_eq!(shortcut_for(true, true, false, Key::F, false), None);
+    }
+
+    #[test]
+    fn a_shortcut_does_not_eat_the_next_keystroke_in_the_same_frame() {
+        let mut events = vec![
+            press(Key::F, Modifiers::COMMAND, false),
+            Event::Text("f".into()),
+            release(Key::F),
+            press(Key::R, Modifiers::NONE, false),
+            Event::Text("r".into()),
+        ];
+        assert_eq!(take_chords(&mut events), vec![Shortcut::FindPage]);
+        assert_eq!(
+            events,
+            vec![
+                release(Key::F),
+                press(Key::R, Modifiers::NONE, false),
+                Event::Text("r".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn reopening_find_replaces_the_query_and_selects_the_requested_match() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut find = crate::page_find::PageFind {
+            open: true,
+            focus: true,
+            query: "bus".into(),
+            ..Default::default()
+        };
+        let frame = |find: &mut crate::page_find::PageFind, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                let space = Rect::from_min_size(ui.next_widget_position(), vec2(680.0, BAR_ROW));
+                super::show_page_find(
+                    ui,
+                    &super::Theme::light(),
+                    find,
+                    "trip",
+                    "🍎 Rail\nRail\nRail",
+                    space,
+                );
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(&mut find, vec![]);
+        frame(&mut find, vec![Event::Text("rail".into())]);
+        assert_eq!(find.query, "rail");
+        assert_eq!(find.ranges, vec![2..6, 7..11, 12..16]);
+        frame(
+            &mut find,
+            vec![
+                press(Key::Enter, Modifiers::SHIFT, false),
+                release(Key::Enter),
+            ],
+        );
+        assert_eq!(find.index, 2);
+        frame(&mut find, vec![press(Key::Enter, Modifiers::NONE, false)]);
+        assert_eq!(find.index, 0);
+        frame(
+            &mut find,
+            vec![press(Key::Enter, Modifiers::COMMAND, false)],
+        );
+        assert_eq!(find.selection, Some(2..6));
+        assert!(!find.open);
+    }
+
+    #[test]
+    fn find_actions_stay_on_whole_rows_in_a_narrow_window() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut find = crate::page_find::PageFind {
+            open: true,
+            query: "room".into(),
+            ..Default::default()
+        };
+        ctx.run_ui(Default::default(), |ui| {
+            let width = 420.0 - crate::sheets::SIDEBAR_WIDTH - 2.0 * super::theme::token::SPACE_5;
+            ui.set_width(width);
+            let space = Rect::from_min_size(ui.next_widget_position(), vec2(width, BAR_ROW));
+            super::show_page_find(ui, &super::Theme::dark(), &mut find, "trip", "Room", space);
+            assert!(ui.min_rect().width() <= width);
+            assert!(ui.min_rect().height() < 4.0 * super::theme::token::HIT);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    #[test]
+    fn hovering_never_reuses_a_reply_after_the_page_changes() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut hover = super::HoverCache {
+            cursor: Some(3),
+            hit: None,
+            pending: Some(rx),
+        };
+        assert!(!hover.needs_lookup(9));
+        hover.invalidate();
+        tx.send(Some(super::engine::Hover {
+            start: 1,
+            end: 5,
+            value: "42".into(),
+            source_title: None,
+            source_handle: None,
+            used_by: 0,
+        }))
+        .unwrap();
+        assert!(hover.needs_lookup(3));
+        assert!(hover.hit.is_none());
+        assert!(hover.pending.is_none());
     }
 
     #[test]

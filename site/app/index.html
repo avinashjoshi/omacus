@@ -172,6 +172,13 @@
         </div>
         <p class="empty-hint" hidden data-empty>Pages are in the sidebar. Open it from the pages button, then pick one or start a new page.</p>
         <div class="cm-host" data-text></div>
+        <div class="line-tools" role="group" aria-label="Current line" data-line-tools>
+          <button type="button" data-line-step="-1" aria-label="Previous line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+          <button type="button" data-line-step="1" aria-label="Next line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <span data-line-number></span>
+          <button type="button" data-line-copy hidden><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></svg></button>
+          <button type="button" data-line-done>Done</button>
+        </div>
       </div>
       <div class="confirm-scrim" aria-hidden="true"></div>
       <div class="confirm" hidden data-handle role="dialog" aria-modal="true" aria-labelledby="handle-title">

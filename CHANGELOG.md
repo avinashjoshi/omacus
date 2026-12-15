@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Scroll and find calculations more easily on desktop**
+
+Long pages scroll more smoothly while Omacus looks up values under the pointer. Press Ctrl+F (Command+F on Mac) to find a word, then choose Edit match to select it on the page.
+
 **Faster answers as you type**
 
 Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
@@ -9,6 +13,10 @@ Omacus reuses earlier calculations when you edit a long page. Pages that use val
 **Keep edits moving between your devices**
 
 Reopen Omacus after working offline and your changes still sync, including pages you deleted or restored. If two devices change the same line, you can choose which copy to keep.
+
+**Easier editing on a phone**
+
+Editing a long page on the web now keeps the lines above and below the screen intact. On a phone, use the row above the keyboard to move between lines, copy an answer, or tap Done to read.
 
 ## 1.0.20
 
