@@ -1983,7 +1983,7 @@ function applyDefinition(view, edit) {
 }
 
 function heading(text) {
-  const line = (text ?? "").split("\n").map((l) => l.trim()).find((l) => l) ?? "";
+  const line = (text ?? "").match(/\S[^\n]*/)?.[0] ?? "";
   const t = line.replace(/^[#/\s]+/, "").trim();
   return t || "Untitled";
 }
@@ -2093,6 +2093,7 @@ function onInput() {
   editedAt = performance.now();
   armHintTimer();
   noteActivity();
+  const previous = editingText();
   const text = view.state.doc.toString();
   if (state.active === "shared") {
     state.shared.text = text;
@@ -2114,7 +2115,7 @@ function onInput() {
     }, 300);
   }
   evaluate();
-  renderSidebar();
+  if (heading(text) !== heading(previous)) renderSidebar();
   syncEmpty();
 }
 
@@ -2818,17 +2819,45 @@ function copyAnswer(span, display) {
   });
 }
 
-// Colours and answers for the whole sheet. Sheets are short, so it's redone per change.
+function highlight(doc, previous, changes) {
+  const vars = definedVars(doc.toString());
+  const reuse = previous && vars.size === previous.vars.size && [...vars].every(name => previous.vars.has(name));
+  let from = 0;
+  let to = doc.length;
+  if (reuse) {
+    from = doc.length;
+    to = 0;
+    changes.iterChangedRanges((_a, _b, start, end) => {
+      from = Math.min(from, doc.lineAt(start).from);
+      to = Math.max(to, doc.lineAt(end).to);
+    });
+  }
+  const marks = [];
+  const last = doc.lineAt(to).number;
+  for (let n = doc.lineAt(from).number; n <= last; n++) {
+    const line = doc.line(n);
+    for (const [start, end, cls] of lineSpans(line.text, vars)) {
+      if (end > start) marks.push(Decoration.mark({ class: cls }).range(line.from + start, line.from + end));
+    }
+  }
+  const deco = reuse ? previous.deco.map(changes).update({
+    filterFrom: from, filterTo: to, filter: () => false, add: marks,
+  }) : Decoration.set(marks);
+  return { vars, deco };
+}
+
+const syntaxField = StateField.define({
+  create: state => highlight(state.doc),
+  update: (value, tr) => tr.docChanged ? highlight(tr.newDoc, value, tr.changes) : value,
+  provide: field => EditorView.decorations.from(field, value => value.deco),
+});
+
 function decorate(doc, answers) {
   const out = new RangeSetBuilder();
-  const vars = definedVars(doc.toString().split("\n"));
-  for (let n = 1; n <= doc.lines; n++) {
-    const line = doc.line(n);
+  for (let n = 1; n <= answers.length; n++) {
     const r = answers[n - 1];
-    const spans = lineSpans(line.text, vars);
-    for (const [from, to, cls] of spans) {
-      if (to > from) out.add(line.from + from, line.from + to, Decoration.mark({ class: cls }));
-    }
+    if (!r?.display && !r?.note) continue;
+    const line = doc.line(n);
     if (r?.display) out.add(line.to, line.to, Decoration.widget({ widget: new Answer(r), side: 1 }));
     else if (r?.note && !r.stale && (!r.hint || hintReady(n))) {
       out.add(line.to, line.to, Decoration.widget({ widget: new Note(r.note, r.hint), side: 1 }));
@@ -3169,7 +3198,7 @@ function noteDefinitionEdit(view, before, after) {
     else showRefPrompt(view, withForeign(edit));
     return;
   }
-  const fresh = JSON.parse(definitionChange(before, after));
+  const fresh = continued && JSON.parse(definitionChange(before, after));
   if (fresh) {
     refDismissed = false;
     refBase = before;
@@ -3238,7 +3267,7 @@ function renameAtCaret() {
 // A finger held on a name opens the rename field. A mouse right-click opens the menu.
 // contextmenu is the long-press on some phones; the timer covers the ones that never fire it.
 const LONG_PRESS_MS = 550;
-let pressOpenedAt = 0;
+let pressOpenedAt = -Infinity;
 
 function armRenamePress(view) {
   const dom = view.contentDOM;
@@ -3397,7 +3426,7 @@ function pageMatches(doc, query) {
   return Array.from(doc.matchAll(new RegExp(escaped, "giu")), m => ({ from: m.index, to: m.index + m[0].length }));
 }
 function pageFindState(doc, query, index = 0) {
-  const matches = pageMatches(doc.toString(), query);
+  const matches = query ? pageMatches(doc.toString(), query) : [];
   index = Math.min(index, Math.max(0, matches.length - 1));
   const deco = Decoration.set(matches.map((m, i) => Decoration.mark({ class: i === index ? "page-match page-match-current" : "page-match" }).range(m.from, m.to)));
   return { query, index, matches, deco };
@@ -3482,6 +3511,7 @@ const editorExtensions = [
     },
   }),
   EditorView.lineWrapping,
+  syntaxField,
   sheetField,
   autocompletion({ override: [completions], defaultKeymap: false, icons: false }),
   hoverTooltip(hoverSource, {
@@ -3491,7 +3521,13 @@ const editorExtensions = [
     },
   }),
   EditorView.updateListener.of((update) => {
-    paintPageFind(update.state);
+    if (!pageFindBar.hidden && update.startState.field(pageFindField) !== update.state.field(pageFindField)) {
+      paintPageFind(update.state);
+    }
+    if (el.page.classList.contains("kb-up") &&
+        (update.focusChanged || update.selectionSet || update.startState.field(sheetField) !== update.state.field(sheetField))) {
+      paintLineTools(update.state);
+    }
     // A doc change has to recalculate even when the completion check throws.
     // completionStatus wants the state; passing the view throws, which used to
     // skip this and leave the new line blank and the lines below it dimmed.
@@ -3533,6 +3569,40 @@ function completionOpen(state) {
 
 const view = new EditorView({ parent: el.host, state: EditorState.create({ doc: "", extensions: editorExtensions }) });
 
+const lineTools = $("[data-line-tools]");
+const lineCopy = $("[data-line-copy]");
+const lineNumber = $("[data-line-number]");
+const lineSteps = $$("[data-line-step]");
+
+function paintLineTools(state) {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const answer = state.field(sheetField).answers[line.number - 1];
+  const display = answer?.stale ? "" : answer?.display || "";
+  lineSteps[0].disabled = line.number === 1;
+  lineSteps[1].disabled = line.number === state.doc.lines;
+  const label = `Line ${line.number}`;
+  if (lineNumber.textContent !== label) lineNumber.textContent = label;
+  if (lineCopy.firstElementChild.textContent === display) return;
+  lineCopy.hidden = !display;
+  lineCopy.firstElementChild.textContent = display;
+  lineCopy.setAttribute("aria-label", `Copy answer: ${display}`);
+}
+
+lineTools.addEventListener("pointerdown", event => event.preventDefault());
+for (const button of lineSteps) {
+  button.addEventListener("click", () => {
+    const { doc, selection } = view.state;
+    const n = doc.lineAt(selection.main.head).number + Number(button.dataset.lineStep);
+    if (n < 1 || n > doc.lines) return;
+    view.dispatch({ selection: { anchor: doc.line(n).to }, scrollIntoView: true });
+    view.focus();
+  });
+}
+lineCopy.addEventListener("click", () => {
+  if (!lineCopy.hidden) copyAnswer(lineCopy, lineCopy.firstElementChild.textContent);
+});
+$("[data-line-done]").addEventListener("click", () => document.activeElement?.blur());
+
 // An iPhone keyboard can show composition or an autocorrect in the DOM before
 // that text is in the document. Once the editor's own update has had a turn,
 // if the DOM is still ahead, commit it so the answer column sees it.
@@ -3563,40 +3633,32 @@ function lineSource(el) {
   walk(el);
   return plainTyped(text);
 }
-function typedFromDom() {
-  const lines = [...view.contentDOM.querySelectorAll(".cm-line")];
-  if (!lines.length) return null;
-  return lines.map(lineSource).join("\n");
-}
-function caretInDom() {
-  const sel = document.getSelection();
-  if (!sel?.anchorNode || !view.contentDOM.contains(sel.anchorNode)) return null;
-  let index = 0;
-  for (const line of view.contentDOM.querySelectorAll(".cm-line")) {
-    if (line.contains(sel.anchorNode)) {
-      const range = document.createRange();
-      range.setStart(line, 0);
-      range.setEnd(sel.anchorNode, sel.anchorOffset);
-      return index + plainTyped(range.toString()).length;
-    }
-    index += lineSource(line).length + 1;
-  }
-  return null;
-}
 let typedFrame = 0;
 function commitTypedText() {
-  if (committingTyped || !view.hasFocus) return;
-  const dom = typedFromDom();
-  if (dom == null) return;
-  const doc = view.state.doc.toString();
-  if (dom === doc) return;
-  const caret = caretInDom();
+  if (committingTyped || !view.hasFocus || view.composing) return;
+  const sel = document.getSelection();
+  if (!sel?.isCollapsed || !sel.anchorNode) return;
+  const node = sel.anchorNode;
+  const row = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(".cm-line");
+  if (row?.parentElement !== view.contentDOM) return;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  if (view.posAtDOM(row, 0) !== line.from ||
+      !view.visibleRanges.some(range => range.from <= line.from && range.to >= line.to)) return;
+  const dom = lineSource(row);
+  if (dom === line.text) return;
+  const range = document.createRange();
+  range.setStart(row, 0);
+  range.setEnd(node, sel.anchorOffset);
+  const caret = Math.min(dom.length, plainTyped(range.toString()).length);
   committingTyped = true;
-  view.dispatch({
-    changes: { from: 0, to: view.state.doc.length, insert: dom },
-    selection: { anchor: Math.max(0, Math.min(dom.length, caret ?? dom.length)) },
-  });
-  committingTyped = false;
+  try {
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert: dom },
+      selection: { anchor: line.from + caret },
+    });
+  } finally {
+    committingTyped = false;
+  }
 }
 function scheduleTypedCommit() {
   cancelAnimationFrame(typedFrame);
@@ -3618,6 +3680,7 @@ armRenamePress(view);
 // Without workers, the page calculates itself.
 const HANG_MS = 5000;
 let worker = null;
+let engineModule;
 let ratesJson = null;
 let seq = 0;
 let latest = null; // the newest { seq, sheet, text } sent
@@ -3648,7 +3711,11 @@ function startWorker() {
     copies.clear();
     evaluate();
   };
-  worker.postMessage({ type: "init", wasm: new URL(WASM, location.href).href, rates: ratesJson });
+  try {
+    worker.postMessage({ type: "init", wasm: engineModule, rates: ratesJson });
+  } catch {
+    worker.postMessage({ type: "init", wasm: WASM, rates: ratesJson });
+  }
   // Messages wait in the worker until its engine is ready.
   if (latest && answered < latest.seq) worker.postMessage({ type: "sheet", ...latest });
   for (const [id, c] of copies) {
@@ -3680,29 +3747,30 @@ setInterval(() => {
 function show(answers, text, done) {
   const now = view.state.doc.toString();
   const shown = view.state.field(sheetField).answers;
-  results = realign(text, answers, now, shown);
+  results = done && text === now ? answers : realign(text, answers, now, shown);
   resultsText = now;
   resultsExact = done && text === now;
   view.dispatch({ effects: setResults.of(results) });
-  syncEmpty();
   if (pagePreviewOpen) refreshPagePreview();
 }
 
-let frame = 0;
+let evaluationQueued = false;
 function evaluate() {
-  cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(() => {
+  if (evaluationQueued) return;
+  evaluationQueued = true;
+  const run = () => {
+    evaluationQueued = false;
     const text = view.state.doc.toString();
     const sheet = state.active ?? "";
-    const pages = pageCatalog();
-    const handle = currentHandle();
     if (worker) {
-      latest = { seq: ++seq, sheet, handle, text, pages };
+      latest = { seq: ++seq, sheet, handle: currentHandle(), text, pages: text.includes("@") ? pageCatalog() : null };
       worker.postMessage({ type: "sheet", ...latest });
     } else if (calc) {
-      show(JSON.parse(calc.evaluateSheetWith(sheet, handle, text, JSON.stringify(pages))), text, true);
+      show(JSON.parse(pageLayout(text)), text, true);
     }
-  });
+  };
+  if (worker) queueMicrotask(run);
+  else requestAnimationFrame(run);
 }
 
 // The sheet with its answers, for the clipboard: the answers on screen when they're
@@ -3713,27 +3781,21 @@ function laidOut(text, markdown) {
   if (!worker) return Promise.resolve(lay(pageLayout(text)));
   const id = ++seq;
   const handle = currentHandle();
-  const pages = pageCatalog();
+  const pages = text.includes("@") ? pageCatalog() : null;
   worker.postMessage({ type: "copy", seq: id, sheet: state.active ?? "", handle, text, pages });
   return new Promise((resolve) => copies.set(id, { sheet: state.active ?? "", handle, text, pages, resolve })).then(lay);
 }
 
 // Without a worker: the answers worked out here.
 function pageLayout(text) {
+  if (!text.includes("@")) return calc.evaluateSheet(state.active ?? "", text);
   return calc.evaluateSheetWith(state.active ?? "", currentHandle(), text, JSON.stringify(pageCatalog()));
 }
 
-let varCache = { text: "", vars: new Set() };
-function definedVars(lines) {
-  const text = lines.join("\n");
-  if (engineReady) {
-    if (varCache.text !== text) {
-      varCache = { text, vars: new Set(JSON.parse(variables(text))) };
-    }
-    return varCache.vars;
-  }
+function definedVars(text) {
+  if (engineReady) return new Set(JSON.parse(variables(text)));
   const vars = new Set();
-  for (const l of lines) {
+  for (const l of text.split("\n")) {
     const m = l.match(/^\s*([A-Za-z_]\w*)\s*=[^=]/);
     if (m) vars.add(m[1]);
   }
@@ -6103,8 +6165,17 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds) {
   }
 }
 
+async function compileEngine() {
+  const response = await fetch(WASM);
+  if (!response.ok) throw new Error(`Could not load the engine (${response.status})`);
+  if (WebAssembly.compileStreaming && response.headers.get("Content-Type") === "application/wasm") {
+    return WebAssembly.compileStreaming(response);
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
 async function start() {
-  await storeReady();
+  [engineModule] = await Promise.all([compileEngine(), storeReady()]);
   settings = loadSettings();
   applySettings();
   const persistNote = $("[data-persist-note]");
@@ -6136,7 +6207,7 @@ async function start() {
       saveIndex();
     }
   }
-  await init({ module_or_path: WASM });
+  await init({ module_or_path: engineModule });
   try {
     document.documentElement.dataset.wasmVersion = appVersion();
   } catch {
@@ -6185,7 +6256,9 @@ async function start() {
       setSyncPlaces,
     });
   }
-  if (matchMedia("(min-width: 761px)").matches && typeOnOpen()) view.focus();
+  if (matchMedia("(min-width: 761px)").matches && typeOnOpen() && document.activeElement === document.body) {
+    view.focus();
+  }
 }
 
 start().catch((e) => {
