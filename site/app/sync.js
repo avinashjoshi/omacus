@@ -1147,6 +1147,7 @@ export async function mountSync(api) {
     }
     const started = beginSave(state);
     const snap = await api.snapshot();
+    if (suspended) return;
     const packed = await pack(snap.doc, snap.pages);
     const sealed = await sealPacked(packed);
     try {
@@ -1230,7 +1231,7 @@ export async function mountSync(api) {
   }
 
   async function tick() {
-    if (ticking || state.busy || !state.desk || !state.account) return;
+    if (suspended || ticking || state.busy || !state.desk || !state.account) return;
     if (state.screen === "approve") {
       ticking = true;
       try { await watchApproval(); }

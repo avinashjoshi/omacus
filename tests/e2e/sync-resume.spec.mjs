@@ -166,6 +166,24 @@ test("an offline delete and restore survive reload and a failed pull on resume",
     await expect(second.locator('[data-id="trip"]')).toBeVisible();
     await expect.poll(() => second.evaluate(() => window.omacusPageText("trip"))).toBe("Trip budget\nferry 7");
     await expect.poll(() => checkpoint(second)).toMatchObject({ tombs: [], slots: expect.arrayContaining(["trip"]) });
+
+    const mailbox = "**/v1/mailboxes/*";
+    let writes = 0;
+    const hideDuringPull = async (route) => {
+      if (route.request().method() === "GET") {
+        await first.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+      } else if (route.request().method() === "PUT") writes++;
+      await route.fallback();
+    };
+    await first.route(mailbox, hideDuringPull);
+    const read = first.waitForResponse(mailbox);
+    await first.evaluate(() => window.omacusReplacePage("trip", "Trip budget\nferry 8"));
+    await read;
+    await first.evaluate(() => navigator.locks.request("omacus-sync-test", () => {}));
+    await first.unroute(mailbox, hideDuringPull);
+    expect(writes).toBe(0);
+    await first.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect.poll(() => second.evaluate(() => window.omacusPageText("trip"))).toBe("Trip budget\nferry 8");
   } finally {
     await Promise.all([a.close(), b.close()]);
     box.kill();
