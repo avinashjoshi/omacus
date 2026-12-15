@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.21
 
 **Scroll and find calculations more easily on desktop**
 
