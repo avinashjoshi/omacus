@@ -64,3 +64,20 @@ test('touch layout exposes find through the page menu', async ({browser}) => {
   await expect(page.locator('[data-page-find]')).toBeHidden();
   await context.close();
 });
+
+test('finishing startup does not take focus from Find', async ({page}) => {
+  let resume;
+  const held = new Promise(resolve => { resume = resolve; });
+  await page.route('**/pkg/omacus_sync_web_bg.wasm', async route => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/app/', { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-loading]').waitFor({ state: 'detached' });
+  const input = page.locator('[data-page-find-input]');
+  await page.keyboard.press('Control+f');
+  await expect(input).toBeFocused();
+  resume();
+  await expect(page.locator('.sync-chip')).toHaveAttribute('data-ready', '1');
+  expect(await input.evaluate(node => node === document.activeElement)).toBe(true);
+});

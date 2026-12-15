@@ -857,6 +857,82 @@ body.dragging-side .sheet-list {
   caret-color: var(--app-accent);
 }
 
+.line-tools {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .kb-up:not(.drawer, .embed) .editor:has(> .cm-host:focus-within, > .line-tools:focus-within) > .cm-host {
+    bottom: calc(var(--hit) + 1px);
+  }
+
+  .kb-up:not(.drawer, .embed) .editor:has(> .cm-host:focus-within, > .line-tools:focus-within) > .line-tools {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    inset: auto 0 0;
+    padding-inline: max(var(--space-1), var(--safe-left)) max(var(--space-1), var(--safe-right));
+    border-top: 1px solid var(--app-line);
+    background: var(--app-side);
+    color: var(--app-dim);
+    font: var(--type-caption) var(--sans);
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .line-tools button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--hit);
+    height: var(--hit);
+    padding: 0 var(--space-2);
+    color: var(--app-fg);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    font: 500 var(--type-body) var(--sans);
+    cursor: pointer;
+  }
+
+  .line-tools button:active { background: var(--app-hover); }
+  .line-tools button:disabled { opacity: 0.4; cursor: default; }
+  .line-tools svg {
+    flex: none;
+    width: var(--space-5);
+    height: var(--space-5);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .line-tools [data-line-number] {
+    margin-inline: var(--space-1) auto;
+  }
+
+  .line-tools [data-line-copy] {
+    gap: var(--space-1);
+    color: var(--app-accent);
+    font-family: var(--mono);
+  }
+
+  .line-tools [data-line-copy] span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .line-tools [data-line-copy] svg {
+    width: var(--space-4);
+    height: var(--space-4);
+  }
+
+  .kb-up:has(.cm-host:focus-within, .line-tools:focus-within) .toast {
+    bottom: calc(var(--hit) + var(--space-2) + var(--kb, 0px));
+  }
+}
+
 .cm-editor .cm-line {
   padding: 0;
 }

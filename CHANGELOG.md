@@ -6,6 +6,10 @@
 
 Omacus reuses earlier calculations when you edit a long page. Pages that use values from other pages can now finish calculating without starting over between updates.
 
+**Easier editing on a phone**
+
+Editing a long page on the web now keeps the lines above and below the screen intact. On a phone, use the row above the keyboard to move between lines, copy an answer, or tap Done to read.
+
 **Faster imports and saves for long pages**
 
 Omacus spends less time opening a long page for the first time and saving edits as you type. Lines added on two devices stay separate when you save or choose between conflicting edits.
