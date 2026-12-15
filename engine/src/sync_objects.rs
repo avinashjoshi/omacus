@@ -205,15 +205,11 @@ pub fn three_way(
     Ok(text)
 }
 
-fn place_in(doc: &[u8], page_id: &str) -> Option<String> {
-    omacus_doc::Library::load(doc).ok()?.place_of(page_id)
-}
-
 fn place_of_doc(doc: &[u8], page_id: &str) -> Option<String> {
     if doc.is_empty() {
         return None;
     }
-    place_in(doc, page_id)
+    omacus_doc::Library::load(doc).ok()?.place_of(page_id)
 }
 
 fn with_place(doc: &[u8], page_id: &str, folder: Option<&str>) -> Result<Vec<u8>, SyncKeyError> {
@@ -224,13 +220,7 @@ fn with_place(doc: &[u8], page_id: &str, folder: Option<&str>) -> Result<Vec<u8>
     Ok(lib.save())
 }
 
-fn folders_of(doc: &[u8]) -> Vec<FolderRow> {
-    if doc.is_empty() {
-        return Vec::new();
-    }
-    let Ok(lib) = omacus_doc::Library::load(doc) else {
-        return Vec::new();
-    };
+fn folders_of(lib: &omacus_doc::Library) -> Vec<FolderRow> {
     lib.folders()
         .into_iter()
         .map(|folder| FolderRow {
@@ -487,13 +477,6 @@ fn decode_shared(bytes: &[u8], at: &mut usize) -> Result<SharedSeal, SyncKeyErro
     })
 }
 
-fn shared_json(doc: &[u8]) -> String {
-    omacus_doc::Library::load(doc)
-        .ok()
-        .and_then(|lib| lib.vault_json())
-        .unwrap_or_default()
-}
-
 /// The sidebar, trash, handles, and preferences travel as their own object.
 /// An empty page id marks that slot. It is not a page.
 fn seal_shared(
@@ -576,6 +559,7 @@ pub fn plan(
     let mut slots = Vec::new();
     let mut objects = Vec::new();
     let mut seen = HashSet::new();
+    let library = omacus_doc::Library::load(&set.doc).ok();
     for (page_id, text) in &set.pages {
         if !set.meta.in_vault(page_id) {
             continue;
@@ -584,7 +568,7 @@ pub fn plan(
             return Err(SyncKeyError::Corrupt);
         }
         let hash = content_hash(text);
-        let wanted_place = place_in(&set.doc, page_id);
+        let wanted_place = library.as_ref().and_then(|lib| lib.place_of(page_id));
         if let Some(prev) = previous.iter().find(|slot| slot.page_id == *page_id) {
             if prev.hash == hash
                 && !prev.doc.is_empty()
@@ -661,8 +645,8 @@ pub fn plan(
             .map(|prev| prev.object_id)
             .collect()
     };
-    let folders = folders_of(&set.doc);
-    let shared_json = shared_json(&set.doc);
+    let folders = library.as_ref().map(folders_of).unwrap_or_default();
+    let shared_json = library.and_then(|lib| lib.vault_json()).unwrap_or_default();
     let shared = if shared_json.is_empty() {
         if let Some(prev) = previous.iter().find(|slot| slot.page_id.is_empty()) {
             drop_ids.push(prev.object_id);
@@ -795,7 +779,14 @@ pub fn assemble(
             // This phone has not changed the page since the last sync, so the
             // incoming copy wins. A line deleted there stays deleted.
             (Some(current), Some(ancestor)) if current == ancestor => incoming.clone(),
-            (Some(current), Some(ancestor)) => three_way(id, ancestor, current, incoming)?,
+            (Some(current), Some(ancestor)) if incoming == ancestor => current.to_string(),
+            (Some(current), Some(ancestor)) => {
+                lib.reconcile(id, ancestor, None);
+                lib.reconcile(id, current, Some(incoming));
+                let merged = lib.snapshot(id).ok_or(SyncKeyError::Corrupt)?;
+                lib.note_written(id, &merged);
+                merged
+            }
             (Some(current), None) => three_way(id, "", current, incoming)?,
         };
         if lib.snapshot(id).as_deref() != Some(text.as_str()) {
@@ -1043,6 +1034,32 @@ mod tests {
         let text = &round.pages.iter().find(|(id, _)| id == "harbor").unwrap().1;
         assert!(!text.contains("bread"), "{text}");
         assert!(text.contains("ferry = 40"), "{text}");
+    }
+
+    #[test]
+    fn the_same_line_edited_offline_still_offers_both_copies() {
+        let vault = VaultKey::generate().unwrap();
+        let set = sample_set(vec![("trip".into(), "Trip\ntrain 8".into())]);
+        let first = plan(&vault, 1, &set, &[], 1).unwrap();
+        let remote = sample_set(vec![("trip".into(), "Trip\ntrain 9".into())]);
+        let second = plan(&vault, 1, &remote, &first.slots, 2).unwrap();
+        let incoming = [Incoming {
+            id: second.objects[0].id,
+            revision: 2,
+            body: second.objects[0].body.clone(),
+        }];
+        let local = page_document(&first.slots[0].doc, "trip", "Trip\ntrain 10").unwrap();
+        let opened = assemble(&second.manifest, &incoming, &first.slots, &local).unwrap();
+        let round = PageSet::from_bytes(&opened.packed).unwrap();
+        let mut lib = omacus_doc::Library::load(&round.doc).unwrap();
+        let conflicts = lib.conflicts();
+        assert_eq!(conflicts.len(), 1);
+        let conflict = &conflicts[0];
+        assert_eq!(conflict.ours, "train 10");
+        assert_eq!(conflict.theirs, "train 9");
+        assert_eq!(round.pages[0].1, "Trip\ntrain 10");
+        assert!(lib.pick("trip", &conflict.line_id, true));
+        assert_eq!(lib.snapshot("trip").as_deref(), Some("Trip\ntrain 9"));
     }
 
     #[test]

@@ -88,6 +88,31 @@ const query = new URLSearchParams({
 const refused = await call("GET", `${path}?${query}`, undefined, { upgrade: "websocket" });
 assert(refused.status === 404, `a reused nonce opened a socket ${refused.status}`);
 
+const invitePath = `${pullPath}/invites`;
+const invite = { hash: "ef".repeat(32) };
+const inviteHeaders = await authHeaders(device, "POST", invitePath, JSON.stringify(invite));
+const update = { revision: 2, record: await makeRecord(device, "quay") };
+const updateHeaders = await authHeaders(device, "PUT", pullPath, JSON.stringify(update));
+updateHeaders["if-match"] = '"2"';
+const get = store.get.bind(store);
+store.get = async (key) => {
+  const snapshot = await get(key);
+  if (key === `m:${account}`) {
+    store.get = get;
+    const invited = await call("POST", invitePath, invite, inviteHeaders);
+    assert(invited.status === 200, "the concurrent invite was not saved");
+    const changed = await call("PUT", pullPath, update, updateHeaders);
+    assert(changed.status === 200, "the concurrent edit was not saved");
+  }
+  return snapshot;
+};
+const reconnect = await authHeaders(device, "GET", path, "");
+const resumed = await call("GET", path, undefined, { ...reconnect, upgrade: "websocket" });
+const after = await get(`m:${account}`);
+assert(after.invite?.hash === invite.hash, "opening a socket erased the new invite");
+assert(after.revision === 3 && after.record === update.record, "opening a socket rolled back the latest edit");
+assert(resumed.raw === '{"rev":3}', "the reconnected device missed the latest revision");
+
 // RFC 6455 section 1.3. A swapped guid makes every real socket fail the handshake.
 const guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const relayBox = readFileSync(new URL("../../tests/e2e/relay-box.mjs", import.meta.url), "utf8");

@@ -1886,8 +1886,7 @@ rental = rent + 50
     fn restore_trashed(&mut self, id: &str) {
         if let Some(title) = self.store.restore(id) {
             if let Some(sheet) = self.store.sheets.iter().find(|sheet| sheet.id == id) {
-                let text = sheet.text.clone();
-                self.sync.restore_page(id, &text);
+                self.sync.restore_page(id, sheet.stored());
             }
             self.trash_at = None;
             self.toast = Some(Toast::info(format!("Restored \u{201c}{title}\u{201d}")));
@@ -2924,9 +2923,25 @@ rental = rent + 50
                 }
             } else if self.cross_undo.is_some() {
                 self.restore_cross_undo();
-            } else if self.store.undo_delete().is_some() {
-                self.sheet_switched();
-                self.touched();
+            } else {
+                let before: HashSet<_> = self
+                    .store
+                    .sheets
+                    .iter()
+                    .map(|sheet| sheet.id.clone())
+                    .collect();
+                if self.store.undo_delete().is_some() {
+                    for sheet in self
+                        .store
+                        .sheets
+                        .iter()
+                        .filter(|sheet| !before.contains(&sheet.id))
+                    {
+                        self.sync.restore_page(&sheet.id, sheet.stored());
+                    }
+                    self.sheet_switched();
+                    self.touched();
+                }
             }
         }
         ctx.request_repaint();
@@ -2962,21 +2977,31 @@ rental = rent + 50
             return;
         }
         if self.sync.active() && self.sync.screen == sync::Screen::Closed {
+            let pages: HashMap<_, _> = self
+                .sync
+                .pages()
+                .iter()
+                .map(|(id, text)| (id, text))
+                .collect();
             let edits: Vec<(String, String, bool)> = self
                 .store
                 .sheets
                 .iter()
-                .filter(|sheet| sheet.revealed())
-                .map(|sheet| (sheet.id.clone(), sheet.text.clone(), sheet.locked()))
+                .filter_map(|sheet| {
+                    let id = &sheet.id;
+                    let text = sheet.stored();
+                    if pages.get(id).is_some_and(|have| have.as_str() == text) {
+                        if self.sync_base.get(id).map(String::as_str) != Some(text) {
+                            self.sync_base.insert(id.clone(), text.to_string());
+                        }
+                        None
+                    } else {
+                        Some((id.clone(), text.to_string(), sheet.locked()))
+                    }
+                })
                 .collect();
             for (id, text, locked) in edits {
                 let have = self.sync.page_text(&id).map(str::to_string);
-                if have.as_deref() == Some(text.as_str()) {
-                    if self.sync_base.get(&id) != Some(&text) {
-                        self.sync_base.insert(id, text);
-                    }
-                    continue;
-                }
                 let base = self.sync_base.get(&id).cloned();
                 // A page typed in while the other device's lines arrived has
                 // neither copy whole. Both are kept, and the page shows them.
@@ -3050,9 +3075,21 @@ rental = rent + 50
         match rx.try_recv() {
             Ok(session) => {
                 self.sync_job = None;
-                self.sync = session;
-                let bytes = self.sync.library_bytes();
+                self.sync.resume(session);
                 if let Some(present) = self.sync.take_present() {
+                    for sheet in &self.store.sheets {
+                        if let Some(base) = self.sync_base.get(&sheet.id)
+                            && !sheet.locked()
+                            && sheet.stored() != base
+                            && self
+                                .sync
+                                .page_text(&sheet.id)
+                                .is_some_and(|text| text != sheet.stored())
+                        {
+                            self.sync.note_edit_since(&sheet.id, base, sheet.stored());
+                        }
+                    }
+                    let bytes = self.sync.library_bytes();
                     self.store.sync();
                     self.store.adopt_library(&bytes);
                     let prefs = self.store.apply_shared(&present);

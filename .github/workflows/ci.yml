@@ -91,6 +91,11 @@ jobs:
           name: windows-window
           path: ${{ runner.temp }}/omacus-window.png
           if-no-files-found: ignore
+      - name: Native sync round trip
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked
+          node tests/e2e/joined-native.mjs
       # The .dmg window (layout and background) builds, from a debug app bundle.
       - name: macOS .dmg
         if: runner.os == 'macOS' && github.event_name == 'pull_request' # releases check their own disk images
@@ -98,7 +103,6 @@ jobs:
         run: |
           python3 -m pip install --break-system-packages dmgbuild==1.6.5
           tiffutil -cathidpicheck installer/dmg-background.png installer/dmg-background@2x.png -out installer/dmg-background.tiff
-          cargo build --locked
           python3 .github/scripts/bundle-macos.py target/debug/omacus "$RUNNER_TEMP/bundle"
           .github/scripts/dmg-retry.sh 180 dmgbuild -s installer/dmg-settings.py -D app="$RUNNER_TEMP/bundle/Omacus.app" Omacus omacus-macos-debug.dmg
           .github/scripts/dmg-retry.sh 60 hdiutil attach -quiet -nobrowse -readonly -mountpoint mnt omacus-macos-debug.dmg

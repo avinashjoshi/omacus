@@ -3,20 +3,18 @@
 // WebCrypto key. The page's strict policy is what keeps other scripts out.
 import { SYNC_URL } from "./sync-config.js";
 import { APP_VERSION } from "./version.js";
-import { approvalCard, beginSave, chipLabel, dedupeWelcome, FETCH_TIMEOUT_MS, finishSave, followWaits, keepUnlessTombstone, leaveMessage, noteLocalEdit, noteTombstone, noticeWait, openedLabel, pageHeading, pagesDiffer, pollWait, PUSH_DEBOUNCE_MS, removalSentence, setMark, showTurnOnSync } from "./sync-save.mjs";
+import {
+  approvalCard, beginSave, chipLabel, dedupeWelcome, declinedCovers, FETCH_TIMEOUT_MS, finishSave,
+  followWaits, keepUnlessTombstone, leaveMessage, mergeTombstones, noteLocalEdit, noteTombstone,
+  noticeWait, openedLabel, pageHeading, pagesDiffer, pollWait, publishedSlots, PUSH_DEBOUNCE_MS,
+  removalSentence, setMark, showTurnOnSync,
+} from "./sync-save.mjs";
 import { ifTabLeader, tabLockName, withTabLock } from "./sync-leader.mjs";
 import { guessDeviceName as nameFromAgent, isPhone } from "./device-name.js";
 import { deviceListNote, pageOrigin, parseJoinPayload, takeSyncLink } from "./sync-link.mjs";
 import { RECOVERY_WORDS } from "./recovery-words.js";
 import { WORD_CHECK_ERROR, buildChoices, usableList } from "./word-check.js";
-import {
-  activeVault,
-  bookJson,
-  legacyMirror,
-  loadVaultBook,
-  normalizeVault,
-  upsertVault,
-} from "./sync-vaults.mjs";
+import { vaultStore } from "./sync-vaults.mjs";
 
 const LABEL = `omacus v${APP_VERSION}`;
 const FIELD_ERROR_ID = "sync-field-error";
@@ -114,6 +112,7 @@ export async function mountSync(api) {
     editGen: 0,
     basePages: null,
     tombstones: [],
+    pendingPages: new Set(),
     saveError: "",
     saveReached: false,
     saveClock: false,
@@ -158,6 +157,9 @@ export async function mountSync(api) {
     inviteChannel = null;
   }
   let hurry = false;
+  let failures = 0;
+  let reconnect = null;
+  let suspended = false;
   let loop = null;
   let stream = null;
   let ticking = false;
@@ -176,34 +178,12 @@ export async function mountSync(api) {
   let saveTimer = null;
   let naming = false;
 
-  let vaultBook = { active: "", vaults: [] };
-
-  function currentVault() {
-    return activeVault(vaultBook);
-  }
-
-  function storeText(key) {
-    const value = api.storeGet(key);
-    return value == null ? "" : String(value);
-  }
-
-  async function persistVaultBook() {
-    await api.storeSet("sync-vaults", bookJson(vaultBook));
-    const mirror = legacyMirror(currentVault());
-    for (const [key, value] of Object.entries(mirror.set)) await api.storeSet(key, value);
-    for (const key of mirror.remove) if (api.storeRemove) await api.storeRemove(key);
-  }
+  const { current: currentVault, write: writeVault, migrated } = vaultStore(api);
 
   function snapshotVault(extra) {
     const prev = currentVault();
-    const base = Array.isArray(state.basePages) ? JSON.stringify(state.basePages) : (prev?.base || "[]");
     return {
       account: state.account || prev?.account || "",
-      deviceFile: prev?.deviceFile || "",
-      revision: String(state.revision || prev?.revision || 0),
-      slots: state.slots || prev?.slots || "[]",
-      base,
-      paused: prev?.paused === true,
       name: state.vaultName || prev?.name || "My pages",
       deviceName: state.selfName || prev?.deviceName || "",
       deviceRev: String(state.selfRev || prev?.deviceRev || 1),
@@ -212,14 +192,9 @@ export async function mountSync(api) {
       names: JSON.stringify(state.deviceNames || []),
       membership: JSON.stringify(state.membership || []),
       tombstones: JSON.stringify(state.tombstones || []),
+      pendingPages: JSON.stringify([...state.pendingPages]),
       ...extra,
     };
-  }
-
-  async function writeVault(patch) {
-    const prev = currentVault() || normalizeVault({ account: state.account || "" });
-    vaultBook = upsertVault(vaultBook, { ...prev, ...patch });
-    await persistVaultBook();
   }
 
   function pausedFlag() {
@@ -234,6 +209,7 @@ export async function mountSync(api) {
   }
 
   function clearPaused() {
+    if (!pausedFlag()) return;
     if (currentVault()) return writeVault(snapshotVault({ paused: false }));
     if (api.storeRemove) api.storeRemove("sync-paused");
   }
@@ -448,6 +424,7 @@ export async function mountSync(api) {
     state.deviceNames = readJson(vault?.names || api.storeGet("sync-names"), []);
     state.membership = readJson(vault?.membership || api.storeGet("sync-membership"), []);
     state.tombstones = readJson(vault?.tombstones || api.storeGet("sync-tombstones"), []);
+    state.pendingPages = new Set(readJson(vault?.pendingPages, []));
     state.removalDeclined = readJson(api.storeGet("sync-removal-declined"), []);
     state.seenDeviceIds = String(api.storeGet("sync-device-ids") || "");
   }
@@ -477,17 +454,10 @@ export async function mountSync(api) {
   }
 
   function saveNames() {
-    if (api.storeSet) api.storeSet("sync-removal-declined", JSON.stringify(state.removalDeclined || []));
+    const declined = JSON.stringify(state.removalDeclined || []);
+    if (api.storeGet("sync-removal-declined") !== declined) api.storeSet("sync-removal-declined", declined);
     if (currentVault() || state.account) {
-      return writeVault(snapshotVault({
-        deviceName: state.selfName,
-        deviceRev: String(state.selfRev || 1),
-        name: state.vaultName || "My pages",
-        vaultRev: String(state.vaultRev || 1),
-        selfId: state.selfId || "",
-        names: JSON.stringify(state.deviceNames || []),
-        membership: JSON.stringify(state.membership || []),
-      }));
+      return writeVault(snapshotVault());
     }
     api.storeSet("sync-device-name", state.selfName);
     api.storeSet("sync-device-rev", String(state.selfRev || 1));
@@ -497,7 +467,6 @@ export async function mountSync(api) {
     api.storeSet("sync-names", JSON.stringify(state.deviceNames));
     api.storeSet("sync-membership", JSON.stringify(state.membership));
     api.storeSet("sync-tombstones", JSON.stringify(state.tombstones || []));
-    api.storeSet("sync-removal-declined", JSON.stringify(state.removalDeclined || []));
   }
 
   function rememberSelf() {
@@ -519,7 +488,7 @@ export async function mountSync(api) {
       nameRev: state.vaultRev || 1,
       devices,
       membership: state.membership.filter((row) => row.id),
-      tombstones: (state.tombstones || []).filter((row) => row.id),
+      tombstones: state.tombstones.filter((row) => row.id && pageInVault(row.id)),
     };
   }
 
@@ -625,8 +594,6 @@ export async function mountSync(api) {
         row.inVault = inVault;
       }
     }
-    saveNames();
-    showPlaces();
   }
 
   function deviceTitle(device) {
@@ -844,7 +811,7 @@ export async function mountSync(api) {
     if (unpacked.ok) adoptMeta(unpacked.meta);
     if (!unpacked.ok) throw new Error(unpacked.message || "Those pages could not be opened.");
     const doc = unpacked.doc ? api.b64ToBytes(unpacked.doc) : new Uint8Array();
-    await api.apply(doc, unpacked.pages || [], readPages, localIds());
+    await api.apply(doc, unpacked.pages || [], readPages, localIds(), merged.removed || []);
   }
 
   async function pack(doc, pages) {
@@ -858,6 +825,8 @@ export async function mountSync(api) {
     const unpacked = JSON.parse(sync.unpackPages(packed));
     if (unpacked.ok) {
       adoptMeta(unpacked.meta);
+      state.tombstones = mergeTombstones(state.tombstones, unpacked.meta?.tombstones, unpacked.pages, state.pendingPages, state.basePages)
+        .filter((tomb) => pageInVault(tomb.id) && !declinedCovers(state.removalDeclined, tomb));
       return { packed, doc: unpacked.doc, pages: unpacked.pages };
     }
     const bytes = api.b64ToBytes(packed);
@@ -871,27 +840,29 @@ export async function mountSync(api) {
     return { packed: await pack(new Uint8Array(), pages), doc: "", pages };
   }
 
-  async function rememberBase(pages) {
-    state.basePages = (pages || []).map((row) => [row[0], String(row[1] ?? "")]);
-    await writeVault(snapshotVault({ base: JSON.stringify(state.basePages) }));
-  }
-
-  async function saveFile() {
+  async function checkpoint(revision, slots, pages = state.basePages, started) {
+    if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error("Couldn't sync.");
     const file = JSON.parse(sync.exportLocal(state.desk));
-    if (!file.ok) return;
+    if (!file.ok) throw new Error(file.message || "The sync copy could not be saved.");
+    const sent = started === beginSave(state);
     await writeVault(snapshotVault({
-      account: state.account,
       deviceFile: file.file,
-      revision: String(state.revision || 0),
-      slots: state.slots || "[]",
+      revision: String(revision),
+      slots,
+      base: JSON.stringify(pages || []),
+      ...(sent ? { pendingPages: "[]" } : {}),
     }));
+    state.revision = revision;
+    state.slots = slots;
+    state.basePages = pages;
+    if (sent && started === beginSave(state)) state.pendingPages.clear();
   }
 
-  async function publish(record, objects, dropIds) {
+  async function publish(record, objects, dropIds, revision) {
     const extra = {};
     if (objects && objects.length) extra.objects = objects;
     if (dropIds && dropIds.length) extra.drop = dropIds;
-    const result = !state.revision
+    return !revision
       ? await callServer("POST", "/v1/mailboxes", {
         account: state.account,
         record,
@@ -899,13 +870,10 @@ export async function mountSync(api) {
         ...extra,
       }, undefined, "open")
       : await callServer("PUT", `/v1/mailboxes/${state.account}`, {
-        revision: state.revision,
+        revision,
         record,
         ...extra,
-      }, undefined, undefined, { "If-Match": `"${state.revision}"` });
-    state.revision = result.revision;
-    await saveFile();
-    return result;
+      }, undefined, undefined, { "If-Match": `"${revision}"` });
   }
 
   async function fetchObjects(ids) {
@@ -933,9 +901,9 @@ export async function mountSync(api) {
     state.sealGen = null;
   }
 
-  async function sealPacked(packed) {
+  async function sealPacked(packed, slots = state.slots) {
     state.sealGen = notedGeneration();
-    const sealed = JSON.parse(sync.sealLibrary(state.desk, packed, state.slots || "[]"));
+    const sealed = JSON.parse(sync.sealLibrary(state.desk, packed, slots));
     if (!sealed.ok) {
       rewindSeal();
       throw new Error(sealed.message || "Couldn't sync.");
@@ -943,23 +911,20 @@ export async function mountSync(api) {
     return sealed;
   }
 
-  async function commitSeal(sealed) {
+  async function commitSeal(sealed, pages, started = beginSave(state), revision = state.revision) {
     let result;
     try {
-      result = await publish(sealed.record, sealed.objects, sealed.drop);
+      result = await publish(sealed.record, sealed.objects, sealed.drop, revision);
     } catch (error) {
       rewindSeal();
       throw error;
     }
+    await checkpointSeal(sealed, result, pages, started);
+  }
+
+  async function checkpointSeal(sealed, result, pages, started) {
     state.sealGen = null;
-    const slots = JSON.parse(sealed.slots || "[]");
-    for (const row of result.objects || []) {
-      const slot = slots.find((item) => item.objectId === row.id);
-      if (slot) slot.serverRev = row.revision;
-    }
-    state.slots = JSON.stringify(slots);
-    await writeVault(snapshotVault({ slots: state.slots, revision: String(state.revision || 0) }));
-    return result;
+    await checkpoint(result.revision, publishedSlots(sealed, result), pages, started);
   }
 
   function pageInVault(id) {
@@ -998,15 +963,14 @@ export async function mountSync(api) {
     const openedPacked = JSON.parse(sync.unpackPages(merged.packed));
     if (!openedPacked.ok) throw new Error(openedPacked.message || "Those pages could not be opened.");
     const decision = keepUnlessTombstone(
-      snap.pages,
+      snap.pages.filter(([id]) => pageInVault(id)),
       openedPacked.pages || [],
-      openedPacked.meta?.tombstones || [],
+      state.tombstones,
       state.removalDeclined,
     );
-    const wasHeld = decision.held === true;
     let pages = decision.pages;
     let welcomeRemoved = [];
-    const folded = dedupeWelcome(pages, openedPacked.meta?.tombstones || []);
+    const folded = dedupeWelcome(pages, state.tombstones);
     if (folded.removed.length > 2) {
       decision.held = true;
       for (const id of folded.removed) {
@@ -1027,22 +991,15 @@ export async function mountSync(api) {
       state.removalAsk = [];
       state.removalTitles = [];
     }
-    if (!wasHeld) {
-      for (const id of decision.removed) {
-        if (typeof api.forget === "function") await api.forget(id);
-        state.tombstones = noteTombstone(state.tombstones, id);
-      }
-    }
     for (const id of welcomeRemoved) {
       if (decision.removed.includes(id)) continue;
-      if (typeof api.forget === "function") await api.forget(id);
       state.tombstones = noteTombstone(state.tombstones, id);
     }
-    saveNames();
     const doc = openedPacked.doc ? api.b64ToBytes(openedPacked.doc) : new Uint8Array();
     const packed = await pack(doc, pages);
     const remoteIds = new Set((remote.pages || []).map((row) => row && row[0]).filter(Boolean));
-    return { packed, pages, welcomeRemoved, remoteIds };
+    const removed = decision.removed.concat(welcomeRemoved);
+    return { packed, pages: pages.concat(snap.pages.filter(([id]) => !pageInVault(id))), removed, welcomeRemoved, remoteIds };
   }
 
   function confirmRemoval() {
@@ -1052,9 +1009,10 @@ export async function mountSync(api) {
     for (const tomb of asked) {
       if (typeof api.forget === "function") api.forget(tomb.id);
       state.tombstones = noteTombstone(state.tombstones, tomb.id);
+      state.pendingPages.add(tomb.id);
     }
     saveNames();
-    state.dirty = true;
+    noteLocalEdit(state);
     armSaving();
     schedule();
     paintRemoval();
@@ -1066,11 +1024,12 @@ export async function mountSync(api) {
       if (have) have.rev = Math.max(Number(have.rev) || 0, Number(tomb.rev) || 0);
       else state.removalDeclined.push({ id: tomb.id, rev: Number(tomb.rev) || 0 });
       state.tombstones = (state.tombstones || []).filter((row) => row.id !== tomb.id);
+      state.pendingPages.add(tomb.id);
     }
     state.removalAsk = [];
     state.removalTitles = [];
     saveNames();
-    state.dirty = true;
+    noteLocalEdit(state);
     armSaving();
     schedule();
     paintRemoval();
@@ -1126,19 +1085,9 @@ export async function mountSync(api) {
     const wanted = JSON.parse(sync.wantedObjects(state.desk, mailbox.record, state.slots || "[]"));
     if (!wanted.ok) throw new Error(wanted.message || "Those pages could not be opened.");
     const fetched = await fetchObjects(wanted.want || []);
-    let docB64 = "";
-    let snap = { doc: new Uint8Array(), pages: [] };
-    let snapOk = false;
-    try {
-      const taken = await api.snapshot();
-      if (taken) {
-        snap = taken;
-        snapOk = true;
-        if (snap.doc && snap.doc.length) docB64 = api.bytesToB64(snap.doc);
-      }
-    } catch {
-      docB64 = "";
-    }
+    const snap = await api.snapshot();
+    if (!Array.isArray(snap?.pages)) throw new Error("Those pages could not be opened.");
+    const docB64 = snap.doc?.length ? api.bytesToB64(snap.doc) : "";
     const opened = JSON.parse(sync.openLibrary(state.desk, mailbox.record, JSON.stringify(fetched), state.slots || "[]", docB64));
     if (!opened.ok) {
       // Publishing the list this phone already has would replace a longer
@@ -1148,9 +1097,8 @@ export async function mountSync(api) {
     const dropped = opened.member === false && opened.replace === false;
     if (opened.member === true) state.member = true;
     else if (dropped) state.member = false;
-    state.revision = mailbox.revision;
     if (opened.replace === false) {
-      await saveFile();
+      await checkpoint(mailbox.revision, state.slots);
       await refreshDevices();
       if (dropped || state.removed) {
         showRemoved();
@@ -1160,45 +1108,32 @@ export async function mountSync(api) {
       return;
     }
     const remote = await asSet(opened.packed);
-    // The pages on this phone have to be visible. Replacing them with the
-    // remote list is how a page disappeared.
-    if (!snapOk) {
-      await saveFile();
-      await refreshDevices();
-      return;
-    }
     const localChanged = pagesDiffer(state.basePages, snap.pages) || opened.combine === true;
     const joined = await combineRemote(snap, remote);
     // `snap` is older than this line. A page typed since then is folded in.
-    await installMerged({ packed: joined.packed }, snap.pages);
+    await installMerged(joined, snap.pages);
     const upload = (snap.pages || []).some((row) => {
       const id = row && row[0];
       return id && !joined.remoteIds.has(id) && joined.pages.some((page) => page[0] === id) && pageInVault(id);
     });
     state.dirty = state.dirty || upload || joined.welcomeRemoved.length > 0 || localChanged || opened.republish === true;
-    if (!state.dirty) await rememberBase(joined.pages);
     paintRemoval();
-    // Before the save below. These are the object revisions this copy was
-    // read at. Saved after it, a reload came back with the older ones, and
-    // the next write named revisions the server no longer had.
-    if (opened.slots) state.slots = opened.slots;
-    await saveFile();
+    await checkpoint(mailbox.revision, opened.slots || state.slots, state.dirty ? state.basePages : joined.pages);
     await refreshDevices();
     if (dropped || state.removed) {
       showRemoved();
       return;
     }
-    if (opened.slots) state.slots = opened.slots;
     if ((opened.republish || opened.legacy) && opened.replace !== false && state.member && depth < 1) await push();
   }
 
   async function settleBeforeUpdate() {
     const deadline = Date.now() + 8000;
     while (ticking && Date.now() < deadline) await sleep(40);
-    if (!state.account || !state.member || !state.dirty) return;
+    if (ticking || !state.account || !state.member || !state.dirty) return;
     if (navigator.onLine === false) return;
     try {
-      await push();
+      await tick();
     } catch {
       // Pages stay in this browser. Reloading does not remove them.
     }
@@ -1212,11 +1147,11 @@ export async function mountSync(api) {
     }
     const started = beginSave(state);
     const snap = await api.snapshot();
+    if (suspended) return;
     const packed = await pack(snap.doc, snap.pages);
     const sealed = await sealPacked(packed);
     try {
-      await commitSeal(sealed);
-      await rememberBase(snap.pages);
+      await commitSeal(sealed, snap.pages, started);
       if (snap.folderDeletes) api.acknowledgeFolderDeletes?.(snap.folderDeletes);
       finishSave(state, started);
       state.saveError = "";
@@ -1236,8 +1171,7 @@ export async function mountSync(api) {
     const snap = await api.snapshot();
     const packed = await pack(snap.doc, snap.pages);
     const sealed = await sealPacked(packed);
-    await commitSeal(sealed);
-    await rememberBase(snap.pages || []);
+    await commitSeal(sealed, snap.pages, started);
     finishSave(state, started);
     if (!state.dirty) calm();
   }
@@ -1285,6 +1219,7 @@ export async function mountSync(api) {
   }
 
   function showRemoved() {
+    closeLive();
     state.member = false;
     state.removed = true;
     showPlaces();
@@ -1296,7 +1231,7 @@ export async function mountSync(api) {
   }
 
   async function tick() {
-    if (ticking || !state.desk || !state.account) return;
+    if (suspended || ticking || state.busy || !state.desk || !state.account) return;
     if (state.screen === "approve") {
       ticking = true;
       try { await watchApproval(); }
@@ -1345,9 +1280,9 @@ export async function mountSync(api) {
     leading = true;
     try {
       if (navigator.onLine === false) {
-        saveWanted = false;
-        clearTimeout(saveTimer);
+        dropSaving();
         setChip("Offline", "offline");
+        return;
       }
       const mailbox = await readMailbox();
       if (mailbox && mailbox.revision !== state.revision) {
@@ -1362,9 +1297,9 @@ export async function mountSync(api) {
           if (api.noteOpened(self.id, Math.floor(Date.now() / 1000))) state.dirty = true;
         }
       }
-      if (state.member && navigator.onLine !== false) {
-        const snap = await api.snapshot().catch(() => null);
-        if (snap && (pagesDiffer(state.basePages, snap.pages) || Object.keys(snap.folderDeletes || {}).length)) state.dirty = true;
+      if (!state.dirty && state.member && navigator.onLine !== false) {
+        const snap = await api.snapshot();
+        if (pagesDiffer(state.basePages, snap.pages) || Object.keys(snap.folderDeletes || {}).length) state.dirty = true;
       }
       if (state.dirty && state.member) {
         armSaving();
@@ -1373,13 +1308,13 @@ export async function mountSync(api) {
       else if (state.removed || pausedFlag()) setChip("Sync paused", "off");
       else if (navigator.onLine !== false) hideChip();
       await noticeJoin();
+      failures = 0;
     } catch (error) {
-      saveWanted = false;
-      clearTimeout(saveTimer);
-      saveTimer = null;
+      failures += 1;
+      dropSaving();
       if (error.offline || navigator.onLine === false) setChip("Offline", "offline");
       else if (error.status === 429 && /sync is busy/i.test(error.message || "")) {
-        schedule();
+        failures = Math.max(2, failures);
       } else if (/that code didn't work/i.test(error.message || "")) {
         // The phone that typed the code hears about it. This phone keeps its pages.
       } else {
@@ -1390,8 +1325,6 @@ export async function mountSync(api) {
         state.saveReached = Number.isInteger(error.status) || (!error.offline && await serverAnswers());
         state.saveError = plainError(error.message);
         paintConnection();
-        // A reply means the server is up. Try the save again instead of leaving Not saved.
-        if (state.saveReached && !clock) schedule();
         if ((state.screen === "linked" || state.screen === "invite" || state.screen === "off-ask") && !panel.hidden) draw();
       }
       try {
@@ -1404,7 +1337,17 @@ export async function mountSync(api) {
     }
   }
 
+  function closeLive() {
+    clearTimeout(reconnect);
+    reconnect = null;
+    const socket = state.socket;
+    state.socket = null;
+    state.live = false;
+    try { socket?.close(); } catch { /* already closed */ }
+  }
+
   function openLive() {
+    if (suspended || reconnect || navigator.onLine === false || followWaits(state.screen)) return;
     if (!state.member || !state.desk || !state.account || state.socket || state.removed) return;
     const path = `/v1/mailboxes/${state.account}/live`;
     let signed;
@@ -1424,11 +1367,13 @@ export async function mountSync(api) {
     }
     state.socket = socket;
     socket.onopen = () => {
+      if (state.socket !== socket) return;
       state.live = true;
       state.liveWait = 1000;
       paintConnection();
     };
     socket.onmessage = (event) => {
+      if (state.socket !== socket) return;
       let rev = 0;
       try {
         const note = JSON.parse(event.data);
@@ -1443,12 +1388,17 @@ export async function mountSync(api) {
       }
     };
     socket.onclose = () => {
+      if (state.socket !== socket) return;
       state.live = false;
-      if (state.socket === socket) state.socket = null;
+      state.socket = null;
       paintConnection();
+      if (!ticking) nextPoll(pollWait({ hidden: document.hidden, dirty: state.dirty, failures }));
       const wait = state.liveWait || 1000;
       state.liveWait = Math.min(wait * 2, 30000);
-      setTimeout(openLive, wait);
+      reconnect = setTimeout(() => {
+        reconnect = null;
+        openLive();
+      }, wait);
     };
     socket.onerror = () => {
       try { socket.close(); } catch { /* close follows the error */ }
@@ -1469,6 +1419,8 @@ export async function mountSync(api) {
         hidden: document.hidden,
         dirty: state.dirty,
         saving: saveWanted,
+        offline: navigator.onLine === false,
+        failures,
         soon,
         live: state.live === true,
       }));
@@ -1663,8 +1615,7 @@ export async function mountSync(api) {
       const snap = await api.snapshot();
       placeSetupPages(snap, keepLocal);
       const sealed = await sealPacked(await pack(snap.doc, snap.pages));
-      await commitSeal(sealed);
-      await rememberBase(snap.pages);
+      await commitSeal(sealed, snap.pages);
       state.member = true;
       state.removed = false;
       state.screen = "ready";
@@ -1794,8 +1745,7 @@ export async function mountSync(api) {
         const snap = await api.snapshot();
         const packed = await pack(snap.doc, snap.pages);
         const sealed = await sealPacked(packed);
-        await commitSeal(sealed);
-        await rememberBase(snap.pages);
+        await commitSeal(sealed, snap.pages);
         return;
       } catch (error) {
         if (changed) await restoreDesk(prior);
@@ -1831,9 +1781,14 @@ export async function mountSync(api) {
         return;
       }
       stopScan();
+      closeLive();
       state.desk = null;
       state.account = "";
       state.revision = 0;
+      state.slots = "[]";
+      state.basePages = null;
+      state.tombstones = [];
+      state.pendingPages.clear();
       state.member = false;
       state.removed = false;
       state.devices = [];
@@ -2145,12 +2100,13 @@ export async function mountSync(api) {
       }
       if (!plan.ok) throw new Error(plan.message);
       let packed = plan.packed;
+      let slots = "[]";
       if (!plan.legacy) {
         const fetched = await fetchObjects(plan.want || []);
         const finished = JSON.parse(sync.approvalFinish(state.desk, mailbox.record, JSON.stringify(fetched)));
         if (!finished.ok) throw new Error(finished.message);
         packed = finished.packed;
-        if (finished.slots) state.slots = finished.slots;
+        slots = finished.slots || "[]";
       }
       const remote = await asSet(packed);
       const snap = await api.snapshot();
@@ -2159,11 +2115,10 @@ export async function mountSync(api) {
       const merged = JSON.parse(sync.joinPacked(await pack(snap.doc, snap.pages), remote.packed));
       if (!merged.ok) throw new Error(merged.message || "Those pages could not be opened.");
       await installMerged(merged);
-      state.revision = mailbox.revision;
+      await checkpoint(mailbox.revision, slots, remote.pages);
       state.member = true;
       state.removed = false;
       state.screen = "linked";
-      await saveFile();
       await refreshDevices();
       try {
         await publishListedName();
@@ -2232,11 +2187,10 @@ export async function mountSync(api) {
       row.name = asked;
       row.rev = (row.rev || 0) + 1;
     }
-    saveNames();
   }
 
   async function approvePending() {
-    const prior = currentVault()?.deviceFile || api.storeGet("device-file") || "";
+    let prior = "";
     const askedName = cleanName(state.pending?.name || "");
     const askedCode = state.pending?.code || "";
     state.busy = true;
@@ -2245,6 +2199,10 @@ export async function mountSync(api) {
     let published = false;
     let requestId = "";
     try {
+      const mailbox = await readMailbox();
+      if (mailbox && mailbox.revision !== state.revision) await pull(mailbox);
+      if (!state.member) return;
+      prior = currentVault()?.deviceFile || api.storeGet("device-file") || "";
       const approval = JSON.parse(sync.approveDevice(state.desk, state.pending.device));
       if (!approval.ok) {
         state.error = approval.message;
@@ -2252,9 +2210,8 @@ export async function mountSync(api) {
       }
       requestId = state.pending.id;
       adoptAskedName(askedCode, askedName);
+      const started = beginSave(state);
       const snap = await api.snapshot();
-      const mailbox = await callServer("GET", `/v1/mailboxes/${state.account}`);
-      state.revision = mailbox.revision;
       const sealed = await sealPacked(await pack(snap.doc, snap.pages));
       const body = {
         chain: approval.chain,
@@ -2267,17 +2224,8 @@ export async function mountSync(api) {
       const posted = await callServer("POST", `/v1/mailboxes/${state.account}/requests/${requestId}`, body, undefined, undefined, {
         "If-Match": `"${state.revision}"`,
       });
-      const slots = JSON.parse(sealed.slots || "[]");
-      for (const row of posted.objects || []) {
-        const slot = slots.find((item) => item.objectId === row.id);
-        if (slot) slot.serverRev = row.revision;
-      }
-      state.slots = JSON.stringify(slots);
-      state.revision = posted.revision;
-      await writeVault(snapshotVault({ slots: state.slots, revision: String(state.revision || 0) }));
-      await saveFile();
       published = true;
-      await rememberBase(snap.pages);
+      await checkpointSeal(sealed, posted, snap.pages, started);
       const created = Number(state.pending.created) || Date.now();
       const deadline = Math.min(created + INVITE_MS, Date.now() + JOIN_FINISH_MS);
       const finished = await waitForJoin(requestId, deadline);
@@ -2302,7 +2250,7 @@ export async function mountSync(api) {
           // The request can already be gone.
         }
       } else if (prior) {
-        await writeVault(snapshotVault({ deviceFile: prior }));
+        rewindSeal();
         const imported = JSON.parse(sync.importLocal(prior));
         if (imported.ok) {
           state.desk = imported.id;
@@ -2451,7 +2399,6 @@ export async function mountSync(api) {
         const applied = JSON.parse(sync.recoveryApply(state.desk, mailbox.record, JSON.stringify(fetched)));
         if (!applied.ok) throw new Error(applied.message);
         opened = { packed: applied.packed, partial: false, slots: applied.slots };
-        if (applied.slots) state.slots = applied.slots;
       }
       const snap = await api.snapshot();
       placeSetupPages(snap, keepLocal);
@@ -2466,19 +2413,16 @@ export async function mountSync(api) {
         const restored = JSON.parse(sync.reestablishPages(state.desk, packed));
         if (!restored.ok) throw new Error(restored.message || "Those pages could not be opened.");
         await installMerged({ packed });
-        state.revision = mailbox.revision;
         state.member = true;
         state.removed = false;
         state.dirty = false;
         state.error = "";
         state.notice = PARTIAL_NOTE;
-        state.slots = "[]";
-        const sealed = await sealPacked(packed);
+        const sealed = await sealPacked(packed, "[]");
         const stale = (mailbox.objects || []).map((row) => row.id);
         sealed.drop = [...(sealed.drop || []), ...stale];
-        await commitSeal(sealed);
         const kept = JSON.parse(sync.unpackPages(packed));
-        if (kept.ok) await rememberBase(kept.pages);
+        await commitSeal(sealed, kept.pages, beginSave(state), mailbox.revision);
         state.screen = "linked";
         await refreshDevices();
         calm();
@@ -2493,12 +2437,11 @@ export async function mountSync(api) {
         const doc = remote.doc ? api.b64ToBytes(remote.doc) : new Uint8Array();
         const packed = await pack(doc, unpacked.pages || []);
         await installMerged({ packed });
-        state.revision = mailbox.revision;
+        await checkpoint(mailbox.revision, opened.slots || "[]", remote.pages);
         state.removed = false;
         state.error = "";
         state.notice = "";
         state.screen = "linked";
-        await saveFile();
         await refreshDevices();
         if (!state.member) throw new Error(`${hereCap()} could not be added.`);
         state.dirty = true;
@@ -2990,7 +2933,8 @@ export async function mountSync(api) {
       await refreshDevices();
       if (state.member && !state.removed && state.account) {
         state.screen = "linked";
-        await pull(state.account);
+        const mailbox = await readMailbox();
+        if (mailbox) await pull(mailbox);
       } else {
         state.screen = "removed";
       }
@@ -3296,29 +3240,31 @@ export async function mountSync(api) {
     if (!ticking) nextPoll(PUSH_DEBOUNCE_MS);
   });
 
-  if (typeof api.onDelete === "function") {
-    api.onDelete((id) => {
-      state.tombstones = noteTombstone(state.tombstones, id);
-      if (!state.account || !state.member) return;
-      noteLocalEdit(state);
-      armSaving();
-      schedule();
-    });
+  let savingDeletes = false;
+  function changeDeletion(id, deleted) {
+    if (!state.account || !state.member || !pageInVault(id)) return;
+    state.removalDeclined = state.removalDeclined.filter((row) => row.id !== id);
+    state.tombstones = deleted
+      ? noteTombstone(state.tombstones, id)
+      : state.tombstones.filter((row) => row.id !== id);
+    state.pendingPages.add(id);
+    if (!savingDeletes) {
+      savingDeletes = true;
+      queueMicrotask(() => {
+        savingDeletes = false;
+        saveNames();
+      });
+    }
+    noteLocalEdit(state);
+    armSaving();
+    schedule();
   }
-  if (typeof api.onRestore === "function") {
-    api.onRestore((id) => {
-      state.tombstones = (state.tombstones || []).filter((row) => row.id !== id);
-      if (!state.account || !state.member) return;
-      noteLocalEdit(state);
-      armSaving();
-      schedule();
-    });
-  }
+  api.onDelete?.((id) => changeDeletion(id, true));
+  api.onRestore?.((id) => changeDeletion(id, false));
 
-  vaultBook = loadVaultBook(storeText);
-  if (vaultBook.migrated) {
+  if (migrated) {
     try {
-      await persistVaultBook();
+      await writeVault({});
     } catch {
       // The list is already in memory. A failed write still opens this set.
     }
@@ -3336,6 +3282,7 @@ export async function mountSync(api) {
         state.account = imported.account || vault.account;
         state.revision = Number(vault.revision || 0);
         state.slots = vault.slots || "[]";
+        state.dirty = state.pendingPages.size > 0;
         const storedBase = vault.base || "";
         if (storedBase) {
           try {
@@ -3385,19 +3332,33 @@ export async function mountSync(api) {
   }
   if (opened) await applySyncLink(opened);
   runPoll();
-  window.addEventListener("online", () => {
+  function resume() {
+    if (!state.account || !state.member || suspended || navigator.onLine === false) return;
+    closeLive();
+    failures = 0;
     state.liveWait = 1000;
     openLive();
-    tick();
+    if (ticking) hurry = true;
+    else nextPoll(0);
+  }
+  window.addEventListener("online", resume);
+  window.addEventListener("pagehide", () => {
+    suspended = true;
+    closeLive();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (suspended || event.persisted) {
+      suspended = false;
+      resume();
+    }
   });
   window.addEventListener("focus", () => {
     if (state.account) schedule();
   });
   window.addEventListener("offline", () => {
     if (!state.account) return;
-    saveWanted = false;
-    clearTimeout(saveTimer);
-    saveTimer = null;
+    closeLive();
+    dropSaving();
     setChip("Offline", "offline");
   });
   if (inviteChannel) inviteChannel.onmessage = (event) => applySharedRequest(event.data);
@@ -3405,9 +3366,10 @@ export async function mountSync(api) {
     if (document.hidden) {
       if (inviteLive()) restartInviteWatch();
       if (!state.account || ticking) return;
-      nextPoll(pollWait({ hidden: true }));
+      nextPoll(pollWait({ hidden: true, dirty: state.dirty, saving: saveWanted, offline: navigator.onLine === false, failures }));
       return;
     }
+    resume();
     if (inviteLive()) {
       requestsChecked = 0;
       inviteChecked = 0;
@@ -3415,11 +3377,7 @@ export async function mountSync(api) {
       clearTimeout(inviteWatch);
       inviteWatch = 0;
       runInviteWatch();
-      if (!ticking) schedule();
-      return;
     }
-    if (!state.account || ticking) return;
-    schedule();
   });
   const settingsRoot = document.querySelector("[data-settings]");
   let syncShown = false;

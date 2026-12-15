@@ -3,13 +3,13 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { expect, test } from "@playwright/test";
 import { includeExistingPages } from "./sync-setup.mjs";
 
 const BOX = "http://127.0.0.1:8798";
-const BIN = process.env.OMACUS_BIN || "/tmp/omacus-106/target/debug/omacus";
-const ROOT = "/tmp/omacus-joined-proof";
+const BIN = process.env.OMACUS_BIN || "target/debug/omacus";
 const ART = process.env.OMACUS_ART || "/opt/cursor/artifacts/screenshots";
 const ROWS = ["Pantry", "Oats", "Ferry", "Bread", "Cake"];
 
@@ -346,7 +346,7 @@ function guiEnv(dir, config, extra) {
 test("joined devices share one library and finish approval", async ({ browser }) => {
   test.setTimeout(480000);
   writeFileSync("/tmp/omacus-e2e-sw-gen", String(Date.now()));
-  mkdirSync(ROOT, { recursive: true });
+  const ROOT = mkdtempSync(`${tmpdir()}/omacus-joined-proof-`);
   mkdirSync(ART, { recursive: true });
   const box = startBox();
   const children = [box.child];
@@ -570,6 +570,7 @@ test("joined devices share one library and finish approval", async ({ browser })
     for (const child of children) {
       if (child.exitCode == null && !child.killed) child.kill("SIGKILL");
     }
+    rmSync(ROOT, { recursive: true, force: true });
   }
 });
 

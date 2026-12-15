@@ -22,6 +22,7 @@ use omacus_sync_web::invite;
 use super::keys;
 use super::qr;
 use super::wire::{self, Client};
+use crate::sheets::write_atomic;
 
 pub const CLIPBOARD_SECS: u64 = 60;
 /// How long the server keeps an invite code.
@@ -285,6 +286,13 @@ impl Work {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+enum WindowChange {
+    Destination(String, bool),
+    Delete(String),
+    Restore(String),
+}
+
 pub struct Session {
     dir: PathBuf,
     origin: String,
@@ -312,6 +320,7 @@ pub struct Session {
     slots: Vec<Slot>,
     membership: Vec<PageMember>,
     tombstones: Vec<omacus_engine::sync_keys::Tombstone>,
+    restoring: Vec<String>,
     /// Signed deletes waiting for a yes. More than two pages.
     removal_ask: Vec<omacus_engine::sync_keys::Tombstone>,
     /// A no on this set. The same deletes do not ask again, and the pages stay.
@@ -362,6 +371,7 @@ pub struct Session {
     pass_locked: bool,
     without_keyring: bool,
     pending: Option<Work>,
+    window_changes: Vec<WindowChange>,
     frozen: bool,
     progress: String,
     defer_load: bool,
@@ -412,6 +422,7 @@ impl Session {
         }
         session.load_book();
         session.load_disk();
+        session.restore_pending();
         session.restore_false_pause();
         session.tidy_half_state();
         if session.desk.is_none() && !session.defer_load && session.approval_sent {
@@ -456,6 +467,7 @@ impl Session {
             slots: Vec::new(),
             membership: Vec::new(),
             tombstones: Vec::new(),
+            restoring: Vec::new(),
             removal_ask: Vec::new(),
             removal_declined: Vec::new(),
             doc: Vec::new(),
@@ -499,6 +511,7 @@ impl Session {
             pass_locked: false,
             without_keyring: false,
             pending: None,
+            window_changes: Vec::new(),
             frozen: false,
             progress: String::new(),
             defer_load: false,
@@ -529,6 +542,63 @@ impl Session {
 
     pub fn frozen(&self) -> bool {
         self.frozen
+    }
+
+    fn restore_pending(&mut self) {
+        if !self.member || self.removed || !self.leader_ok() {
+            return;
+        }
+        if let Ok(bytes) = fs::read(self.dir.join("sync/window.json"))
+            && let Ok((account, changes)) =
+                serde_json::from_slice::<(String, Vec<WindowChange>)>(&bytes)
+            && account == self.account
+        {
+            self.apply_window_changes(changes);
+        }
+        self.dirty = self.dirty_vs_base() || self.dir.join("sync/outbox.bin").is_file();
+    }
+
+    fn defer_change(&mut self, change: WindowChange) {
+        if let WindowChange::Delete(id) | WindowChange::Restore(id) = &change {
+            self.window_changes.retain(|prior| {
+                !matches!(prior, WindowChange::Delete(page) | WindowChange::Restore(page) if page == id)
+            });
+        }
+        self.window_changes.push(change);
+        let bytes = serde_json::to_vec(&(&self.account, &self.window_changes)).unwrap();
+        if write_atomic(&self.dir.join("sync/window.json"), &bytes).is_err() {
+            self.error = "Could not save this change on this computer.".into();
+        }
+    }
+
+    fn apply_window_changes(&mut self, changes: Vec<WindowChange>) {
+        if changes.is_empty() {
+            return;
+        }
+        for change in changes {
+            match change {
+                WindowChange::Destination(id, inside) => self.set_member_flag(&id, inside),
+                WindowChange::Delete(id) => self.delete_page(&id),
+                WindowChange::Restore(id) => {
+                    if let Ok(text) =
+                        fs::read_to_string(self.dir.join("pages").join(format!("{id}.txt")))
+                    {
+                        self.restore_page(&id, &text);
+                    }
+                }
+            }
+        }
+        self.dirty = true;
+        if self.save_book() {
+            let _ = fs::remove_file(self.dir.join("sync/window.json"));
+        }
+    }
+
+    pub fn resume(&mut self, mut worker: Session) {
+        if worker.account == self.account && worker.member {
+            worker.apply_window_changes(std::mem::take(&mut self.window_changes));
+        }
+        *self = worker;
     }
 
     pub fn progress(&self) -> &str {
@@ -1564,24 +1634,17 @@ impl Session {
         if self.screen == Screen::Waiting && !self.join_id.is_empty() {
             return self.poll_join();
         }
-        if self.on && self.leader_ok() && self.screen != Screen::Approve {
+        if self.invite_open() && self.screen != Screen::Approve {
             let _ = self.poll_requests();
-        }
-        if self.offline {
-            if self.push().is_ok() {
-                self.offline = false;
-                let _ = fs::remove_file(self.dir.join("sync").join("outbox.bin"));
-            }
-            return Ok(());
         }
         if self.member && self.leader_ok() && self.on {
             #[cfg(not(test))]
             self.ensure_live();
-            if self.dirty {
-                let _ = self.push();
-            } else if self.pull_if_newer().is_ok() {
-                // After the pull, so the time is written on the latest copy.
-                self.note_opened(now_secs());
+            if let Err(error) = self.sync_now() {
+                self.offline = error.starts_with("Offline");
+                if !self.offline {
+                    self.error = error;
+                }
             }
         }
         Ok(())
@@ -1723,6 +1786,7 @@ impl Session {
         self.removed = false;
         self.leader = lock_leader(&self.dir);
         self.save_secret()?;
+        self.save_book();
         if self.clash.is_some() {
             self.screen = Screen::Clash;
             self.mark("clash");
@@ -1766,9 +1830,12 @@ impl Session {
     }
 
     pub fn poll_requests(&mut self) -> Result<(), String> {
-        if !self.leader_ok() || self.account.is_empty() {
+        if !self.leader_ok() || self.account.is_empty() || !self.invite_open() {
             return Ok(());
         }
+        let Some(secret) = invite::decode_code(&self.invite_code) else {
+            return Ok(());
+        };
         let account = self.account.clone();
         let path = format!("/v1/mailboxes/{account}/requests");
         let desk = self.desk.as_ref().ok_or("Sync is off.")?;
@@ -1776,10 +1843,14 @@ impl Session {
         let Some(list) = reply.json.get("requests").and_then(Value::as_array) else {
             return Ok(());
         };
-        let Some(row) = list
-            .iter()
-            .find(|row| row.get("state").and_then(Value::as_str) == Some("pending"))
-        else {
+        let Some((row, device)) = list.iter().find_map(|row| {
+            if row["state"].as_str()? != "pending" {
+                return None;
+            }
+            let device = wire::unb64(row["device"].as_str()?).ok()?;
+            let proof = wire::unb64(row["proof"].as_str()?).ok()?;
+            invite::proof_matches(&secret, &device, &proof).then_some((row, device))
+        }) else {
             if self.screen == Screen::Closed {
                 self.pending_id.clear();
             }
@@ -1795,7 +1866,7 @@ impl Session {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        self.pending_device = wire::unb64(row.get("device").and_then(Value::as_str).unwrap_or(""))?;
+        self.pending_device = device;
         self.reveal_request();
         self.mark("waiting");
         Ok(())
@@ -1842,16 +1913,20 @@ impl Session {
                 row.name = asked;
             }
         }
+        let mut prior = self.desk.as_ref().and_then(|desk| desk.export_local().ok());
         let approval = {
             let desk = self.desk.as_mut().ok_or("Sync is off.")?;
             desk.approve_new(&device)
                 .map_err(|e| e.message().to_string())?
         };
-        if let Some(name) = Some(self.pending_name.clone()).filter(|n| !n.is_empty()) {
-            // The name rides in the sealed meta on the next save.
-            let _ = name;
+        if let Err(error) = self.seal_and_publish_approval(&approval.chain, &approval.wrap) {
+            if !self.approval_sent {
+                self.restore_desk(prior.take());
+            }
+            prior.zeroize();
+            return Err(error);
         }
-        self.seal_and_publish_approval(&approval.chain, &approval.wrap)?;
+        prior.zeroize();
         self.pending_id.clear();
         self.pending_device.clear();
         self.screen = Screen::Home;
@@ -2026,6 +2101,7 @@ impl Session {
         self.pass_buf.clear();
         self.pass_again.clear();
         let _ = fs::remove_file(self.dir.join("sync").join("outbox.bin"));
+        let _ = fs::remove_file(self.dir.join("sync/window.json"));
         self.desk = None;
         self.slots.clear();
         self.on = false;
@@ -2145,6 +2221,7 @@ impl Session {
             self.removed = false;
             self.leader = lock_leader(&self.dir);
             self.save_secret()?;
+            self.save_book();
             self.dirty = true;
             let _ = self.push();
         } else {
@@ -2152,6 +2229,7 @@ impl Session {
             self.on = true;
             self.leader = lock_leader(&self.dir);
             self.save_secret()?;
+            self.save_book();
         }
         self.screen = Screen::Home;
         self.mark("recover");
@@ -2166,12 +2244,16 @@ impl Session {
             if self.on {
                 let inside = self.meta_in_vault(id) && !self.locked.contains(&id.to_string());
                 self.set_member_flag(id, inside);
+                self.tombstones.retain(|tomb| tomb.id != id);
+                self.save_book();
             }
         }
         if let Ok(mut lib) = omacus_doc::Library::load(&self.doc)
             .or_else(|_| Ok::<_, String>(omacus_doc::Library::new()))
         {
-            lib.reconcile(id, text, None);
+            if lib.snapshot(id).as_deref() != Some(text) {
+                lib.reconcile(id, text, None);
+            }
             lib.note_written(id, text);
             self.doc = lib.save();
         }
@@ -2217,16 +2299,30 @@ impl Session {
     }
 
     pub fn delete_page(&mut self, id: &str) {
+        if self.frozen && self.member {
+            self.defer_change(WindowChange::Delete(id.to_string()));
+            return;
+        }
+        let path = self.dir.join("pages").join(format!("{id}.txt"));
+        if let Ok(text) = fs::read_to_string(path)
+            && let Err(error) = self.park_removed(&[(id.to_string(), text)])
+        {
+            self.error = error;
+            return;
+        }
         self.pages.retain(|(page, _)| page != id);
+        self.restoring.retain(|page| page != id);
         if let Ok(mut lib) = omacus_doc::Library::load(&self.doc) {
             lib.remove_page(id);
             self.doc = lib.save();
         }
         // Deleted pages keep their vault so restoring a local page stays local.
-        self.note_tombstone(id);
-        let _ = fs::remove_file(self.dir.join("pages").join(format!("{id}.txt")));
+        if self.meta_in_vault(id) {
+            self.note_tombstone(id);
+        }
         if self.on {
             self.dirty = true;
+            self.save_book();
             self.mark("trash");
         }
     }
@@ -2250,17 +2346,36 @@ impl Session {
     }
 
     pub fn restore_page(&mut self, id: &str, text: &str) {
+        if self.frozen && self.member {
+            self.write_page(id, text);
+            self.defer_change(WindowChange::Restore(id.to_string()));
+            return;
+        }
         self.tombstones.retain(|tomb| tomb.id != id);
         let inside = self.meta_in_vault(id);
+        if inside && !self.restoring.iter().any(|page| page == id) {
+            self.restoring.push(id.to_string());
+        }
         self.note_edit(id, text);
         self.set_member_flag(id, inside);
         self.dirty = true;
+        if self.on {
+            self.save_book();
+        }
         self.mark("trash");
     }
 
     pub fn set_in_set(&mut self, id: &str, inside: bool) {
-        self.set_member_flag(id, inside && !self.locked.contains(&id.to_string()));
+        let inside = inside && !self.locked.iter().any(|locked| locked == id);
+        self.set_member_flag(id, inside);
+        if self.frozen && self.member {
+            self.defer_change(WindowChange::Destination(id.to_string(), inside));
+            return;
+        }
         self.dirty = true;
+        if self.on && !self.frozen {
+            self.save_book();
+        }
         self.mark("set");
     }
 
@@ -2487,6 +2602,7 @@ impl Session {
         let _ = fs::write(self.dir.join("library.automerge"), &self.doc);
         if self.on {
             self.dirty = true;
+            self.save_book();
             self.mark("folders");
         }
         true
@@ -2636,8 +2752,10 @@ impl Session {
         }
         self.tombstones
             .retain(|tomb| !self.pages.iter().any(|(id, _)| id == &tomb.id));
-        self.park_removed(&gone);
-        self.write_pages();
+        if let Err(error) = self.park_removed(&gone).and_then(|_| self.write_pages()) {
+            self.error = error;
+            return;
+        }
         self.dirty = true;
         self.save_book();
     }
@@ -2686,7 +2804,6 @@ impl Session {
         self.meta_in_vault(id) && !self.locked.contains(&id.to_string())
     }
 
-    #[cfg(test)]
     pub fn pages(&self) -> &[(String, String)] {
         &self.pages
     }
@@ -2806,10 +2923,9 @@ impl Session {
         self.ensure_pass()?;
         self.sync_membership_lines();
         let packed = self.packed_bytes()?;
-        let slots = self.slots.clone();
         let planned = {
             let desk = self.desk.as_mut().ok_or("Sync is off.")?;
-            desk.seal_library(&packed, &slots)
+            desk.seal_library(&packed, &self.slots)
                 .map_err(|e| e.message().to_string())?
         };
         let record = {
@@ -2849,7 +2965,7 @@ impl Session {
         self.offline = false;
         self.save_secret()?;
         self.save_book();
-        self.write_pages();
+        self.write_pages()?;
         Ok(())
     }
 
@@ -2868,14 +2984,13 @@ impl Session {
         self.busy = true;
         self.saving_since = Some(Instant::now());
         let packed = self.packed_bytes()?;
-        let slots = self.slots.clone();
         let generation = self.desk.as_ref().map(Desk::generation).unwrap_or(0);
         let planned = {
             let Some(desk) = self.desk.as_mut() else {
                 self.busy = false;
                 return Err("Sync is off.".into());
             };
-            match desk.seal_library(&packed, &slots) {
+            match desk.seal_library(&packed, &self.slots) {
                 Ok(planned) => planned,
                 Err(error) => {
                     desk.rewind_generation(generation);
@@ -2890,17 +3005,24 @@ impl Session {
         };
         let objects = objects_json(&planned.objects);
         let drop = drop_json(&planned.drop_ids);
+        let previous_revision = self.revision;
         match self.publish_record(&record, &objects, &drop) {
             Ok(reply) => {
                 self.slots = planned.slots;
                 self.note_written_objects(&reply);
+                self.busy = false;
+                if let Err(error) = self.save_secret() {
+                    self.revision = previous_revision;
+                    return Err(error);
+                }
                 self.remember_base();
                 self.dirty = false;
                 self.offline = false;
-                self.busy = false;
                 self.error.clear();
-                self.save_secret()?;
-                self.save_book();
+                if !self.save_book() {
+                    self.revision = previous_revision;
+                    return Err(self.error.clone());
+                }
                 let _ = fs::remove_file(self.dir.join("sync").join("outbox.bin"));
                 Ok(())
             }
@@ -2913,7 +3035,7 @@ impl Session {
                     return Err(self.error.clone());
                 }
                 if retry && error.contains("out of date") {
-                    self.pull_if_newer()?;
+                    self.pull(true)?;
                     self.dirty = true;
                     return self.push_attempt(false);
                 }
@@ -2921,6 +3043,7 @@ impl Session {
                     self.offline = true;
                     let _ = fs::create_dir_all(self.dir.join("sync"));
                     let _ = fs::write(self.dir.join("sync").join("outbox.bin"), &record);
+                    self.save_book();
                     self.mark("offline");
                 } else {
                     self.error = error.clone();
@@ -2956,17 +3079,17 @@ impl Session {
             .json
             .get("revision")
             .and_then(Value::as_u64)
-            .unwrap_or(self.revision);
+            .filter(|revision| *revision > self.revision)
+            .ok_or(COPY_UNREADABLE)?;
         Ok(reply.json)
     }
 
     fn seal_and_publish_approval(&mut self, chain: &[u8], wrap: &[u8]) -> Result<(), String> {
         self.ensure_pass()?;
         let packed = self.packed_bytes()?;
-        let slots = self.slots.clone();
         let planned = {
             let desk = self.desk.as_mut().ok_or("Sync is off.")?;
-            desk.seal_library(&packed, &slots)
+            desk.seal_library(&packed, &self.slots)
                 .map_err(|e| e.message().to_string())?
         };
         let record = {
@@ -2992,6 +3115,8 @@ impl Session {
             Some(body),
             &[("If-Match", format!("\"{}\"", self.revision))],
         )?;
+        self.approval_sent = true;
+        self.save_book();
         self.slots = planned.slots;
         self.revision = reply
             .json
@@ -3002,8 +3127,6 @@ impl Session {
         self.remember_base();
         // The approval is already on the relay. A failed key write retries the
         // write only, so the same yes is not sent twice.
-        self.approval_sent = true;
-        self.save_book();
         if let Err(error) = self.save_secret() {
             if self.screen != Screen::PassSet
                 && self.screen != Screen::PassEnter
@@ -3026,10 +3149,14 @@ impl Session {
     }
 
     fn fetch_mailbox(&mut self) -> Result<wire::Reply, String> {
+        self.read_mailbox(&[])
+    }
+
+    fn read_mailbox(&mut self, headers: &[(&str, String)]) -> Result<wire::Reply, String> {
         let account = self.account.clone();
         let path = format!("/v1/mailboxes/{account}");
         let desk = self.desk.as_ref().ok_or("Sync is off.")?;
-        self.client.signed(desk, "GET", &path, None, &[])
+        self.client.signed(desk, "GET", &path, None, headers)
     }
 
     fn fetch_objects(&mut self, ids: &[[u8; 16]]) -> Result<Vec<Incoming>, String> {
@@ -3104,27 +3231,36 @@ impl Session {
     }
 
     fn pull_if_newer(&mut self) -> Result<(), String> {
-        let mailbox = match self.fetch_mailbox() {
+        self.pull(false)
+    }
+
+    fn pull(&mut self, force: bool) -> Result<(), String> {
+        let conditional = (!force && self.revision > 0)
+            .then(|| ("If-None-Match", format!("\"{}\"", self.revision)));
+        let mailbox = match self.read_mailbox(conditional.as_slice()) {
             Ok(mailbox) => mailbox,
             Err(error) => {
                 if self.note_missed_copy(&error) {
                     return Ok(());
                 }
-                if !error.starts_with("Offline") {
+                self.offline = error.starts_with("Offline");
+                if !self.offline {
                     self.error = error.clone();
                 }
                 return Err(error);
             }
         };
-        if self.error == COPY_MISSED {
-            self.error.clear();
+        self.offline = false;
+        self.error.clear();
+        if mailbox.json.is_null() && conditional.is_some() {
+            return Ok(());
         }
         let revision = mailbox
             .json
             .get("revision")
             .and_then(Value::as_u64)
-            .unwrap_or(self.revision);
-        if revision == self.revision {
+            .ok_or(COPY_UNREADABLE)?;
+        if !force && revision == self.revision {
             return Ok(());
         }
         let record = wire::unb64(
@@ -3134,36 +3270,36 @@ impl Session {
                 .and_then(Value::as_str)
                 .unwrap_or(""),
         )?;
-        let slots = self.slots.clone();
-        let (legacy, want) = {
-            let desk = self.desk.as_mut().ok_or("Sync is off.")?;
-            desk.wanted_objects(&record, &slots)
+        let (_, want) = {
+            let desk = self.desk.as_ref().ok_or("Sync is off.")?;
+            desk.wanted_objects(&record, &self.slots)
                 .map_err(|e| e.message().to_string())?
         };
-        let _ = legacy;
         let incoming = self.fetch_objects(&want)?;
-        let doc = self.doc.clone();
         let opened = {
             let desk = self.desk.as_mut().ok_or("Sync is off.")?;
-            desk.open_library(&record, &incoming, &slots, &doc)
+            desk.open_library(&record, &incoming, &self.slots, &self.doc)
                 .map_err(|e| e.message().to_string())?
         };
-        self.revision = revision;
         self.member = opened.member;
         if !opened.member && !opened.replace {
             self.mark_removed();
             self.mark("off");
             return Ok(());
         }
-        if !opened.replace {
-            self.save_secret()?;
-            return Ok(());
+        if opened.replace {
+            self.slots = opened.slots;
+            self.install_remote(&opened.packed, self.dirty_vs_base())?;
         }
-        self.slots = opened.slots;
-        let changed = self.dirty_vs_base();
-        self.install_remote(&opened.packed, changed)?;
         if opened.republish && self.member {
             self.dirty = true;
+        }
+        self.save_secret()?;
+        let previous_revision = self.revision;
+        self.revision = revision;
+        if !self.save_book() {
+            self.revision = previous_revision;
+            return Err(self.error.clone());
         }
         Ok(())
     }
@@ -3189,6 +3325,18 @@ impl Session {
         } else {
             local.merge(remote.clone())
         };
+        merged
+            .meta
+            .tombstones
+            .retain(|tomb| !self.restoring.contains(&tomb.id));
+        merged.pages.retain(|(id, text)| {
+            !self.tombstones.iter().any(|tomb| &tomb.id == id)
+                || !self
+                    .bases
+                    .iter()
+                    .any(|(page, hash)| page == id && *hash == hash_text(text))
+                || local_pages.iter().any(|(page, _)| page == id)
+        });
         if combine {
             self.dirty = true;
         }
@@ -3294,9 +3442,14 @@ impl Session {
             }
             !self.pages.iter().any(|(id, _)| id == &tomb.id)
         });
-        if !extras.is_empty() {
+        if !extras.is_empty() || !self.tombstones.is_empty() {
             let mut lib =
                 omacus_doc::Library::load(&self.doc).unwrap_or_else(|_| omacus_doc::Library::new());
+            for tomb in &self.tombstones {
+                if !self.pages.iter().any(|(id, _)| id == &tomb.id) {
+                    lib.remove_page(&tomb.id);
+                }
+            }
             for (id, inside, text) in &extras {
                 lib.reconcile(id, text, None);
                 lib.note_written(id, text);
@@ -3320,30 +3473,34 @@ impl Session {
         if self.clash.is_none() && !self.dirty {
             self.remember_base();
         }
-        self.write_pages();
-        self.park_removed(&kept.removed);
-        self.park_removed(&welcome_park);
+        self.write_pages()?;
+        self.park_removed(&kept.removed)?;
+        self.park_removed(&welcome_park)?;
         self.pending_present = omacus_doc::Library::load(&self.doc)
             .ok()
             .and_then(|lib| lib.vault_present());
-        let _ = fs::write(self.dir.join("library.automerge"), &self.doc);
-        self.save_book();
         Ok(())
     }
 
-    fn park_removed(&self, gone: &[(String, String)]) {
+    fn park_removed(&self, gone: &[(String, String)]) -> Result<(), String> {
         if gone.is_empty() {
-            return;
+            return Ok(());
         }
         let trash = self.dir.join("trash");
-        let _ = fs::create_dir_all(&trash);
+        fs::create_dir_all(&trash).map_err(|e| e.to_string())?;
         for (id, text) in gone {
             let dest = trash.join(format!("{id}.txt"));
-            if !dest.exists() {
-                let _ = fs::write(&dest, text);
+            let page = self.dir.join("pages").join(format!("{id}.txt"));
+            if let Err(error) = fs::rename(&page, &dest) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.to_string());
+                }
+                if !dest.is_file() {
+                    write_atomic(&dest, text.as_bytes()).map_err(|e| e.to_string())?;
+                }
             }
-            let _ = fs::remove_file(self.dir.join("pages").join(format!("{id}.txt")));
         }
+        Ok(())
     }
 
     fn notice_clash(&mut self) {
@@ -3454,6 +3611,7 @@ impl Session {
     }
 
     fn remember_base(&mut self) {
+        self.restoring.clear();
         self.bases = self
             .pages
             .iter()
@@ -3542,6 +3700,7 @@ impl Session {
         if self.leader.is_none() {
             self.leader = lock_leader(&self.dir);
         }
+        self.restore_pending();
         self.pass_locked = false;
         self.screen = Screen::Closed;
         Ok(())
@@ -3620,7 +3779,10 @@ impl Session {
         }
     }
 
-    fn save_book(&self) {
+    fn save_book(&mut self) -> bool {
+        if self.frozen {
+            return false;
+        }
         let book = Book {
             account: self.account.clone(),
             revision: self.revision,
@@ -3630,15 +3792,9 @@ impl Session {
             self_rev: self.self_rev,
             member: self.member,
             removed: self.removed,
-            devices: self
-                .devices()
-                .into_iter()
-                .map(|row| BookDevice {
-                    id: row.id,
-                    name: row.name,
-                    rev: 1,
-                })
-                .collect(),
+            devices: self.labels.clone(),
+            pending: self.dirty,
+            restoring: self.restoring.clone(),
             membership: self
                 .membership
                 .iter()
@@ -3675,10 +3831,14 @@ impl Session {
                 .collect(),
             approval_sent: self.approval_sent,
         };
-        if let Ok(bytes) = serde_json::to_vec_pretty(&book) {
-            let _ = fs::create_dir_all(self.dir.join("sync"));
-            let _ = fs::write(self.dir.join("sync").join("book.json"), bytes);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&book)
+            && fs::create_dir_all(self.dir.join("sync")).is_ok()
+            && write_atomic(&self.dir.join("sync/book.json"), &bytes).is_ok()
+        {
+            return true;
         }
+        self.error = "Could not save sync settings on this computer.".into();
+        false
     }
 
     fn load_book(&mut self) {
@@ -3702,6 +3862,8 @@ impl Session {
         self.self_rev = book.self_rev.max(1);
         self.member = book.member;
         self.removed = book.removed;
+        self.dirty = book.pending && book.member;
+        self.restoring = book.restoring;
         self.membership = book
             .membership
             .into_iter()
@@ -3768,16 +3930,19 @@ impl Session {
         }
     }
 
-    fn write_pages(&self) {
+    fn write_pages(&self) -> Result<(), String> {
         let dir = self.dir.join("pages");
-        let _ = fs::create_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for (id, text) in &self.pages {
             if self.locked.contains(id) {
                 continue;
             }
-            let _ = fs::write(dir.join(format!("{id}.txt")), text);
+            let path = dir.join(format!("{id}.txt"));
+            if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+                write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+            }
         }
-        let _ = fs::write(self.dir.join("library.automerge"), &self.doc);
+        write_atomic(&self.dir.join("library.automerge"), &self.doc).map_err(|e| e.to_string())
     }
 
     fn write_page(&self, id: &str, text: &str) {
@@ -3961,6 +4126,10 @@ impl Session {
 struct Book {
     account: String,
     revision: u64,
+    #[serde(default)]
+    pending: bool,
+    #[serde(default)]
+    restoring: Vec<String>,
     #[serde(default)]
     vault_name: String,
     #[serde(default)]
@@ -5495,11 +5664,44 @@ mod park_tests {
     }
 
     #[test]
+    fn a_delete_during_a_pull_parks_the_latest_on_disk_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::blank(dir.path().to_path_buf(), "http://127.0.0.1:9");
+        session.note_edit("map", "Map\nroute 3");
+        fs::write(dir.path().join("pages/map.txt"), "Map\nroute 4").unwrap();
+        session
+            .park_removed(&[("map".into(), "Map\nroute 3".into())])
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("trash/map.txt")).unwrap(),
+            "Map\nroute 4"
+        );
+    }
+
+    #[test]
+    fn a_failed_move_to_trash_leaves_the_page_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::blank(dir.path().to_path_buf(), "http://127.0.0.1:9");
+        session.note_edit("map", "Map\nroute 3");
+        fs::write(dir.path().join("trash"), "unavailable").unwrap();
+        session.delete_page("map");
+        assert!(!session.error.is_empty());
+        assert_eq!(session.page_text("map"), Some("Map\nroute 3"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("pages/map.txt")).unwrap(),
+            "Map\nroute 3"
+        );
+        assert!(session.tombstones.is_empty());
+    }
+
+    #[test]
     fn restore_puts_a_recently_deleted_page_back() {
         let dir = std::env::temp_dir().join(format!("omacus-restore-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut session = Session::blank(dir.clone(), "http://127.0.0.1:9");
-        session.park_removed(&[("pantry".into(), "Pantry\noats\n".into())]);
+        session
+            .park_removed(&[("pantry".into(), "Pantry\noats\n".into())])
+            .unwrap();
         let trashed = fs::read_to_string(dir.join("trash").join("pantry.txt")).unwrap();
         assert!(trashed.contains("oats"));
         session.restore_page("pantry", "Pantry\noats\n");

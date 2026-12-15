@@ -5891,9 +5891,9 @@ async function goOffline() {
 
 function syncSnapshotPages() {
   const pages = [];
-  for (const [id, text] of state.texts) {
-    if (!id || id === "shared") continue;
-    pages.push([id, text ?? ""]);
+  for (const id of state.order) {
+    if (!id || id === "shared" || !state.texts.has(id)) continue;
+    pages.push([id, state.texts.get(id) ?? ""]);
   }
   return pages;
 }
@@ -5902,12 +5902,13 @@ async function takeSyncSnapshot() {
   if (globalThis.__omacusBlank && state.texts.size === 0) {
     return { pages: [], doc: new Uint8Array() };
   }
+  let saving;
   if (pendingSave) {
     clearTimeout(pendingSave);
     pendingSave = null;
     applyingRemote = true;
     try {
-      await saveSheet(state.active);
+      if (state.active && state.active !== "shared") saving = saveSheet(state.active);
     } finally {
       applyingRemote = false;
       // This save is the copy being sent. It is not a new edit.
@@ -5940,7 +5941,9 @@ async function takeSyncSnapshot() {
   } catch {
     // An older engine still syncs the pages. The sidebar waits for this build.
   }
-  return { pages: syncSnapshotPages(), doc, folderDeletes };
+  const pages = syncSnapshotPages();
+  if (saving && !await saving) throw new Error("The page could not be saved.");
+  return { pages, doc, folderDeletes };
 }
 
 async function backupBeforeRemote() {
@@ -5959,8 +5962,9 @@ async function backupBeforeRemote() {
     pages: libraryPages(),
   }));
   const backup = bytesToB64(zip);
-  await store.set("sync-remote-backup", backup);
-  if (store.get("sync-remote-backup") !== backup) throw new Error("The backup could not be saved.");
+  if (!await store.set("sync-remote-backup", backup) || store.get("sync-remote-backup") !== backup) {
+    throw new Error("The backup could not be saved.");
+  }
 }
 
 function orderPagesLike(nodes, pages) {
@@ -5990,6 +5994,7 @@ function orderPagesLike(nodes, pages) {
 function forgetRemotePage(id) {
   const text = state.texts.get(id);
   if (text == null) return;
+  if (!applyingRemote) dropDocPage(id);
   const trash = loadTrash().filter((item) => item.id !== id);
   trash.unshift({ id, text, handle: state.handles.get(id) || "" });
   saveTrash(trash);
@@ -6058,11 +6063,12 @@ function patchOpenEditor() {
   return true;
 }
 
-async function applyRemoteLibrary(nextDoc, pages, basePages, localIds) {
+async function applyRemoteLibrary(nextDoc, pages, basePages, localIds, removed) {
   await backupBeforeRemote();
   applyingRemote = true;
   let typed = false;
   try {
+    for (const id of removed) forgetRemotePage(id);
     const before = new Map();
     for (const row of basePages || []) {
       if (Array.isArray(row) && row[0]) before.set(row[0], String(row[1] ?? ""));
@@ -6070,6 +6076,7 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds) {
     // `nextDoc` is already the merged document. Folding it into the copy
     // already on this device would put a deleted line back.
     let doc = nextDoc && nextDoc.length ? nextDoc : (docBytes && docBytes.length ? docBytes : null);
+    for (const id of removed) if (doc?.length) doc = docRemove(doc, id);
     const stay = new Set(localIds.filter((id) => state.texts.has(id)));
     const activeBefore = state.active && state.active !== "shared" ? (state.texts.get(state.active) ?? "") : null;
     for (const [id, text] of pages) {
@@ -6114,10 +6121,12 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds) {
       docBytes = doc;
       const encoded = bytesToB64(doc);
       docSaved = encoded;
-      await store.set("library-doc", encoded);
+      if (!await store.set("library-doc", encoded)) throw new Error("The pages could not be saved.");
     }
     for (const [id, text] of state.texts) {
-      if (id && id !== "shared") await store.set("page:" + id, text ?? "");
+      if (id && id !== "shared" && !await store.set("page:" + id, text ?? "")) {
+        throw new Error("The page could not be saved.");
+      }
     }
     let present = "";
     try {
@@ -6151,6 +6160,7 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds) {
     syncOrder();
     if (state.active !== "shared" && !state.order.includes(state.active)) state.active = state.order[0] ?? state.active;
     saveIndex();
+    await storeDrained();
     renderSidebar();
     const activeAfter = state.active && state.active !== "shared" ? (state.texts.get(state.active) ?? "") : null;
     if (activeBefore !== activeAfter && state.active && state.active !== "shared") refreshOpenEditor();

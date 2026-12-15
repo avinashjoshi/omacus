@@ -18,6 +18,19 @@ export function finishSave(state, started) {
   return state.dirty === true;
 }
 
+export function publishedSlots(sealed, result) {
+  const slots = JSON.parse(sealed.slots || "[]");
+  const written = new Map((result.objects || []).map((row) => [row.id, row.revision]));
+  for (const object of sealed.objects || []) {
+    const revision = written.get(object.id);
+    if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error("Couldn't sync.");
+  }
+  for (const slot of slots) {
+    if (written.has(slot.objectId)) slot.serverRev = written.get(slot.objectId);
+  }
+  return JSON.stringify(slots);
+}
+
 function pageMap(pages) {
   const map = new Map();
   for (const row of pages || []) {
@@ -49,6 +62,8 @@ export const FETCH_TIMEOUT_MS = 12000;
 
 export function pollWait(flags) {
   const row = flags || {};
+  if (row.offline) return row.hidden ? POLL_HIDDEN_MS : POLL_IDLE_MS;
+  if (row.failures) return Math.min(POLL_IDLE_MS, FALLBACK_POLL_MS * 2 ** (row.failures - 1));
   if (row.dirty || row.saving) return PUSH_DEBOUNCE_MS;
   if (row.soon || row.waiting) return POLL_SOON_MS;
   if (row.hidden) return POLL_HIDDEN_MS;
@@ -62,7 +77,7 @@ export function pollWait(flags) {
 // own settings over the ones that already sync.
 const FOLLOW_WAITS = [
   "off", "access", "save", "confirm", "recover", "join", "join-start", "join-type", "join-scan", "join-confirm",
-  "remove-ask", "off-ask", "removed",
+  "pages-here", "remove-ask", "off-ask", "removed",
 ];
 
 export function followWaits(screen) {
@@ -216,6 +231,22 @@ export function noteTombstone(tombstones, id) {
   return next;
 }
 
+export function mergeTombstones(local, incoming, remotePages, pending, baseline) {
+  const remote = pageMap(remotePages);
+  const base = pageMap(baseline);
+  const merged = new Map();
+  for (const tomb of local || []) {
+    if (!tomb?.id) continue;
+    if (remote.has(tomb.id) && (!pending.has(tomb.id) || remote.get(tomb.id) !== base.get(tomb.id))) continue;
+    merged.set(tomb.id, tomb);
+  }
+  for (const tomb of incoming || []) {
+    if (!tomb?.id || (pending.has(tomb.id) && !merged.has(tomb.id))) continue;
+    if (!merged.has(tomb.id) || merged.get(tomb.id).rev < tomb.rev) merged.set(tomb.id, tomb);
+  }
+  return [...merged.values()];
+}
+
 export function keepUnlessTombstone(local, remote, tombstones, declined) {
   const localRows = [];
   for (const row of local || []) {
@@ -232,16 +263,20 @@ export function keepUnlessTombstone(local, remote, tombstones, declined) {
   }
   const named = [];
   const asked = [];
+  const goneHere = new Set();
   for (const tomb of tombstones || []) {
     const id = String(tomb?.id || "");
     if (!id || named.includes(id) || declinedCovers(declined, tomb)) continue;
-    if (!localRows.some((row) => row[0] === id)) continue;
+    if (!localRows.some((row) => row[0] === id)) {
+      goneHere.add(id);
+      continue;
+    }
     named.push(id);
     asked.push({ id, rev: Number(tomb.rev) || 0 });
   }
   const held = massDelete(localRows.length, named.length);
-  const pages = remoteRows.slice();
-  const removed = [];
+  const pages = remoteRows.filter(([id]) => !goneHere.has(id));
+  const removed = [...goneHere].filter((id) => remoteIds.has(id));
   for (const row of localRows) {
     const doomed = named.includes(row[0]);
     if (remoteIds.has(row[0])) {
