@@ -330,7 +330,7 @@ jobs:
             git tag "v${version}" "$sha"
             git push origin "refs/tags/v${version}"
           fi
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: v${{ needs.check.outputs.version }}
           # Unused when the tag already exists. Kept so a re-run still names
