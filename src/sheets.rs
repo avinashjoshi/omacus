@@ -441,10 +441,7 @@ impl Store {
             found.sort_by_key(|(_, id)| rank(id));
 
             for (_, id) in found {
-                if let Some(mut sheet) = read_sheet(dir, &id) {
-                    if let Some(&cursor) = state.cursors.get(&id) {
-                        sheet.cursor = cursor;
-                    }
+                if let Some(sheet) = read_sheet(dir, &id) {
                     sheets.push(sheet);
                 }
             }
@@ -501,14 +498,15 @@ impl Store {
         {
             store.new_sheet(welcome);
         }
-        store.active = store
-            .sheets
-            .iter()
-            .position(|s| s.id == state.active)
-            .unwrap_or(0);
         if let Some(root) = &root {
             store.attach_document(root, settings.as_deref());
         }
+        for sheet in &mut store.sheets {
+            if let Some(&cursor) = state.cursors.get(&sheet.id) {
+                sheet.cursor = cursor;
+            }
+        }
+        store.active = store.idx(&state.active).unwrap_or(0);
         store
     }
 
@@ -1147,8 +1145,11 @@ impl Store {
 
     /// `sheets` follows the tree, depth-first, so indexes stay the sidebar's page order.
     fn align_sheets(&mut self) {
+        self.align_keeping(self.sheets.get(self.active).map(|s| s.id.clone()));
+    }
+
+    fn align_keeping(&mut self, active_id: Option<String>) {
         let order = page_ids(&self.tree);
-        let active_id = self.sheets.get(self.active).map(|s| s.id.clone());
         let mut by_id: HashMap<String, Sheet> =
             self.sheets.drain(..).map(|s| (s.id.clone(), s)).collect();
         let mut ordered = Vec::new();
@@ -1164,9 +1165,7 @@ impl Store {
             ordered.push(sheet);
         }
         self.sheets = ordered;
-        self.active = active_id
-            .and_then(|id| self.sheets.iter().position(|s| s.id == id))
-            .unwrap_or(0);
+        self.active = active_id.and_then(|id| self.idx(&id)).unwrap_or(0);
     }
 
     /// Sidebar, handles, and trash, with the settings the caller wants to share.
@@ -1251,6 +1250,7 @@ impl Store {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(present) else {
             return serde_json::Value::Null;
         };
+        let active_id = self.sheets.get(self.active).map(|s| s.id.clone());
         if let Some(nodes) = value
             .get("sidebar")
             .and_then(|sidebar| serde_json::from_value::<Vec<Node>>(sidebar.clone()).ok())
@@ -1288,7 +1288,7 @@ impl Store {
             .and_then(|row| row.as_array())
             .cloned()
             .unwrap_or_default();
-        if let Some(dir) = &self.dir {
+        if let Some(dir) = self.dir.clone() {
             let trash = dir.with_file_name("trash");
             let _ = std::fs::create_dir_all(&trash);
             for row in &trash_rows {
@@ -1300,11 +1300,22 @@ impl Store {
                 }
                 let text = row.get("text").and_then(|item| item.as_str()).unwrap_or("");
                 let dest = trash.join(format!("{id}.txt"));
-                if !dest.exists() && !text.is_empty() {
-                    let _ = write_atomic(&dest, text.as_bytes());
+                if let Some(idx) = self.idx(id) {
+                    if self.sheets[idx].dirty || !dest.exists() {
+                        self.refresh_seal(id);
+                        if write_atomic(&dest, self.sheets[idx].stored().as_bytes()).is_err() {
+                            continue;
+                        }
+                    }
+                    self.sheets.remove(idx);
+                    self.state_dirty = true;
+                } else if !dest.exists()
+                    && !text.is_empty()
+                    && write_atomic(&dest, text.as_bytes()).is_err()
+                {
+                    continue;
                 }
                 let _ = std::fs::remove_file(dir.join(format!("{id}.txt")));
-                self.sheets.retain(|sheet| sheet.id != id);
                 let _ = take_node(&mut self.tree, id);
                 if let Some(handle) = row.get("handle").and_then(|item| item.as_str())
                     && !handle.is_empty()
@@ -1332,7 +1343,11 @@ impl Store {
                 }
             }
         }
-        self.align_sheets();
+        if self.sheets.is_empty() && active_id.is_some() {
+            self.new_sheet("");
+        } else {
+            self.align_keeping(active_id);
+        }
         value
             .get("prefs")
             .cloned()
@@ -3253,6 +3268,110 @@ mod tests {
         assert!(!again.sidebar);
         assert_eq!(again.sheets[1].title(), "Welcome");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn late_shared_trash_keeps_the_page_and_cursor_in_use() {
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        std::fs::write(pages.join("oats.txt"), "# Oats\n3").unwrap();
+        std::fs::write(pages.join("ferry.txt"), "# Ferry\n2 km").unwrap();
+        std::fs::write(pages.join("bread.txt"), "# Bread\n5").unwrap();
+        std::fs::write(pages.join("cake.txt"), "# Cake\n4").unwrap();
+        std::fs::write(
+            root.path().join("state.json"),
+            r#"{"order":["oats","ferry","bread","cake"],"active":"ferry","cursors":{"ferry":9}}"#,
+        )
+        .unwrap();
+        let mut store = Store::open_at(root.path().into());
+        assert_eq!(store.current().id, "ferry");
+        assert_eq!(store.current().cursor, 9);
+        store.current().text.insert(9, '1');
+        store.current().mark_dirty();
+        store.set_cursor(10);
+
+        std::fs::write(pages.join("cake.txt"), "# Cake\n6 eggs").unwrap();
+        store.sync();
+        store.apply_shared(
+            r##"{"sidebar":[{"type":"page","id":"cake"},{"type":"page","id":"bread"},{"type":"page","id":"ferry"}],
+                "trash":[{"id":"oats","text":"# Oats\n3"}]}"##,
+        );
+        assert_eq!(store.current().id, "ferry");
+        assert_eq!(store.current().cursor, 10);
+        store.current().text.insert(10, '7');
+        store.current().mark_dirty();
+        store.set_cursor(11);
+        store.save().unwrap();
+
+        let mut again = Store::open_at(root.path().into());
+        assert_eq!(again.current().id, "ferry");
+        assert_eq!(again.current().cursor, 11);
+        assert_eq!(again.current().text, "# Ferry\n217 km");
+        assert_eq!(again.sheets.len(), 3);
+        assert_eq!(again.sheets[0].text, "# Cake\n6 eggs");
+        assert_eq!(again.sheets[1].text, "# Bread\n5");
+        assert_eq!(again.trashed()[0].id, "oats");
+    }
+
+    #[test]
+    fn late_trash_keeps_a_page_opened_after_launch_even_before_typing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "Ferry");
+        store.set_cursor(2);
+        store.new_sheet("Bread");
+        store.new_sheet("Oats");
+        let oats = store.current().id.clone();
+        store.save().unwrap();
+
+        let mut again = Store::open_at(root.path().into());
+        assert!(!again.open("Ferry"));
+        let update = serde_json::json!({"trash": [{"id": oats, "text": "Oats"}]});
+        again.apply_shared(&update.to_string());
+        assert_eq!(again.current().text, "Ferry");
+        assert_eq!(again.current().cursor, 2);
+    }
+
+    #[test]
+    fn shared_trash_can_remove_the_open_page_and_the_last_page() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "Ferry");
+        let ferry = store.current().id.clone();
+        store.new_sheet("Bread");
+        let bread = store.current().id.clone();
+        store.save().unwrap();
+        for (id, text, expected) in [(bread, "Bread", "Ferry"), (ferry, "Ferry", "")] {
+            store.current().text.push_str(" 21");
+            store.current().mark_dirty();
+            let edited = store.current().text.clone();
+            let update = serde_json::json!({"trash": [{"id": id, "text": text}]});
+            store.apply_shared(&update.to_string());
+            assert_eq!(store.sheets.len(), 1);
+            assert_eq!(store.current().text, expected);
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("trash").join(format!("{id}.txt")))
+                    .unwrap(),
+                edited
+            );
+            store.save().unwrap();
+        }
+        assert_eq!(store.trashed().len(), 2);
+    }
+
+    #[test]
+    fn launch_restores_the_saved_page_even_when_the_document_recovers_its_file() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "Ferry\n2 km");
+        let ferry = store.current().id.clone();
+        store.set_cursor(7);
+        store.new_sheet("Bread");
+        store.select(1);
+        store.save().unwrap();
+        std::fs::remove_file(root.path().join("pages").join(format!("{ferry}.txt"))).unwrap();
+
+        let mut again = Store::open_at(root.path().into());
+        assert_eq!(again.current().id, ferry);
+        assert_eq!(again.current().cursor, 7);
     }
 
     #[test]
