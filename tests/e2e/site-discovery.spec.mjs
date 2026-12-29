@@ -1,12 +1,16 @@
 import { test, expect } from "@playwright/test";
 
-const guide = "/guides/soulver-numi-alternative/";
+const examples = [
+  ["quote", "Mural quote", "$540"],
+  ["event", "Print workshop", "$48"],
+  ["budget", "My monthly budget", "$900"],
+];
 
 test.describe("public calculator pages", () => {
   test.use({ viewport: { width: 320, height: 667 }, hasTouch: true, isMobile: true });
 
   test("the phone menu fits and reaches the downloads", async ({ page }) => {
-    await page.goto(guide);
+    await page.goto("/use-cases/");
     const menu = page.getByRole("button", { name: "Menu", exact: true });
     await expect(menu).toBeInViewport({ ratio: 1 });
     await menu.tap();
@@ -18,28 +22,28 @@ test.describe("public calculator pages", () => {
   test.describe("without JavaScript", () => {
     test.use({ javaScriptEnabled: false });
 
-    test("the answers, comparison and examples are readable", async ({ page }) => {
-      await page.goto("/");
-      await expect(page.locator(".faq")).toHaveCSS("opacity", "1");
-      await expect(page.locator(".faq")).toContainText("invite-only");
-      await page.locator(`.try-links a[href="${guide}"]`).click();
-      await expect(page.locator("#compare")).toBeVisible();
-      await expect(page.locator(".sheet-lines .res").last()).toHaveText("$540");
-      await page.locator('article a[href="/use-cases/#event"]').click();
-      await expect(page.locator("#event")).toBeInViewport();
-      await expect(page.locator(".open-sheet").first()).toBeVisible();
-      await expect(page.locator(".nav-download")).toBeVisible();
-    });
+    for (const [section, title, answer] of examples) {
+      test(`the homepage leads directly to ${title} and its answer`, async ({ page }) => {
+        await page.goto("/");
+        await expect(page.locator(".faq")).toHaveCSS("opacity", "1");
+        await expect(page.locator(".faq")).toContainText("invite-only");
+        await page.locator(`.try-links a[href="/use-cases/#${section}"]`).click();
+        await expect(page.locator(`#${section}`)).toBeInViewport();
+        const example = page.locator(".sheet-card").filter({ hasText: title });
+        await expect(example.locator(".open-sheet")).toBeInViewport();
+        await expect(example.locator(".res").last()).toHaveText(answer);
+        await expect(example.locator(".res").last()).toBeInViewport({ ratio: 1 });
+        await expect(page.locator(".nav-download")).toBeVisible();
+      });
+    }
   });
 });
 
-for (const [path, title, answer] of [
-  [guide, "Mural quote", "$540"],
-  ["/use-cases/", "Print workshop", "$48"],
-  ["/use-cases/", "My monthly budget", "$900"],
-]) {
+for (const [section, title, answer] of examples) {
   test(`${title} opens with the displayed answer in the calculator`, async ({ page }) => {
-    await page.goto(path);
+    await page.goto("/guides/");
+    await page.locator(`article a[href="/use-cases/#${section}"]`).click();
+    await expect(page.locator(`#${section}`)).toBeInViewport();
     const open = page.getByRole("link", { name: `Open in the web app: ${title}` });
     const link = new URL(await open.getAttribute("href"));
     expect(link.origin + link.pathname + link.search).toBe("https://app.omacus.com/");

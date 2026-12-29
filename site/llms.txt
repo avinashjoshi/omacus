@@ -2,21 +2,20 @@
 
 > Omacus is a free, open-source notepad calculator. Write notes and calculations together, one per line. Change a number and the answers that depend on it update. No account is required to calculate or save pages locally.
 
-## Choose a calculator
-
-- [Omacus, Soulver and Numi](https://omacus.com/guides/soulver-numi-alternative/#compare): platform and purchase differences, with links to the products' own documentation.
-- [Desktop downloads](https://omacus.com/download/): x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Intel or Apple Silicon, and 64-bit Windows 10 and 11.
-- [Open the web app](https://app.omacus.com/): use a browser on a computer, phone or tablet. [Web app details](https://omacus.com/docs/#web-app) cover installation and local storage.
-- [Source and MIT license](https://github.com/avinashjoshi/omacus): the desktop and web apps use the same Rust calculation engine.
-
 ## Work through an example
 
 Each page shows the inputs and answers as text. Open the example in the web app to edit it, then choose Save to my pages to keep it.
 
-- [Price a project](https://omacus.com/guides/soulver-numi-alternative/#quote): hourly rate, materials, deposit and balance.
-- [Plan an event](https://omacus.com/use-cases/#event): ticket price to break even as attendance changes.
-- [Track a monthly budget](https://omacus.com/use-cases/#budget): take-home pay minus savings and a running list of expenses.
+- [Price a project](https://omacus.com/use-cases/#quote): eight hours at $75 an hour plus $120 for paint gives a $720 quote. A 25% deposit leaves $540 due.
+- [Plan an event](https://omacus.com/use-cases/#event): cover a $360 room and $8 per kit. Break even at $23 a ticket for 24 guests or $28 for 18.
+- [Track a monthly budget](https://omacus.com/use-cases/#budget): $3,200 take-home pay minus $480 savings and $1,820 in expenses leaves $900.
 - [More examples](https://omacus.com/use-cases/): invoices, trips, recipes, purchases and runway.
+
+## Use Omacus
+
+- [Open the web app](https://app.omacus.com/): use a browser on a computer, phone or tablet. [Web app details](https://omacus.com/docs/#web-app) cover installation and local storage.
+- [Desktop downloads](https://omacus.com/download/): x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Intel or Apple Silicon, and 64-bit Windows 10 and 11.
+- [Source and MIT license](https://github.com/avinashjoshi/omacus): the desktop and web apps use the same Rust calculation engine.
 
 ## Offline use and privacy
 

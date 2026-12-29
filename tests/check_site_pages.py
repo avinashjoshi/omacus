@@ -38,12 +38,15 @@ class SitePages(unittest.TestCase):
 
     def test_discovery_links_point_to_canonical_pages_and_sections(self):
         urls = [node.text for node in ET.parse(SITE / "sitemap.xml").findall("{*}url/{*}loc")]
-        guide = "/guides/soulver-numi-alternative/"
-        for page in (SITE / "index.html", SITE / "guides/index.html"):
-            self.assertIn(f'href="{guide}"', page.read_text())
+        examples = ["/use-cases/#quote", "/use-cases/#event", "/use-cases/#budget"]
+        for page in (SITE / "index.html", SITE / "guides/index.html", SITE / "docs/index.html"):
+            text = page.read_text()
+            for path in examples:
+                self.assertIn(f'href="{path}"', text, page)
         index = (SITE / "llms.txt").read_text()
-        for path in (guide + "#compare", guide + "#quote", "/use-cases/#event", "/use-cases/#budget"):
-            self.assertIn("https://omacus.com" + path, index)
+        for path in examples:
+            for name in ("llms.txt", "llms-full.txt"):
+                self.assertIn("https://omacus.com" + path, (SITE / name).read_text())
         for link in re.findall(r"\]\((https://omacus\.com/[^)]+)\)", index):
             url = urlsplit(link)
             if url.path.endswith(".txt"):
@@ -57,6 +60,17 @@ class SitePages(unittest.TestCase):
                 self.assertIn(f'property="og:url" content="{canonical}"', text)
                 if url.fragment:
                     self.assertIn(f'id="{url.fragment}"', text)
+
+    def test_published_guides_match_their_sources_and_sitemap(self):
+        sources = {gen.front_matter(f.read_text())[0]["path"] for f in gen.PAGES.glob("*.html")}
+        guides = {p for p in sources if p.startswith("/guides/")}
+        outputs = {f"/{f.parent.relative_to(SITE).as_posix()}/" for f in (SITE / "guides").rglob("index.html")}
+        urls = [node.text for node in ET.parse(SITE / "sitemap.xml").findall("{*}url/{*}loc")]
+        self.assertEqual(guides, outputs)
+        self.assertEqual(guides, {urlsplit(url).path for url in urls if urlsplit(url).path.startswith("/guides/")})
+        index = (SITE / "guides/index.html").read_text()
+        for path in guides - {"/guides/"}:
+            self.assertIn(f'href="{path}"', index)
 
     def test_sync_availability_in_both_text_resources_and_the_story(self):
         for name in ("llms.txt", "llms-full.txt", "story/index.html"):

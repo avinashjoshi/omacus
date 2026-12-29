@@ -62,7 +62,7 @@ Movie tickets 2 * $14
 total
 ```
 
-Click any result to copy it. Your own pages save as you type. In the web app, choose **Save to my pages** to keep a shared example. Try a [project quote](https://omacus.com/guides/soulver-numi-alternative/#quote), an [event budget](https://omacus.com/use-cases/#event) or a [monthly budget](https://omacus.com/use-cases/#budget). Press `F1` for the built-in guide.
+Click any result to copy it. Your own pages save as you type. In the web app, choose **Save to my pages** to keep a shared example. Try a [project quote](https://omacus.com/use-cases/#quote), an [event budget](https://omacus.com/use-cases/#event) or a [monthly budget](https://omacus.com/use-cases/#budget). Press `F1` for the built-in guide.
 
 ## Arithmetic
 

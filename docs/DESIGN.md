@@ -395,7 +395,7 @@ Don't: put the web app and the download on one button.
 
 ### Trying a calculation on the website
 
-Two quiet links below the web app lead to the comparison and the examples. The pages show the calculation as text, with each answer beside its line. The link in the title bar opens those same lines in the web app. Its accessible name includes the example title. On narrow screens, drop the decorative dots before squeezing the title. At the end of a guide, Open the web app and All downloads go directly to their destinations.
+Three quiet links below the web app lead straight to the project quote, event budget and monthly budget on the examples page. Each calculation is text, with each answer beside its line. The link in the title bar opens those same lines in the web app. Its accessible name includes the example title. On narrow screens, drop the decorative dots before squeezing the title. At the end of a guide, Open the web app and All downloads go directly to their destinations.
 
 Do: keep the answers and links readable without JavaScript. Use the marketing accent for links, with `--hit` as the minimum height and `--space-3` more on touch screens.
 Don't: hide the calculation behind a preview, include private numbers in a link, or imply a shared example is already saved.
