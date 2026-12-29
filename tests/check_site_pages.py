@@ -2,8 +2,12 @@
 """Check the public pages, navigation and machine-readable answers."""
 
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -20,6 +24,64 @@ SITE = ROOT / "site"
 ALT = "Omacus Sync: pages encrypted on your device. The notepad needs no sign-up. Sync is invite-only."
 SENTENCE = "The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window."
 FAQ = "The notepad needs no sign-up, no email, no password, no ads and no tracking. Sync is invite-only."
+
+
+@unittest.skipUnless(sys.platform == "linux", "Site runs on Linux with GNU sed")
+class HomepageVersion(unittest.TestCase):
+    def setUp(self):
+        downloads = (SITE / "download/index.html").read_text()
+        self.latest = {
+            "tag_name": "v2.0.9", "draft": False, "prerelease": False, "published_at": "2026-01-01T00:00:00Z",
+            "assets": [{"name": name, "state": "uploaded", "size": 10}
+                       for name in re.findall(r'/releases/latest/download/([^"]+)', downloads)],
+        }
+
+    def render(self, latest, expect=""):
+        workflow = (ROOT / ".github/workflows/site.yml").read_text()
+        step = workflow.split("- name: Fill in version and dates", 1)[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "site").symlink_to(SITE)
+            (work / "Cargo.toml").write_text('version = "2.1.0"\n')
+            out = work / "_site"
+            (out / "download").mkdir(parents=True)
+            for name in ("index.html", "download/index.html"):
+                (out / name).write_text((SITE / name).read_text())
+            gh = work / "gh"
+            gh.write_text('#!/bin/sh\n[ "$*" = "api repos/avinashjoshi/omacus/releases/latest" ] || exit 1\n'
+                          '[ -n "$LATEST" ] || exit 1\nprintf "%s" "$LATEST"\n')
+            gh.chmod(0o755)
+            subprocess.run(
+                ["bash", "-e", "-c", "git() { echo 2026-01-02; }\n" + script], cwd=work, check=True,
+                capture_output=True, text=True,
+                env={"PATH": f"{work}:{os.environ['PATH']}", "LATEST": json.dumps(latest) if latest else "",
+                     "OMACUS_EXPECT_VERSION": expect, "OMACUS_EXPECT_WAIT": "0"},
+            )
+            page = (out / "index.html").read_text()
+            graph = json.loads(page.split('<script type="application/ld+json">')[1].split("</script>")[0])
+            app = next(node for node in graph["@graph"] if node["@type"] == "SoftwareApplication")
+            self.assertEqual(app["dateModified"], "2026-01-02")
+            self.assertEqual(app["downloadUrl"], "https://github.com/avinashjoshi/omacus/releases/latest")
+            return re.findall(r"data-version>(.*?)<", page), app.get("softwareVersion")
+
+    def test_homepage_follows_downloads_before_and_after_publication(self):
+        self.assertEqual(self.render(self.latest), (["v2.0.9"], "2.0.9"))
+        self.latest["tag_name"] = "v2.1.0"
+        self.assertEqual(self.render(self.latest, "2.1.0"), (["v2.1.0"], "2.1.0"))
+
+    def test_ordinary_push_omits_both_versions_if_downloads_are_unverified(self):
+        self.assertEqual(self.render(None), ([], None))
+        for change in ({"draft": True}, {"prerelease": True}, {"tag_name": "v2.1.0-beta"},
+                       {"published_at": None}, {"assets": self.latest["assets"][1:]}):
+            with self.subTest(change=change):
+                self.assertEqual(self.render(self.latest | change), ([], None))
+
+    def test_release_deploy_refuses_stale_downloads_but_never_rolls_back(self):
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.render(self.latest, "v2.1.0")
+        self.assertIn("not available for download", error.exception.stderr)
+        self.assertEqual(self.render(self.latest, "v2.0.8"), (["v2.0.9"], "2.0.9"))
 
 
 class SitePages(unittest.TestCase):
