@@ -18,6 +18,11 @@ rate * 6 hours * 4                   $2,040
 prev in EUR                   1,818.97 EUR
 ```
 
+Try a [project quote](https://omacus.com/use-cases/#quote),
+an [event budget](https://omacus.com/use-cases/#event) or a
+[monthly budget](https://omacus.com/use-cases/#budget).
+Choose **Open in the web app** and change a number.
+
 ## What it understands
 
 | | |
