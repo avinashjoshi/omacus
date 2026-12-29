@@ -2,10 +2,10 @@
 order: 1
 path: /guides/time-zones/
 title: Convert time zones in plain English: 6pm PST in Tokyo · Omacus
-description: Type "6pm PST in Tokyo" and get "10:00 AM JST (next day)". How Omacus converts times between abbreviations, cities and countries, with daylight saving handled.
+description: Convert Pacific time to Tokyo, check the next day and plan a meeting across time zones. Omacus uses the daylight saving rules for your date.
 kicker: guide
 h1: Convert time zones in plain English
-lede: Write the time and both places the way you'd say them, like <code>6pm PST in Tokyo</code>, and Omacus answers on the same line: <code>10:00 AM JST (next day)</code>. No menus, no picking cities from a list.
+lede: Type <code>6pm PST in Tokyo</code>. That's 11am the next day in Tokyo when California is on standard time, or 10am when it's on daylight time. Omacus uses the date you give it, or today if you leave it out.
 card: Time zones
 blurb: 6pm PST in Tokyo, with daylight saving and next-day answers handled.
 related: /use-cases/, /guides/percentages/, /docs/
@@ -50,7 +50,7 @@ noon UTC in Asia/Kathmandu
 9am EST in London
 5pm CET in EST
 -->
-    <p>That's also why <code>EST</code> above came back as <code>EDT</code>: on the day these answers were calculated, New York was on daylight time.</p>
+    <p>For example, the answer for New York says <code>EDT</code> during daylight time and <code>EST</code> during standard time.</p>
 
     <h2 id="next-day">Next day, previous day</h2>
     <p>When the converted time falls on another date, Omacus says so, which is easy to miss when you do the math in your head.</p>
@@ -105,7 +105,7 @@ Payroll cutoff 5pm ET in London
     <h3>Does it handle daylight saving time?</h3>
     <p>Yes. Abbreviations like PST and EST are read as their region (Pacific, Eastern), and the conversion uses the rules in effect on the day you type, from the IANA time-zone database built into the app.</p>
     <h3>Does it need the internet for time zones?</h3>
-    <p>No. Time zones are calculated entirely on your computer; the only requests Omacus makes are for exchange rates and a check for new versions.</p>
+    <p>No. Omacus uses the time-zone database on your device. In a browser, open the web app online first so it can cache its files.</p>
     <h3>Which time zone abbreviations does it know?</h3>
     <p>The common ones for North America, Europe, Asia and Australia, such as PST, EST, CST, MST, GMT, BST, CET, EET, IST, JST, KST, SGT, HKT, AEST and NZST, plus their daylight versions. Any city or IANA zone name works too.</p>
     <h3>Can I convert a time on a specific date?</h3>

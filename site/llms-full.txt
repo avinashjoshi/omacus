@@ -7,9 +7,9 @@ Omacus is a notepad calculator. You type on the left, in words and numbers; the 
 
 ## Install
 
-Omacus runs on Omarchy and any Linux, macOS (Apple Silicon and Intel) and Windows. Every release has [notes](https://omacus.com/updates/) and [downloads](https://github.com/avinashjoshi/omacus/releases).
+Omacus is free and open source under the MIT license. [Download it](https://omacus.com/download/) for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer (Apple Silicon and Intel) or 64-bit Windows 10 and 11. On a phone or tablet, use the [web app](https://omacus.com/docs/#web-app). No account is needed to calculate or save pages locally.
 
-### Omarchy, Arch and any Linux
+### Omarchy, Arch and other Linux distributions
 
 ```
 curl -fsSL https://omacus.com/install | bash
@@ -62,7 +62,7 @@ Movie tickets 2 * $14
 total
 ```
 
-Click any result to copy it. Everything is saved as you type, so just close the window when you're done; your page is there next time, with the cursor where you left it. Press `F1` any time for the built-in guide.
+Click any result to copy it. Your own pages save as you type. In the web app, choose **Save to my pages** to keep a shared example. Try a [project quote](https://omacus.com/guides/soulver-numi-alternative/#quote), an [event budget](https://omacus.com/use-cases/#event) or a [monthly budget](https://omacus.com/use-cases/#budget). Press `F1` for the built-in guide.
 
 ## Arithmetic
 
@@ -274,7 +274,7 @@ The sidebar lists your pages; a page's title is its first line. Create as many a
 - **Picks up where you left off.** Order, the open page, each page's cursor, and whether the sidebar is expanded (and how wide) all come back next time. Drag the sidebar's right edge to resize it. `Ctrl B` collapses it to a thin rail; click the logo there to open it again.
 
 - **Deleting is safe.** Deleted pages move to Recently deleted (a `trash` folder next to your pages). Click one to read it; Restore puts it back, and Delete forever removes it.
-- **Plain text.** Each page is a `.txt` file, so you can search it or back it up with anything.
+- **Plain text.** Each unlocked desktop page is a `.txt` file, so you can search it or back it up with anything.
 
 The **⋯** above a page, the **⋯** on its row in the sidebar, and a right-click on that row all open the same menu: Rename, Share link, Copy / Export (Copy with answers, Copy as Markdown table, Preview), Handle…, Move up, Move down, Move to folder…, the lock actions, and Delete page. The sidebar footer shows the logo, the version, Settings, and help.
 
@@ -287,7 +287,7 @@ The first time Omacus opens, and only when you have no pages yet, it adds the we
 
 - **Handles.** Each page has a short name taken from its title, so Trip Budget is `trip`. Handle… changes it. Another page reads a value with `@handle.variable`. `@trip.total` is the last assignment of `total` on that page. Typing `@` lists pages. F2 renames a variable on this page and in `@handle.name` on the others.
 
-End-to-end encrypted sync is in the web app. Turn on sync is in the sidebar. Twelve recovery words open the pages again. The server cannot read them. The desktop app does not upload pages yet. [Sync](https://omacus.com/sync/) explains how it works.
+End-to-end encrypted [sync](https://omacus.com/sync/) is optional and invite-only on desktop and web. Choose **Turn on sync** in the sidebar to get started. Twelve recovery words open your pages again. The server cannot read them.
 
 ## Sharing & the web app
 
@@ -309,7 +309,7 @@ A shared page opens as a new page (or switches to it, if you already have it):
 
 ### The web app
 
-[app.omacus.com](https://app.omacus.com) is Omacus in any modern browser, on a computer or a phone, with nothing to install. Pages you make there are saved in that browser on that device, and are never uploaded. The same first-run Examples folder, folders, locks, and `@handle.variable` references are there. Export all pages from Settings as a `.zip` of `.txt` files, the same format as the desktop app's pages folder, and import them anywhere.
+[app.omacus.com](https://app.omacus.com) runs in a modern browser on a computer or phone, with nothing to install. It saves pages in that browser. Clearing site data removes the local copy. If you turn on sync, an encrypted copy of synced pages leaves the device. The same first-run Examples folder, folders, locks, and `@handle.variable` references are there. Export all pages from Settings as a `.zip` of `.txt` files, the same format as the desktop app's pages folder, and import them anywhere.
 
 On a phone the top bar is a solid strip with the page name. Pages opens as a drawer, with Settings and the version at the bottom. The browser keeps a smaller set of shortcuts: `Ctrl B`, `Ctrl J`, `Alt ↑` / `Alt ↓`, `Ctrl Shift L`, `Ctrl ,`, `Ctrl \`, `Ctrl P`, and `F2`. Move to folder… and Lock… are in the ⋯ menu. New page is the + in the pages list. The web app's themes are Auto, Light, Dark, Paper, and Dusk.
 
@@ -478,7 +478,7 @@ Omacus only shows answers it's sure about. Usually the line mixes things that ca
 
 ### Does it need the internet?
 
-Only to refresh exchange rates and to check for a new version when it starts and every few hours (which you can turn off; see [Updating](https://omacus.com/docs/#updating)). Everything else is calculated on your computer, and cached rates keep currency math working offline.
+Calculations work offline, including currency math with cached rates. Open the web app online first so it can cache its files. Fresh exchange rates, [desktop update checks](https://omacus.com/docs/#updating) and optional sync need a connection.
 
 ### macOS says it can't verify the app.
 
@@ -490,11 +490,11 @@ Choose **More info → Run anyway**. The warning appears because the executable 
 
 ### Who can see a page I share?
 
-Anyone you give the link to. The page is inside the link itself, after the `#`, which browsers don't send to servers, so it isn't uploaded or stored anywhere. Don't share a link to a page you'd want kept private.
+Anyone with the link. The page is inside the link itself, after the `#`, which browsers don't send to servers. A chat or clipboard app can still store the full link. Don't share a link to a page you'd want kept private.
 
 ### Is my data sent anywhere?
 
-Desktop pages stay on your disk. The desktop app does not upload them. The web app can send a sealed copy when you turn on sync. The server cannot read the pages. Omacus also fetches exchange rates, and on the desktop it checks the latest version number on GitHub. Neither of those sends anything from your pages, and the version check can be turned off with `check_for_updates = false` in `settings.toml` (see [Where files live](https://omacus.com/docs/#files)). [Sync](https://omacus.com/sync/) explains the sealed copy.
+Pages stay on your device by default. Optional, invite-only [sync](https://omacus.com/sync/) sends an encrypted copy from desktop or web. The server cannot read it. Requests for exchange rates and desktop updates send no page contents. Anyone with a share link can read the page it contains. See [Privacy](https://omacus.com/privacy/) for details.
 
 ## How it works
 

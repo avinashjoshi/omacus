@@ -264,9 +264,9 @@ def select_milestones(raw, tag_days_map):
     chosen.append({
         "id": "sync",
         "title": "Sync",
-        "blurb": "The web app can keep pages in step. They are encrypted on your device. The server cannot read them.",
+        "blurb": "Desktop and web pages can stay in step with invite-only sync. They are encrypted on your device. The server cannot read them.",
         "tag": "",
-        "label": "Web app",
+        "label": "Desktop and web",
         "day": "",
         "soon": False,
         "web": True,
@@ -311,7 +311,7 @@ def milestone_html(item):
     blurb = html.escape(item["blurb"])
     if item.get("web"):
         return f'''<li class="entry" id="sync">
-<div class="entry-meta"><a class="version-pill" href="/sync/">Web app</a></div>
+<div class="entry-meta"><a class="version-pill" href="/sync/">{html.escape(item["label"])}</a></div>
 <div class="entry-body">
 <h2>{title}</h2>
 <div class="notes"><p>{blurb}</p></div>
@@ -433,7 +433,7 @@ def page_html(milestones, facts):
 
     <section id="timeline">
       <h2>Timeline</h2>
-      <p>A few moments from the releases. Sync is the one that is not out yet.</p>
+      <p>A few moments from the releases.</p>
       <ol class="timeline">
 {timeline}
       </ol>

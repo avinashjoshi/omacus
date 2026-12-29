@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Convert time zones in plain English: 6pm PST in Tokyo · Omacus</title>
-  <meta name="description" content="Type &quot;6pm PST in Tokyo&quot; and get &quot;10:00 AM JST (next day)&quot;. How Omacus converts times between abbreviations, cities and countries, with daylight saving handled.">
+  <meta name="description" content="Convert Pacific time to Tokyo, check the next day and plan a meeting across time zones. Omacus uses the daylight saving rules for your date.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/guides/time-zones/">
   <meta name="theme-color" content="#090909">
@@ -13,14 +13,14 @@
   <meta property="og:site_name" content="Omacus">
   <meta property="og:url" content="https://omacus.com/guides/time-zones/">
   <meta property="og:title" content="Convert time zones in plain English">
-  <meta property="og:description" content="Type &quot;6pm PST in Tokyo&quot; and get &quot;10:00 AM JST (next day)&quot;. How Omacus converts times between abbreviations, cities and countries, with daylight saving handled.">
+  <meta property="og:description" content="Convert Pacific time to Tokyo, check the next day and plan a meeting across time zones. Omacus uses the daylight saving rules for your date.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Convert time zones in plain English">
-  <meta name="twitter:description" content="Type &quot;6pm PST in Tokyo&quot; and get &quot;10:00 AM JST (next day)&quot;. How Omacus converts times between abbreviations, cities and countries, with daylight saving handled.">
+  <meta name="twitter:description" content="Convert Pacific time to Tokyo, check the next day and plan a meeting across time zones. Omacus uses the daylight saving rules for your date.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
@@ -37,7 +37,7 @@
    "@type": "TechArticle",
    "@id": "https://omacus.com/guides/time-zones/#page",
    "headline": "Convert time zones in plain English",
-   "description": "Type \"6pm PST in Tokyo\" and get \"10:00 AM JST (next day)\". How Omacus converts times between abbreviations, cities and countries, with daylight saving handled.",
+   "description": "Convert Pacific time to Tokyo, check the next day and plan a meeting across time zones. Omacus uses the daylight saving rules for your date.",
    "url": "https://omacus.com/guides/time-zones/",
    "inLanguage": "en",
    "dateModified": "{{lastmod}}",
@@ -100,7 +100,7 @@
      "name": "Does it need the internet for time zones?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. Time zones are calculated entirely on your computer; the only requests Omacus makes are for exchange rates and a check for new versions."
+      "text": "No. Omacus uses the time-zone database on your device. In a browser, open the web app online first so it can cache its files."
      }
     },
     {
@@ -182,7 +182,7 @@
   <article class="prose page-body">
     <span class="kicker">// guide</span>
     <h1>Convert time zones in plain English</h1>
-    <p class="lead">Write the time and both places the way you'd say them, like <code>6pm PST in Tokyo</code>, and Omacus answers on the same line: <code>10:00 AM JST (next day)</code>. No menus, no picking cities from a list.</p>
+    <p class="lead">Type <code>6pm PST in Tokyo</code>. That's 11am the next day in Tokyo when California is on standard time, or 10am when it's on daylight time. Omacus uses the date you give it, or today if you leave it out.</p>
 <p>Omacus is a free notepad calculator for Linux, macOS and Windows. Each line you type is calculated as you type it, so a page of meeting times reads like a note to yourself, with every answer lined up on the right.</p>
 
     <h2 id="examples">Quick examples</h2>
@@ -235,7 +235,7 @@
       <tr><td><code>5pm CET in EST</code></td><td class="ans">11:00 AM EDT</td></tr>
     </tbody>
   </table>
-    <p>That's also why <code>EST</code> above came back as <code>EDT</code>: on the day these answers were calculated, New York was on daylight time.</p>
+    <p>For example, the answer for New York says <code>EDT</code> during daylight time and <code>EST</code> during standard time.</p>
 
     <h2 id="next-day">Next day, previous day</h2>
     <p>When the converted time falls on another date, Omacus says so, which is easy to miss when you do the math in your head.</p>
@@ -299,19 +299,19 @@
     <h2 id="page">Planning a meeting across zones</h2>
     <p>Because every line keeps its answer, a page is a quick way to find a time that works for everyone. Try one time, read down the column, adjust:</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Weekly sync, Tuesday</span><a class="open-sheet" href="https://app.omacus.com#v1.Xc4xC8IwEAXgPb_igatYBBc7OjiJCA2I49mcWNrehaSh5N9L1SG6Hd-D926FK3M_ZMQs7Ro2cXSUTVXBB_Ua2dXY04hO0JDgGEjaLrZqFrw0dgnOPOOmoS_tpOJUSjlwGLofsdpnNcvW-8KsaXC4M5IHTdjSuIENGdOTQY-Jg6hKbXb-r6GA70ghn0de" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Weekly sync, Tuesday</span><a class="open-sheet" href="https://app.omacus.com#v1.Xc4xC8IwEAXgPb_igatYBBc7OjiJCA2I49mcWNrehaSh5N9L1SG6Hd-D926FK3M_ZMQs7Ro2cXSUTVXBB_Ua2dXY04hO0JDgGEjaLrZqFrw0dgnOPOOmoS_tpOJUSjlwGLofsdpnNcvW-8KsaXC4M5IHTdjSuIENGdOTQY-Jg6hKbXb-r6GA70ghn0de" target="_blank" rel="noopener" aria-label="Open in the web app: Weekly sync, Tuesday">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Weekly sync, Tuesday</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// proposed: 9am in San Francisco</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> New York</span><span class="res">12:00 PM EDT</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> London</span><span class="res">5:00 PM BST</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Berlin</span><span class="res">6:00 PM CEST</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Tokyo</span><span class="res">1:00 AM JST (next day)</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// Tokyo would be up at 1am. Try the afternoon:</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Tokyo</span><span class="res">8:00 AM JST (next day)</span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Berlin</span><span class="res">1:00 AM CEST (next day)</span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> London</span><span class="res">12:00 AM BST (next day)</span></li>
+    <li><span class="src"><span class="t-head"># Weekly sync, Tuesday</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// proposed: 9am in San Francisco</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> New York</span> <span class="res">12:00 PM EDT</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> London</span> <span class="res">5:00 PM BST</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Berlin</span> <span class="res">6:00 PM CEST</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Tokyo</span> <span class="res">1:00 AM JST (next day)</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// Tokyo would be up at 1am. Try the afternoon:</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Tokyo</span> <span class="res">8:00 AM JST (next day)</span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Berlin</span> <span class="res">1:00 AM CEST (next day)</span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> London</span> <span class="res">12:00 AM BST (next day)</span></li>
   </ol>
 </figure>
     <p>See more pages like this on the <a href="/use-cases/">use cases</a> page.</p>
@@ -320,7 +320,7 @@
     <h3>Does it handle daylight saving time?</h3>
     <p>Yes. Abbreviations like PST and EST are read as their region (Pacific, Eastern), and the conversion uses the rules in effect on the day you type, from the IANA time-zone database built into the app.</p>
     <h3>Does it need the internet for time zones?</h3>
-    <p>No. Time zones are calculated entirely on your computer; the only requests Omacus makes are for exchange rates and a check for new versions.</p>
+    <p>No. Omacus uses the time-zone database on your device. In a browser, open the web app online first so it can cache its files.</p>
     <h3>Which time zone abbreviations does it know?</h3>
     <p>The common ones for North America, Europe, Asia and Australia, such as PST, EST, CST, MST, GMT, BST, CET, EET, IST, JST, KST, SGT, HKT, AEST and NZST, plus their daylight versions. Any city or IANA zone name works too.</p>
     <h3>Can I convert a time on a specific date?</h3>
@@ -332,7 +332,7 @@
   <section class="related" aria-labelledby="related">
     <h2 id="related">Keep reading</h2>
     <div class="guide-cards">
-      <a class="guide-card" href="/use-cases/"><b>Use cases</b><span>Eight real pages: trips, invoices, budgets, a startup and more.</span></a>
+      <a class="guide-card" href="/use-cases/"><b>Use cases</b><span>Editable examples for events, monthly budgets, trips and invoices.</span></a>
       <a class="guide-card" href="/guides/percentages/"><b>Percentages</b><span>15% off, + 8% tax, X is what % of Y, and every other phrasing.</span></a>
       <a class="guide-card" href="/docs/"><b>Docs</b><span>Every rule, shortcut and setting on one page.</span></a>
     </div>
@@ -340,9 +340,8 @@
 
   <div class="cta">
     <h2>Try it on your own <em class="serif">numbers</em>.</h2>
-    <p>Free for Linux, macOS and Windows. One command, and Omacus is a keystroke away.</p>
-    <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
-    <div class="dl-row"><a class="btn" href="/#download"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a><a class="btn" href="/docs/"><svg aria-hidden="true"><use href="/img/sprite.svg#book"/></svg>Read the docs</a></div>
+    <p>Free in your browser and on Linux, macOS and Windows. No account needed.</p>
+    <div class="dl-row"><a class="btn primary" href="https://app.omacus.com">Open the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a><a class="btn" href="/download/"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a></div>
   </div>
 </main>
 

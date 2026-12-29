@@ -333,11 +333,12 @@ def sheet_html(name):
     lines = path.read_text().rstrip("\n").split("\n")
     variables = {m[1] for l in lines if (m := re.match(r"^\s*([A-Za-z_]\w*)\s*=[^=]", l))}
     rows = "\n".join(
-        f'    <li><span class="src">{highlight(line, variables) or " "}</span>'
+        f'    <li><span class="src">{highlight(line, variables) or " "}</span> '
         f'<span class="res">{html.escape(result)}</span></li>'
         for line, result in zip(lines, evaluate(lines)))
     title = lines[0].lstrip("# ").strip()
-    open_link = (f'<a class="open-sheet" href="{share_link(chr(10).join(lines))}" target="_blank" rel="noopener">'
+    open_link = (f'<a class="open-sheet" href="{share_link(chr(10).join(lines))}" target="_blank" rel="noopener" '
+                 f'aria-label="Open in the web app: {html.escape(title)}">'
                  'Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a>')
     return (f'<figure class="sheet-card">\n  <figcaption><i></i><i></i><i></i><span>{html.escape(title)}</span>'
             f'{open_link}</figcaption>\n'
@@ -463,9 +464,8 @@ def build_pages():
 ''' if related else "") + '''
   <div class="cta">
     <h2>Try it on your own <em class="serif">numbers</em>.</h2>
-    <p>Free for Linux, macOS and Windows. One command, and Omacus is a keystroke away.</p>
-    <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
-    <div class="dl-row"><a class="btn" href="/#download"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a><a class="btn" href="/docs/"><svg aria-hidden="true"><use href="/img/sprite.svg#book"/></svg>Read the docs</a></div>
+    <p>Free in your browser and on Linux, macOS and Windows. No account needed.</p>
+    <div class="dl-row"><a class="btn primary" href="https://app.omacus.com">Open the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a><a class="btn" href="/download/"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a></div>
   </div>
 </main>
 

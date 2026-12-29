@@ -1,0 +1,8 @@
+# Print workshop
+guests = 24
+room = $360
+kits = guests * $8
+cost = room + kits
+Break even: cost / guests
+price = $25
+Net: guests * price - cost

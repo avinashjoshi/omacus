@@ -1,54 +1,33 @@
 # Omacus
 
-> Omacus is a free, open-source (MIT) notepad calculator for Linux, macOS and Windows, made first for Omarchy. You write calculations in plain words, one per line, and each answer appears beside its line as you type. It understands units, 160+ currencies with cached live exchange rates, time zones with daylight saving, percentages, tips and bill splitting, dates and day counting, download times, CSS units, colours, number bases, variables and running totals. Pages are saved automatically as plain text files on your own disk.
+> Omacus is a free, open-source notepad calculator. Write notes and calculations together, one per line. Change a number and the answers that depend on it update. No account is required to calculate or save pages locally.
 
-Key facts:
+## Choose a calculator
 
-- Install on Linux or macOS: `curl -fsSL https://omacus.com/install | bash`. Windows: an installer (`omacus-windows-x86_64-setup.exe`) or a portable `omacus.exe` from https://omacus.com/download/. All downloads: https://omacus.com/download/
-- Packages: .deb (Ubuntu, Debian), .rpm (Fedora, openSUSE), .tar.gz (any x86_64 Linux), .dmg for Apple Silicon or Intel, .zip (64-bit Windows).
-- Examples: `6pm PST in Tokyo` gives `10:00 AM JST (next day)`; `3pm PST on Dec 1 in London` gives `11:00 PM GMT, Tue 1 Dec`; `15% off $1,299` gives `$1,104.15`; `3.5 km in miles` gives `2.17 miles`; `rate = $85/hour` then `rate * 30 hours` gives `$2,550`.
-- Works offline; the network is only used to refresh exchange rates and, on launch and every few hours, to check for a new version (which can be turned off). No account, no telemetry.
-- Updating: `omacus update`, the version at the bottom of the app's sidebar (a dot marks a new one), or Check for updates in About.
-- Command line: `omacus '3.5 km in miles'` or `omacus eval '3.5 km in miles'` prints one answer; `omacus eval --json` prints JSON; `omacus eval` and `omacus -` evaluate a page from standard input; `omacus pages` lists, shows, creates, appends, removes and exports pages; `omacus open <link>` opens a shared page. `omacus mcp` is a stdio MCP server (evaluate, list, read, create, append, update, delete) for Claude Desktop and Cursor, using the same pages as the app.
-- Web app: https://app.omacus.com runs the same engine in any browser (WebAssembly), saves pages in the browser, installs as an app and works offline. If exchange rates can't be refreshed, it says rates may be stale. Ctrl+P previews a page as rendered notes (headings, lists, tables) with each answer in brackets; that view is what prints. Settings is a tab beside About: Ctrl+, or the gear at the bottom of the sidebar (and the collapsed strip) opens it. Export PDF writes the page title into Downloads, or a folder chosen there, and asks before replacing an existing file. In the browser the browser chooses the folder. Preview keeps each source line, blank lines, and # or // comments, and lines answers up on the right when the answers column is on.
-- A markdown prefix (`#`, `-`, `*`, `1.`, `- [ ]`, `>`) comes off before the math, so `- hotel = 3 nights * $180` defines hotel. `#` at the start of a line is a heading; `#` later on the line is a comment, drawn in the comment colour. A defined name, a use of it, and keywords or units are three colours. Hover a name or a number to see its value. Variables carry across prose. Table cells are not calculated.
-- Autocomplete shows a kind and a short description. Tab accepts. Enter accepts only after Ctrl+Space; otherwise Enter is a new line. Click an answer to copy it.
-- Sharing: Share link in the page menu, or Ctrl+Shift+L, copies a link (https://app.omacus.com#v1.…) that carries the page after the "#", so it is never uploaded; it opens live in the browser or, with "Open in Omacus", in the desktop app.
-- Pages can sit in folders, two levels deep. Lock asks you to choose a password, then locks the page or folder (Argon2id and XChaCha20-Poly1305). Save that password in a password manager. A forgotten password cannot be recovered. Remove lock asks for the password and keeps the page. Settings chooses how soon an unlocked page locks again (1, 5, 15, 30, or 60 minutes, or Never). On a phone the top bar is a solid strip, and the pages drawer shows Settings and the version.
-- Each page has a handle taken from its title (Trip Budget is `trip`). Another page reads a value with `@handle.variable`, for example `@trip.total`. The first launch, when there are no pages yet, adds a welcome page and an Examples folder (Trip Budget, Groceries, Monthly budget, Cooking, Time zones). Deleting those pages does not bring them back, and an existing library is not overwritten.
-- End-to-end encrypted sync is in the web app. Turn on sync is in the sidebar. Twelve recovery words open the pages again. The server cannot read them. https://omacus.com/sync/ explains linking, recovery, and the nightly sealed copy. The desktop app does not upload pages yet.
-- On Omarchy it follows the active theme live, and the installer offers a Hyprland keybind (default Super+Ctrl+Alt+=) and a floating-window rule.
-- Written in Rust with egui; the math engine is fend. Author: Avinash Joshi.
+- [Omacus, Soulver and Numi](https://omacus.com/guides/soulver-numi-alternative/#compare): platform and purchase differences, with links to the products' own documentation.
+- [Desktop downloads](https://omacus.com/download/): x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Intel or Apple Silicon, and 64-bit Windows 10 and 11.
+- [Open the web app](https://app.omacus.com/): use a browser on a computer, phone or tablet. [Web app details](https://omacus.com/docs/#web-app) cover installation and local storage.
+- [Source and MIT license](https://github.com/avinashjoshi/omacus): the desktop and web apps use the same Rust calculation engine.
 
-## Docs
+## Work through an example
 
-- [Full documentation as Markdown](https://omacus.com/llms-full.txt): every syntax rule, shortcut and setting
-- [Install](https://omacus.com/docs/#install): one-line installer, packages, macOS and Windows notes
-- [Percentages](https://omacus.com/docs/#percentages), [Units](https://omacus.com/docs/#units), [Currencies](https://omacus.com/docs/#currency), [Time zones](https://omacus.com/docs/#timezones), [Dates](https://omacus.com/docs/#dates)
-- [Variables](https://omacus.com/docs/#variables) and [Totals](https://omacus.com/docs/#totals)
-- [Keyboard shortcuts](https://omacus.com/docs/#shortcuts)
-- [Command line](https://omacus.com/docs/#cli) and [MCP](https://omacus.com/docs/#mcp)
-- [Omarchy and Hyprland](https://omacus.com/docs/#omarchy)
-- [Folders, locks and handles](https://omacus.com/docs/#folders)
-- [FAQ](https://omacus.com/docs/#faq)
-- [Sync](https://omacus.com/sync/)
-- [How it works](https://omacus.com/docs/#how-it-works)
+Each page shows the inputs and answers as text. Open the example in the web app to edit it, then choose Save to my pages to keep it.
 
-## Guides
+- [Price a project](https://omacus.com/guides/soulver-numi-alternative/#quote): hourly rate, materials, deposit and balance.
+- [Plan an event](https://omacus.com/use-cases/#event): ticket price to break even as attendance changes.
+- [Track a monthly budget](https://omacus.com/use-cases/#budget): take-home pay minus savings and a running list of expenses.
+- [More examples](https://omacus.com/use-cases/): invoices, trips, recipes, purchases and runway.
 
-- [Convert time zones in plain English](https://omacus.com/guides/time-zones/): abbreviations, cities, daylight saving, next-day answers
-- [Convert currencies as you type](https://omacus.com/guides/currency/): symbols and codes, mixing currencies, offline rates
-- [Percentages, the way you'd say them](https://omacus.com/guides/percentages/): of, on, off, + 8% tax, X is what % of Y
-- [Convert units by just writing them](https://omacus.com/guides/unit-conversion/): length, weight, temperature, cooking, data, math with units
-- [The calculator that fits Omarchy](https://omacus.com/guides/omarchy-calculator/): install, Hyprland keybind, floating window, themes
-- [For founders](https://omacus.com/guides/founders/): runway, burn, MRR to ARR, a loaded hire, dilution on a round
-- [Use cases](https://omacus.com/use-cases/): eight complete pages (group trip, invoice, budget, recipe, meeting, road trip, purchase, a founder's runway)
+## Offline use and privacy
 
-## Project
+- [Offline calculations](https://omacus.com/docs/#faq): calculations run locally. The web app needs a first online load. Cached exchange rates can go stale.
+- [Storage and sharing](https://omacus.com/privacy/): desktop pages are local plain text unless locked. Web pages are stored in the browser. Anyone with a share link can read the page inside it.
+- [Sync](https://omacus.com/sync/): optional and invite-only on desktop and web. Synced pages are encrypted on the device before a copy leaves. The server cannot read them.
 
-- [One-minute video tour](https://omacus.com/#video): narrated, with captions
-- [Source code on GitHub](https://github.com/avinashjoshi/omacus)
-- [What's new](https://omacus.com/updates/): every release, in plain words. Feed: https://omacus.com/updates/feed.xml
-- [The story](https://omacus.com/story/): why Omacus exists, and how it was built
-- [Downloads for every version](https://github.com/avinashjoshi/omacus/releases)
-- [Report a bug or request a feature](https://github.com/avinashjoshi/omacus/issues/new/choose)
+## Reference
+
+- [Documentation](https://omacus.com/docs/): syntax, pages, shortcuts, settings, installation and troubleshooting.
+- [Full documentation as Markdown](https://omacus.com/llms-full.txt): generated from the same documentation.
+- [Guides](https://omacus.com/guides/): time zones, currencies, percentages, units, founder math and Omarchy.
+- [Command line](https://omacus.com/docs/#cli) and [MCP server](https://omacus.com/docs/#mcp): evaluate calculations and work with local pages.
+- [Release notes](https://omacus.com/updates/) and [project history](https://omacus.com/story/).

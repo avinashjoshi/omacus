@@ -130,14 +130,19 @@
     (entries) => {
       for (const e of entries) {
         if (e.isIntersecting) {
-          e.target.classList.add("in");
+          e.target.classList.remove("pending");
           revealer.unobserve(e.target);
         }
       }
     },
     { rootMargin: "0px 0px -8% 0px" },
   );
-  for (const el of $$(".reveal")) revealer.observe(el);
+  if (!reduceMotion) {
+    for (const el of $$(".reveal")) {
+      revealer.observe(el);
+      el.classList.add("pending");
+    }
+  }
 
   // Theme gallery.
   const stage = $("[data-theme-stage]");

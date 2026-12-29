@@ -78,7 +78,7 @@
     "@id": "https://omacus.com/#author"
    },
    "downloadUrl": "https://github.com/avinashjoshi/omacus/releases/latest",
-   "installUrl": "https://omacus.com/#download",
+   "installUrl": "https://omacus.com/download/",
    "releaseNotes": "https://omacus.com/updates/",
    "image": "https://omacus.com/img/icon.svg",
    "screenshot": [
@@ -164,7 +164,7 @@
      "name": "Which systems does it run on?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Omarchy and any 64-bit x86 Linux (as a .deb, .rpm, tarball or one-line installer), macOS on Apple Silicon and Intel, and 64-bit Windows."
+      "text": "The desktop downloads are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the web app."
      }
     },
     {
@@ -172,7 +172,7 @@
      "name": "How do I convert time zones?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Type the time and both zones, like 6pm PST in Tokyo. Omacus answers 10:00 AM JST (next day). It knows abbreviations, cities and countries, and adjusts for daylight saving."
+      "text": "Type the time and both zones, like 6pm UTC in Tokyo. Omacus answers 3:00 AM JST (next day). It knows abbreviations, cities and countries, and adjusts for daylight saving."
      }
     },
     {
@@ -180,7 +180,7 @@
      "name": "Does it work offline?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Everything is calculated on your computer. The internet is only used to refresh exchange rates and to check for a new version (on launch and every few hours), and the last rates are cached so currency math keeps working offline."
+      "text": "Yes. Omacus calculates on your device. The web app works offline after it has loaded and cached its files. Fresh exchange rates, desktop update checks and optional sync need a connection."
      }
     },
     {
@@ -204,7 +204,7 @@
      "name": "Where are my pages stored?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "On the desktop, as plain text files on your own disk. In the web app, in that browser until you turn on sync. The sealed copy is described at omacus.com/sync. The server cannot read it."
+      "text": "By default, pages stay on your device. The desktop app saves unlocked pages as plain text files. The web app saves pages in your browser. Optional, invite-only sync sends an encrypted copy that the server cannot read."
      }
     }
    ]
@@ -251,7 +251,7 @@
     <div class="wrap">
       <span class="eyebrow"><span class="tag" data-version>v0.1.0</span><span>Free &amp; open source<span class="eyebrow-more"> · Omarchy, Linux, macOS, Windows</span></span></span>
       <h1>Math, the way you <em class="serif">write</em> it.</h1>
-      <p class="lede">Omacus is a notepad calculator. Jot down prices, units, currencies and time zones in plain words, and the answers line up beside them as you type.</p>
+      <p class="lede">Omacus is a free, open-source notepad calculator. Write a quote, plan a budget or convert currencies in plain words. The answers line up beside your notes as you type.</p>
 
       <div class="install" data-install>
         <div class="os-tabs" role="tablist" aria-label="Your system">
@@ -283,6 +283,10 @@
           <span><b>Open the web app</b><small>Runs in your browser. Nothing to install.</small></span>
           <svg class="arrow" aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg>
         </a>
+        <nav class="try-links" aria-label="Explore Omacus">
+          <a href="/guides/soulver-numi-alternative/">Compare with Soulver and Numi</a>
+          <a href="/use-cases/">Try an example</a>
+        </nav>
       </div>
 
       <div class="stage" data-stage>
@@ -349,7 +353,7 @@
         <article class="feature">
           <h3>Time zones</h3>
           <p>Abbreviations, cities and countries, with daylight saving handled. Tells you when it lands on another day.</p>
-          <div class="eg"><div><span>6pm PST in Tokyo</span><b>10:00 AM JST (next day)</b></div><div><span>9am EST in London</span><b>2:00 PM BST</b></div></div>
+          <div class="eg"><div><span>6pm UTC in Tokyo</span><b>3:00 AM JST (next day)</b></div><div><span>9am UTC in IST</span><b>2:30 PM IST</b></div></div>
           <a class="feature-link quiet" href="/guides/time-zones/">Time zone guide <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a>
         </article>
         <article class="feature">
@@ -528,8 +532,8 @@
         <div class="bar"><i></i><i></i><i></i></div>
 <pre><span class="p">$</span> omacus '$100 in EUR'
 <span class="o">89.17 EUR</span>
-<span class="p">$</span> omacus '6pm PST in Tokyo'
-<span class="o">10:00 AM JST (next day)</span>
+<span class="p">$</span> omacus '6pm UTC in Tokyo'
+<span class="o">3:00 AM JST (next day)</span>
 <span class="p">$</span> printf 'rent = $1450\nrent * 12\n' | omacus -
 <span class="o">$1,450</span>
 <span class="o">$17,400</span></pre>
@@ -549,7 +553,7 @@
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           <h3>On your computer</h3>
-          <p>Pages are plain text files in a folder on your disk. Search them, back them up; they're yours.</p>
+          <p>Unlocked pages are plain text files in a folder on your disk. Search them, back them up; they're yours.</p>
         </article>
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
@@ -559,14 +563,14 @@
         <article>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>
           <h3>In a share link</h3>
-          <p>The page rides after the <code>#</code>, the part of a link browsers never send to a server. Only people you give it to can read it.</p>
+          <p>The page rides after the <code>#</code>, the part of a link browsers never send to a server. Anyone with the link can read it.</p>
         </article>
       </div>
-      <p class="privacy-note reveal">The only things Omacus fetches are exchange rates, and on the desktop, a check for new versions. Neither carries anything you've written. <a href="/privacy/">All of it, in plain words</a></p>
+      <p class="privacy-note reveal">Omacus fetches exchange rates and checks for new versions on the desktop. Neither request carries anything you've written. <a href="/privacy/">What Omacus sends</a></p>
       <div class="soon reveal">
         <div>
           <h3>Your pages, on every device you link.</h3>
-          <p>Turn on sync in the web app. Pages are encrypted on your device before they leave. The server cannot read them. Twelve recovery words are the way back in. A sealed copy is saved each night.</p>
+          <p>Sync is optional and invite-only on desktop and web. Pages are encrypted on your device before they leave. The server cannot read them. Twelve recovery words are the way back in. A sealed copy is saved each night.</p>
           <p><a class="btn" href="/sync/">Read how sync works <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></p>
         </div>
         <div class="vaults" aria-hidden="true">
@@ -596,15 +600,15 @@
         </div>
         <div>
           <h3>Which systems does it run on?</h3>
-          <p>Omarchy and any 64-bit x86 Linux (as a .deb, .rpm, tarball or one-line installer), macOS on Apple Silicon and Intel, and 64-bit Windows.</p>
+          <p>The <a href="/download/">desktop downloads</a> are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the <a href="https://app.omacus.com">web app</a>.</p>
         </div>
         <div>
           <h3>How do I convert time zones?</h3>
-          <p>Type the time and both zones, like <code>6pm PST in Tokyo</code>. Omacus answers <code>10:00 AM JST (next day)</code>. It knows abbreviations, cities and countries, and adjusts for daylight saving.</p>
+          <p>Type the time and both zones, like <code>6pm UTC in Tokyo</code>. Omacus answers <code>3:00 AM JST (next day)</code>. It knows abbreviations, cities and countries, and adjusts for daylight saving.</p>
         </div>
         <div>
           <h3>Does it work offline?</h3>
-          <p>Yes. Everything is calculated on your computer. The internet is only used to refresh exchange rates and to check for a new version (on launch and every few hours), and the last rates are cached so currency math keeps working offline.</p>
+          <p>Yes. Omacus calculates on your device. The web app works offline after it has loaded and cached its files. Fresh exchange rates, desktop update checks and optional sync need a connection.</p>
         </div>
         <div>
           <h3>How is it different from a regular calculator?</h3>
@@ -616,7 +620,7 @@
         </div>
         <div>
           <h3>Where are my pages stored?</h3>
-          <p>On the desktop, as plain text files on your own disk. In the web app, in that browser until you turn on sync. The sealed copy is described on <a href="/sync/">Sync</a>. The server cannot read it.</p>
+          <p>By default, pages stay on your device. The desktop app saves unlocked pages as plain text files. The web app saves pages in your browser. Optional, invite-only <a href="/sync/">sync</a> sends an encrypted copy that the server cannot read.</p>
         </div>
       </div>
       <p class="faq-more reveal">More in the <a href="/guides/">guides</a> and <a href="/docs/">docs</a>, real pages in <a href="/use-cases/">use cases</a>, or <a href="https://github.com/avinashjoshi/omacus/issues/new/choose">ask on GitHub</a>.</p>

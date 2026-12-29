@@ -1,0 +1,10 @@
+# My monthly budget
+pay = $3,200
+savings = 15% of pay
+
+Rent: $1,250
+Food: $280 + $65
+Transit: $90
+Bills: $135
+spent = sum
+Left: pay - savings - spent
