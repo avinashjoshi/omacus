@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Keep typing on the page you opened**
+
+When another device moves or deletes a page above yours, Omacus keeps your page open and your cursor in place. On Linux, typing a number before you let go of the launch shortcut no longer switches pages.
+
 ## 1.0.21
 
 **Scroll and find calculations more easily on desktop**

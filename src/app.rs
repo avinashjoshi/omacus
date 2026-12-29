@@ -472,6 +472,8 @@ pub struct OmacusApp {
     /// When another window's changes were last looked for, and whether this one had focus.
     synced_at: Instant,
     focused: bool,
+    #[cfg(target_os = "linux")]
+    launch_chord: LaunchChord,
     switcher: Option<Switcher>,
     side_scope: SidePass,
     page_find: crate::page_find::PageFind,
@@ -677,6 +679,8 @@ impl OmacusApp {
             save_error_at: None,
             synced_at: Instant::now(),
             focused: true,
+            #[cfg(target_os = "linux")]
+            launch_chord: LaunchChord::Inactive,
             ctx: cc.egui_ctx.clone(),
             evaluated_at: Instant::now(),
             popup: None,
@@ -6374,6 +6378,14 @@ rental = rent + 50
 }
 
 impl eframe::App for OmacusApp {
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let editing = self
+            .editor_id
+            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        self.launch_chord.filter(&mut input.events, editing);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.quit_without_saving {
             return;
@@ -7584,6 +7596,49 @@ pub fn run() -> eframe::Result {
     )
 }
 
+#[cfg(target_os = "linux")]
+enum LaunchChord {
+    Inactive,
+    AwaitingModifiers,
+    InheritedCtrlAlt,
+}
+
+#[cfg(target_os = "linux")]
+impl LaunchChord {
+    fn filter(&mut self, events: &mut [egui::Event], editing: bool) {
+        use egui::Event;
+        for event in events {
+            match event {
+                Event::WindowFocused(true) => *self = Self::AwaitingModifiers,
+                Event::ModifiersChanged(m)
+                    if matches!(self, Self::AwaitingModifiers) && m.ctrl && m.alt && !m.shift =>
+                {
+                    *self = Self::InheritedCtrlAlt;
+                }
+                Event::ModifiersChanged(m) if matches!(self, Self::InheritedCtrlAlt) && m.ctrl => {}
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if matches!(self, Self::InheritedCtrlAlt)
+                    && editing
+                    && modifiers.ctrl
+                    && !modifiers.shift
+                    && matches!(key.name().as_bytes(), [b'0'..=b'9']) =>
+                {
+                    *event = Event::Text(key.name().into());
+                }
+                Event::ModifiersChanged(_)
+                | Event::WindowFocused(false)
+                | Event::Key { pressed: true, .. }
+                | Event::PointerButton { pressed: true, .. } => *self = Self::Inactive,
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Ctrl/Cmd+J toggles the switcher on the key press only. Ctrl/Cmd+Alt+Up/Down
 /// walks sheets and may repeat. Escape dismisses; it does not quit. Ctrl+P
 /// opens the rendered preview.
@@ -8159,6 +8214,55 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn digits_under_the_linux_launch_chord_are_text_until_ctrl_is_released() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let chord = ctrl | Modifiers::ALT;
+        let mut launch = super::LaunchChord::Inactive;
+        launch.filter(
+            &mut [Event::WindowFocused(true), Event::ModifiersChanged(chord)],
+            true,
+        );
+        let mut events = [
+            press(Key::Num1, chord, false),
+            release(Key::AltLeft),
+            Event::ModifiersChanged(ctrl),
+            press(Key::Num7, ctrl, false),
+            Event::ModifiersChanged(Modifiers::NONE),
+            press(Key::ControlLeft, Modifiers::NONE, false),
+            Event::ModifiersChanged(ctrl),
+            press(Key::Num3, ctrl, false),
+        ];
+        launch.filter(&mut events, true);
+        assert_eq!(events[0], Event::Text("1".into()));
+        assert_eq!(events[3], Event::Text("7".into()));
+        assert_eq!(events[7], press(Key::Num3, ctrl, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fresh_shortcuts_and_other_fields_do_not_get_launch_digits() {
+        let chord = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
+        let mut launch = super::LaunchChord::Inactive;
+        let mut fresh = [
+            Event::WindowFocused(true),
+            press(Key::ControlLeft, Modifiers::NONE, false),
+            Event::ModifiersChanged(chord),
+            press(Key::Num1, chord, false),
+        ];
+        launch.filter(&mut fresh, true);
+        assert_eq!(fresh[3], press(Key::Num1, chord, false));
+
+        let mut field = [
+            Event::WindowFocused(true),
+            Event::ModifiersChanged(chord),
+            press(Key::Num1, chord, false),
+        ];
+        launch.filter(&mut field, false);
+        assert_eq!(field[2], press(Key::Num1, chord, false));
     }
 
     #[test]
