@@ -163,15 +163,15 @@ jobs:
           done
           grep -rho '/[a-z]*/[a-z-]*\.\(css\|js\)?v=[0-9a-f]*' _site | sort | uniq -c
       - name: Fill in version and dates
-        # Structured data and the sitemap carry the current release and the date the
-        # site last changed, so search engines and AI assistants see fresh facts.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OMACUS_EXPECT_VERSION: ${{ inputs.expect_version || (github.event_name == 'release' && !github.event.release.prerelease && github.event.release.tag_name) || '' }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          python3 site/tools/home_version.py _site
           lastmod=$(git log -1 --format=%cs -- site Cargo.toml)
-          grep -rl --include='*.html' --include='*.xml' -e '{{version}}' -e '{{lastmod}}' _site |
-            xargs sed -i -e "s/{{version}}/$version/g" -e "s/{{lastmod}}/$lastmod/g"
-          sed -i "s/>v[0-9][0-9.]*</>v$version</" _site/index.html
-          echo "version $version, last modified $lastmod"
+          grep -rl --include='*.html' --include='*.xml' '{{lastmod}}' _site |
+            xargs sed -i "s/{{lastmod}}/$lastmod/g"
+          echo "last modified $lastmod"
           ! grep -rq -e '{{version}}' -e '{{lastmod}}' _site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       # One artifact per attempt. A re-run of this job uploads again, and
