@@ -139,7 +139,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSLo omacus.zip "${{ steps.v.outputs.dl }}/omacus-windows-x86_64.zip"
-          mkdir -p omacus && unzip -q omacus.zip -d omacus
+          pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath omacus.zip -DestinationPath omacus -ErrorAction Stop'
           echo "$RUNNER_TEMP/omacus/omacus.exe" > "$RUNNER_TEMP/omacus-path"
 
       - name: omacus update
