@@ -44,9 +44,10 @@ class SitePages(unittest.TestCase):
             for path in examples:
                 self.assertIn(f'href="{path}"', text, page)
         index = (SITE / "llms.txt").read_text()
+        full = (SITE / "llms-full.txt").read_text()
         for path in examples:
-            for name in ("llms.txt", "llms-full.txt"):
-                self.assertIn("https://omacus.com" + path, (SITE / name).read_text())
+            self.assertIn("https://omacus.com" + path, index)
+            self.assertIn("https://omacus.com" + path, full)
         for link in re.findall(r"\]\((https://omacus\.com/[^)]+)\)", index):
             url = urlsplit(link)
             if url.path.endswith(".txt"):
@@ -69,8 +70,10 @@ class SitePages(unittest.TestCase):
         self.assertEqual(guides, outputs)
         self.assertEqual(guides, {urlsplit(url).path for url in urls if urlsplit(url).path.startswith("/guides/")})
         index = (SITE / "guides/index.html").read_text()
+        reference = (SITE / "llms.txt").read_text()
         for path in guides - {"/guides/"}:
             self.assertIn(f'href="{path}"', index)
+            self.assertIn(f"](https://omacus.com{path})", reference)
 
     def test_sync_availability_in_both_text_resources_and_the_story(self):
         for name in ("llms.txt", "llms-full.txt", "story/index.html"):

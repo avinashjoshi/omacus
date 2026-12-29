@@ -15,6 +15,8 @@ Each page shows the inputs and answers as text. Open the example in the web app 
 
 - [Open the web app](https://app.omacus.com/): use a browser on a computer, phone or tablet. [Web app details](https://omacus.com/docs/#web-app) cover installation and local storage.
 - [Desktop downloads](https://omacus.com/download/): x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Intel or Apple Silicon, and 64-bit Windows 10 and 11.
+- [Install Omacus](https://omacus.com/docs/#install): desktop packages and setup instructions.
+- [Calculator for Omarchy](https://omacus.com/guides/omarchy-calculator/): install Omacus, set a Hyprland shortcut and open it in a floating window.
 - [Source and MIT license](https://github.com/avinashjoshi/omacus): the desktop and web apps use the same Rust calculation engine.
 
 ## Offline use and privacy
@@ -27,6 +29,6 @@ Each page shows the inputs and answers as text. Open the example in the web app 
 
 - [Documentation](https://omacus.com/docs/): syntax, pages, shortcuts, settings, installation and troubleshooting.
 - [Full documentation as Markdown](https://omacus.com/llms-full.txt): generated from the same documentation.
-- [Guides](https://omacus.com/guides/): time zones, currencies, percentages, units, founder math and Omarchy.
+- [Guides](https://omacus.com/guides/): [time zones](https://omacus.com/guides/time-zones/), [currencies](https://omacus.com/guides/currency/), [percentages](https://omacus.com/guides/percentages/), [units](https://omacus.com/guides/unit-conversion/) and [runway for founders](https://omacus.com/guides/founders/).
 - [Command line](https://omacus.com/docs/#cli) and [MCP server](https://omacus.com/docs/#mcp): evaluate calculations and work with local pages.
 - [Release notes](https://omacus.com/updates/) and [project history](https://omacus.com/story/).
