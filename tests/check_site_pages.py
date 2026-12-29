@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""The marketing pages keep Sync in the menu, and the sync page stays current."""
+"""Check the public pages, navigation and machine-readable answers."""
 
+import json
+import re
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 sys.path.insert(0, str(ROOT / "site" / "tools"))
+import gen  # noqa: E402
 import release_notes  # noqa: E402
 import updates  # noqa: E402
 
@@ -18,6 +23,74 @@ FAQ = "The notepad needs no sign-up, no email, no password, no ads and no tracki
 
 
 class SitePages(unittest.TestCase):
+    def test_public_answers_match_the_visible_questions(self):
+        for page in SITE.rglob("index.html"):
+            text = page.read_text()
+            for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S):
+                for node in json.loads(block).get("@graph", []):
+                    if node["@type"] != "FAQPage":
+                        continue
+                    pairs = re.findall(r"<h3>(.*?)</h3>\s*<p>(.*?)</p>", text.split("<body", 1)[1], re.S)
+                    visible = {gen.H(q): " ".join(gen.H(a).split()) for q, a in pairs}
+                    for question in node["mainEntity"]:
+                        with self.subTest(page=page, question=question["name"]):
+                            self.assertEqual(question["acceptedAnswer"]["text"], visible[question["name"]])
+
+    def test_discovery_links_point_to_canonical_pages_and_sections(self):
+        urls = [node.text for node in ET.parse(SITE / "sitemap.xml").findall("{*}url/{*}loc")]
+        examples = ["/use-cases/#quote", "/use-cases/#event", "/use-cases/#budget"]
+        for page in (SITE / "index.html", SITE / "guides/index.html", SITE / "docs/index.html"):
+            text = page.read_text()
+            for path in examples:
+                self.assertIn(f'href="{path}"', text, page)
+        index = (SITE / "llms.txt").read_text()
+        full = (SITE / "llms-full.txt").read_text()
+        for path in examples:
+            self.assertIn("https://omacus.com" + path, index)
+            self.assertIn("https://omacus.com" + path, full)
+        for link in re.findall(r"\]\((https://omacus\.com/[^)]+)\)", index):
+            url = urlsplit(link)
+            if url.path.endswith(".txt"):
+                self.assertTrue((SITE / url.path[1:]).is_file())
+                continue
+            with self.subTest(link=link):
+                canonical = link.split("#")[0]
+                self.assertEqual(urls.count(canonical), 1)
+                text = (SITE / url.path[1:] / "index.html").read_text()
+                self.assertIn(f'rel="canonical" href="{canonical}"', text)
+                self.assertIn(f'property="og:url" content="{canonical}"', text)
+                if url.fragment:
+                    self.assertIn(f'id="{url.fragment}"', text)
+
+    def test_published_guides_match_their_sources_and_sitemap(self):
+        sources = {gen.front_matter(f.read_text())[0]["path"] for f in gen.PAGES.glob("*.html")}
+        guides = {p for p in sources if p.startswith("/guides/")}
+        outputs = {f"/{f.parent.relative_to(SITE).as_posix()}/" for f in (SITE / "guides").rglob("index.html")}
+        urls = [node.text for node in ET.parse(SITE / "sitemap.xml").findall("{*}url/{*}loc")]
+        self.assertEqual(guides, outputs)
+        self.assertEqual(guides, {urlsplit(url).path for url in urls if urlsplit(url).path.startswith("/guides/")})
+        index = (SITE / "guides/index.html").read_text()
+        reference = (SITE / "llms.txt").read_text()
+        for path in guides - {"/guides/"}:
+            self.assertIn(f'href="{path}"', index)
+            self.assertIn(f"](https://omacus.com{path})", reference)
+
+    def test_sync_availability_in_both_text_resources_and_the_story(self):
+        for name in ("llms.txt", "llms-full.txt", "story/index.html"):
+            text = (SITE / name).read_text()
+            self.assertIn("invite-only", text, name)
+            self.assertNotIn("does not upload pages yet", text, name)
+            self.assertNotIn("not out yet", text, name)
+
+    def test_time_zone_examples_do_not_promise_a_single_pacific_offset(self):
+        home = (SITE / "index.html").read_text()
+        self.assertIn("6pm UTC in Tokyo", home)
+        self.assertIn("3:00 AM JST (next day)", home)
+        guide = (SITE / "guides/time-zones/index.html").read_text()
+        lead = guide.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
+        self.assertIn("11am", lead)
+        self.assertIn("10am", lead)
+
     def test_sync_is_in_the_top_menu(self):
         pages = [p for p in SITE.rglob("*.html") if 'id="site-nav"' in p.read_text()]
         self.assertGreaterEqual(len(pages), 15)

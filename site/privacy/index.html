@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy: what Omacus does with your data (nothing)</title>
-  <meta name="description" content="What Omacus sends. Desktop pages stay on this computer. The web app can store a sealed copy when you turn on sync. The server cannot read it.">
+  <title>Privacy: where Omacus saves your pages and what it sends</title>
+  <meta name="description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/privacy/">
   <meta name="theme-color" content="#090909">
@@ -13,14 +13,14 @@
   <meta property="og:site_name" content="Omacus">
   <meta property="og:url" content="https://omacus.com/privacy/">
   <meta property="og:title" content="Privacy">
-  <meta property="og:description" content="Omacus keeps your pages on your device. No account, no analytics in the app; the only requests are exchange rates and a check for new versions. Here is all of it, in plain words.">
+  <meta property="og:description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Privacy">
-  <meta name="twitter:description" content="Omacus keeps your pages on your device. No account, no analytics in the app; the only requests are exchange rates and a check for new versions. Here is all of it, in plain words.">
+  <meta name="twitter:description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
@@ -37,7 +37,7 @@
    "@type": "WebPage",
    "@id": "https://omacus.com/privacy/#page",
    "headline": "Privacy",
-   "description": "Omacus keeps your pages on your device. No account, no analytics in the app; the only requests are exchange rates and a check for new versions. Here is all of it, in plain words.",
+   "description": "Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.",
    "url": "https://omacus.com/privacy/",
    "inLanguage": "en",
    "dateModified": "{{lastmod}}",
@@ -125,10 +125,10 @@
   <article class="prose page-body">
     <span class="kicker">// privacy</span>
     <h1>Privacy</h1>
-    <p class="lead">Omacus has no ads and no analytics. Desktop pages stay on this computer. The web app keeps pages in the browser until you turn on sync. This page lists what is sent, and why.</p>
+    <p class="lead">The Omacus app has no ads or analytics. Pages stay on this device by default. Optional, invite-only <a href="/sync/">sync</a> sends an encrypted copy on desktop and web. This page lists what is sent, and why.</p>
 <h2 id="desktop">The desktop app</h2>
     <ul>
-      <li><strong>Your pages</strong> are plain text files in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
+      <li><strong>Your pages</strong> live in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
       <li><strong>On the disk.</strong> Pages that are not locked are plain text in that folder. Turn on full-disk encryption for the computer. Lock a page when the note is sensitive. The seal on a synced copy stops the server from reading it. It does not hide the folder on the computer.</li>
       <li><strong>Where the sync key lives.</strong> This app keeps the sync key in the system key store. The web app keeps that key in the browser, and an extension on that page can read it. The desktop app is the stronger place for the key. Settings in the web app shows a build hash. The same hash is on the release, and <a href="https://app.omacus.com/SHA256SUMS.txt">the file list</a> names every file in that build.</li>
       <li><strong>Exchange rates.</strong> Omacus downloads the latest rates from <a href="https://www.exchangerate-api.com/docs/free">open.er-api.com</a> at most every 12 hours while you use it, and keeps them on disk so currency math works offline. The request carries nothing from your pages.</li>
@@ -138,10 +138,10 @@
 
     <h2 id="web-app">The web app</h2>
     <ul>
-      <li><strong>Your pages</strong> are saved in your browser until you turn on sync. Sync sends a sealed copy. The server cannot read the pages, the names, or the recovery words. A sealed copy is also saved each night and kept for about 30 days. That copy is not opened. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
+      <li><strong>Your pages</strong> are saved in your browser. If you turn on sync, it sends a sealed copy of synced pages. The server cannot read the pages, the names, or the recovery words. A sealed copy is also saved each night and kept for about 30 days. That copy is not opened. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
       <li><strong>In this browser.</strong> Pages that are not locked stay in the browser's storage. Lock a page when the note is sensitive. The sync key for this browser is in that storage too.</li>
       <li><strong>Exchange rates</strong> come from the same source as the desktop app, kept in the browser for 12 hours.</li>
-      <li><strong>The app itself</strong> is downloaded from omacus.com and cached so it works offline.</li>
+      <li><strong>The app itself</strong> is downloaded from app.omacus.com and cached so it works offline.</li>
     </ul>
 
     <h2 id="share-links">Share links</h2>
@@ -162,15 +162,14 @@
     <h2 id="related">Keep reading</h2>
     <div class="guide-cards">
       <a class="guide-card" href="/docs/"><b>Docs</b><span>Every rule, shortcut and setting on one page.</span></a>
-      <a class="guide-card" href="/use-cases/"><b>Use cases</b><span>Eight real pages: trips, invoices, budgets, a startup and more.</span></a>
+      <a class="guide-card" href="/use-cases/"><b>Use cases</b><span>Try a project quote, an event budget or a monthly spending plan.</span></a>
     </div>
   </section>
 
   <div class="cta">
     <h2>Try it on your own <em class="serif">numbers</em>.</h2>
-    <p>Free for Linux, macOS and Windows. One command, and Omacus is a keystroke away.</p>
-    <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
-    <div class="dl-row"><a class="btn" href="/#download"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a><a class="btn" href="/docs/"><svg aria-hidden="true"><use href="/img/sprite.svg#book"/></svg>Read the docs</a></div>
+    <p>Free in your browser and on Linux, macOS and Windows. No account needed.</p>
+    <div class="dl-row"><a class="btn primary" href="https://app.omacus.com">Open the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a><a class="btn" href="/download/"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a></div>
   </div>
 </main>
 

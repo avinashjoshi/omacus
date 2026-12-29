@@ -393,6 +393,13 @@ Features, Docs, Sync, and Story stay in the bar. Use cases, Guides, and Updates 
 Do: use the marketing tokens. The Learn menu uses the panel, the line, and the medium radius.
 Don't: put the web app and the download on one button.
 
+### Trying a calculation on the website
+
+Three quiet links below the web app lead straight to the project quote, event budget and monthly budget on the examples page. Each calculation is text, with each answer beside its line. The link in the title bar opens those same lines in the web app. Its accessible name includes the example title. On narrow screens, drop the decorative dots before squeezing the title. At the end of a guide, Open the web app and All downloads go directly to their destinations.
+
+Do: keep the answers and links readable without JavaScript. Use the marketing accent for links, with `--hit` as the minimum height and `--space-3` more on touch screens.
+Don't: hide the calculation behind a preview, include private numbers in a link, or imply a shared example is already saved.
+
 ### Sync page
 
 `omacus.com/sync` and the band on the homepage. The page explains how sync works now: pages are encrypted on the device, the server cannot read them, 12 recovery words, linking a phone with a code, offline edits, and a nightly sealed copy kept for about 30 days. It says what the server can see (that a sealed copy exists, its size, when it was saved, how many phones are linked, and the sealed bytes) and what it cannot see (page text, page names, recovery words, and keys). A video stays off the page until there is one to play. The Turn on sync button in the sidebar explains sync, then sets it up in that window. This version syncs one named set of pages. The page does not offer a form, a sign-up, or a waitlist. The words shown on the page are an example, labeled as one. The page has its own share image, `site/img/og-sync.png`.

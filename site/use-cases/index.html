@@ -4,23 +4,23 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>What people use a notepad calculator for: trips, invoices, budgets · Omacus</title>
-  <meta name="description" content="Real Omacus pages with live answers: splitting a group trip, a freelance invoice with tax, a monthly budget, a doubled recipe, a meeting across time zones, a road trip, a laptop purchase and a founder&#x27;s runway.">
+  <title>Notepad calculator examples: project quotes and budgets · Omacus</title>
+  <meta name="description" content="Write a quote with a deposit, find a break-even ticket price or see what&#x27;s left after savings. Open each example in Omacus for free and change the numbers.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/use-cases/">
   <meta name="theme-color" content="#090909">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Omacus">
   <meta property="og:url" content="https://omacus.com/use-cases/">
-  <meta property="og:title" content="Pages for the math in your week">
-  <meta property="og:description" content="Real Omacus pages with live answers: splitting a group trip, a freelance invoice with tax, a monthly budget, a doubled recipe, a meeting across time zones, a road trip, a laptop purchase and a founder&#x27;s runway.">
+  <meta property="og:title" content="Notepad calculator examples">
+  <meta property="og:description" content="Write a quote with a deposit, find a break-even ticket price or see what&#x27;s left after savings. Open each example in Omacus for free and change the numbers.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Pages for the math in your week">
-  <meta name="twitter:description" content="Real Omacus pages with live answers: splitting a group trip, a freelance invoice with tax, a monthly budget, a doubled recipe, a meeting across time zones, a road trip, a laptop purchase and a founder&#x27;s runway.">
+  <meta name="twitter:title" content="Notepad calculator examples">
+  <meta name="twitter:description" content="Write a quote with a deposit, find a break-even ticket price or see what&#x27;s left after savings. Open each example in Omacus for free and change the numbers.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
@@ -36,8 +36,8 @@
   {
    "@type": "WebPage",
    "@id": "https://omacus.com/use-cases/#page",
-   "headline": "Pages for the math in your week",
-   "description": "Real Omacus pages with live answers: splitting a group trip, a freelance invoice with tax, a monthly budget, a doubled recipe, a meeting across time zones, a road trip, a laptop purchase and a founder's runway.",
+   "headline": "Notepad calculator examples",
+   "description": "Write a quote with a deposit, find a break-even ticket price or see what's left after savings. Open each example in Omacus for free and change the numbers.",
    "url": "https://omacus.com/use-cases/",
    "inLanguage": "en",
    "dateModified": "{{lastmod}}",
@@ -72,7 +72,7 @@
     {
      "@type": "ListItem",
      "position": 2,
-     "name": "Pages for the math in your week",
+     "name": "Notepad calculator examples",
      "item": "https://omacus.com/use-cases/"
     }
    ]
@@ -86,7 +86,7 @@
      "name": "What is a notepad calculator?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "A calculator you use like a notepad: you write calculations in plain words, one per line, alongside notes, and each line shows its answer. Unlike a regular calculator, nothing disappears, and changing one line updates everything that depends on it."
+      "text": "Write calculations in plain words alongside your notes, one per line. Each answer appears beside its line. Change a number and the answers that depend on it update."
      }
     },
     {
@@ -94,7 +94,7 @@
      "name": "Can I keep several pages?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Omacus has a sidebar of pages, one per trip, budget or project, each saved automatically as a plain text file."
+      "text": "Yes. The sidebar holds a page for each trip, budget or project. The desktop app saves unlocked pages as plain text files. The web app saves pages in this browser. Sync between devices is optional and invite-only."
      }
     },
     {
@@ -145,9 +145,11 @@
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Omacus</a></nav>
   <nav class="toc" aria-label="On this page">
     <p>On this page</p>
+    <a href="#quote">Price a project</a>
+    <a href="#event">Plan an event budget</a>
+    <a href="#budget">Track a monthly budget</a>
     <a href="#trip">Splitting a group trip</a>
     <a href="#invoice">A freelance invoice with tax</a>
-    <a href="#budget">A monthly budget</a>
     <a href="#recipe">Scaling a recipe</a>
     <a href="#meeting">Picking a meeting time across time zones</a>
     <a href="#road-trip">Planning a road trip</a>
@@ -157,88 +159,121 @@
   </nav>
   <article class="prose page-body">
     <span class="kicker">// use cases</span>
-    <h1>Pages for the math in your week</h1>
-    <p class="lead">A notepad calculator shines when a calculation has a story: who paid, which hours, what's left. Here are eight real pages, each answer calculated by Omacus itself.</p>
-<p>Each page below is plain text you could type into Omacus as-is. Lines starting with <code>#</code> are headers, <code>//</code> starts a note, words before a colon are labels, and the answers on the right appear as you type. <code>total</code> adds up the block above it, and <code>prev</code> is the line before.</p>
-    <p>Each one opens in <a href="https://app.omacus.com">the web app</a> with <em>Open in the web app</em>, live, so you can change a number and watch everything below update. Any page you make can travel the same way: <kbd>Ctrl Shift L</kbd> copies a share link.</p>
+    <h1>Notepad calculator examples</h1>
+    <p class="lead"><a href="#quote">Price a project</a>, <a href="#event">plan an event</a> or <a href="#budget">track a monthly budget</a>. Each example opens in the free Omacus web app. No account needed.</p>
+<p>Choose <strong>Open in the web app</strong>, change a number and watch the answers on the right. Choose <strong>Save to my pages</strong> to keep your changes. You can also type the lines on the left into the <a href="/download/">desktop app</a>.</p>
+
+    <h2 id="quote">Price a project</h2>
+    <p>How much should you ask for up front on a mural? Eight hours at $75 an hour plus $120 for paint comes to $720. A 25% deposit is $180, leaving $540 to collect when the work is done.</p>
+<figure class="sheet-card">
+  <figcaption><i></i><i></i><i></i><span>Mural quote</span><a class="open-sheet" href="https://app.omacus.com#v1.U1bwLS1KzFEoLM0vSeUqSixJVbBVUDE31c_ILy3iKs8vygbyLRRAvGIFLQWQAq6CxMy8EpAyQyMDLrBGIAesVFsBLMeVklqQX5wJUmNkqqqQnwY13ikxJzEvOdUKwlXQVYCqAwA" target="_blank" rel="noopener" aria-label="Open in the web app: Mural quote">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <ol class="sheet-lines">
+    <li><span class="src"><span class="t-head"># Mural quote</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">rate</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">75</span><span class="t-op">/</span>hour</span> <span class="res">$75 / hour</span></li>
+    <li><span class="src"><span class="t-var">work</span> <span class="t-op">=</span> <span class="t-num">8</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span> <span class="res">$600</span></li>
+    <li><span class="src"><span class="t-var">paint</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">120</span></span> <span class="res">$120</span></li>
+    <li><span class="src"><span class="t-var">quote</span> <span class="t-op">=</span> <span class="t-var">work</span> <span class="t-op">+</span> <span class="t-var">paint</span></span> <span class="res">$720</span></li>
+    <li><span class="src"><span class="t-var">deposit</span> <span class="t-op">=</span> <span class="t-num">25</span><span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">quote</span></span> <span class="res">$180</span></li>
+    <li><span class="src"><span class="t-label">Balance:</span> <span class="t-var">quote</span> <span class="t-op">-</span> <span class="t-var">deposit</span></span> <span class="res">$540</span></li>
+  </ol>
+</figure>
+    <p>Change <code>8 hours</code> to <code>10 hours</code>. The quote rises to $870, the deposit to $217.50 and the balance to $652.50.</p>
+
+    <h2 id="event">Plan an event budget</h2>
+    <p>What ticket price covers a print workshop? A $360 room and $8 per kit cost $552 for 24 guests. You break even at $23 a ticket. At $25, you have $48 left before fees or taxes.</p>
+<figure class="sheet-card">
+  <figcaption><i></i><i></i><i></i><span>Print workshop</span><a class="open-sheet" href="https://app.omacus.com#v1.U1YIKMrMK1Eozy_KLs7IL-BKL00tLilWsFUwMuEqys_PBbJUjM0MuLIzwaJQaS0FFQuu5PziEqAQWJW2AkgBl1NRamK2QmpZap6VAlhaH6qDq6AoMzkVZJiRKZdfaokVwiSIjC5YPQA" target="_blank" rel="noopener" aria-label="Open in the web app: Print workshop">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <ol class="sheet-lines">
+    <li><span class="src"><span class="t-head"># Print workshop</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">guests</span> <span class="t-op">=</span> <span class="t-num">24</span></span> <span class="res">24</span></li>
+    <li><span class="src"><span class="t-var">room</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">360</span></span> <span class="res">$360</span></li>
+    <li><span class="src"><span class="t-var">kits</span> <span class="t-op">=</span> <span class="t-var">guests</span> <span class="t-op">*</span> <span class="t-num">$</span><span class="t-num">8</span></span> <span class="res">$192</span></li>
+    <li><span class="src"><span class="t-var">cost</span> <span class="t-op">=</span> <span class="t-var">room</span> <span class="t-op">+</span> <span class="t-var">kits</span></span> <span class="res">$552</span></li>
+    <li><span class="src"><span class="t-label">Break even:</span> <span class="t-var">cost</span> <span class="t-op">/</span> <span class="t-var">guests</span></span> <span class="res">$23</span></li>
+    <li><span class="src"><span class="t-var">price</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">25</span></span> <span class="res">$25</span></li>
+    <li><span class="src"><span class="t-label">Net:</span> <span class="t-var">guests</span> <span class="t-op">*</span> <span class="t-var">price</span> <span class="t-op">-</span> <span class="t-var">cost</span></span> <span class="res">$48</span></li>
+  </ol>
+</figure>
+    <p>Change <code>guests</code> to <code>18</code>. You buy fewer kits, but the room still costs $360. Now you need $28 per ticket to break even, and $25 leaves you $54 short.</p>
+
+    <h2 id="budget">Track a monthly budget</h2>
+    <p>How much is left after savings and expenses? From $3,200 in take-home pay, set aside 15% ($480) and spend $1,820. That leaves $900 this month.</p>
+<figure class="sheet-card">
+  <figcaption><i></i><i></i><i></i><span>My monthly budget</span><a class="open-sheet" href="https://app.omacus.com#v1.U1bwrVTIzc8rycipVEgqTUlPLeEqSKxUsFVQMdYxMjDgKk4sy8xLLwYKGJqqKuSnKQBlubiCUvNKrBRUDHWMTA243PLzU4AcIwsDBW0FFTNTrpCixLziTJACSwMup8ycnGKQWmNTruICoD6gUcWluVw-qWlAFSC7dBVglgBZIBUA" target="_blank" rel="noopener" aria-label="Open in the web app: My monthly budget">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <ol class="sheet-lines">
+    <li><span class="src"><span class="t-head"># My monthly budget</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">pay</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">3,200</span></span> <span class="res">$3,200</span></li>
+    <li><span class="src"><span class="t-var">savings</span> <span class="t-op">=</span> <span class="t-num">15</span><span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">pay</span></span> <span class="res">$480</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Rent:</span> <span class="t-num">$</span><span class="t-num">1,250</span></span> <span class="res">$1,250</span></li>
+    <li><span class="src"><span class="t-label">Food:</span> <span class="t-num">$</span><span class="t-num">280</span> <span class="t-op">+</span> <span class="t-num">$</span><span class="t-num">65</span></span> <span class="res">$345</span></li>
+    <li><span class="src"><span class="t-label">Transit:</span> <span class="t-num">$</span><span class="t-num">90</span></span> <span class="res">$90</span></li>
+    <li><span class="src"><span class="t-label">Bills:</span> <span class="t-num">$</span><span class="t-num">135</span></span> <span class="res">$135</span></li>
+    <li><span class="src"><span class="t-var">spent</span> <span class="t-op">=</span> <span class="t-kw">sum</span></span> <span class="res">$1,820</span></li>
+    <li><span class="src"><span class="t-label">Left:</span> <span class="t-var">pay</span> <span class="t-op">-</span> <span class="t-var">savings</span> <span class="t-op">-</span> <span class="t-var">spent</span></span> <span class="res">$900</span></li>
+  </ol>
+</figure>
+    <p>Insert <code>Dinner: $36</code> above <code>spent = sum</code>. You now have $864 left. Keep the blank line before the first expense so <code>sum</code> counts only the spending.</p>
 
     <h2 id="trip">Splitting a group trip</h2>
     <p>Four friends, five nights in Kyoto. Flights are in dollars and everything else in yen, as it's booked; <code>total</code> adds it all up in one currency, and each person's share is converted for the friends paying in euros and pounds. The last lines check the time back home.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Kyoto in autumn</span><a class="open-sheet" href="https://app.omacus.com#v1.Rc5NasMwEAXg_ZziQbIqhshgF2PIJs0PpKWUpF10OThqLCKPjKS05EC5SE5W2YV0N7zvDbwJni8uOhgBn-O5E5rNUODLGy2HkKGEmGMbA9Hajked9AHTPMsrRbuLO7HU91aS2_WxypRKxsai5xB0GF9u11KNsDQi2ocU5MUQJBu8pOgiW9LctJij9_obaQr9BWnf6mN3vzeLN6IXThNR1LnqO2z37wPsWbD2LI0JjaMnthat6zSq_8qr_sGn86df" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Kyoto in autumn</span><a class="open-sheet" href="https://app.omacus.com#v1.Rc5NasMwEAXg_ZziQbIqhshgF2PIJs0PpKWUpF10OThqLCKPjKS05EC5SE5W2YV0N7zvDbwJni8uOhgBn-O5E5rNUODLGy2HkKGEmGMbA9Hajked9AHTPMsrRbuLO7HU91aS2_WxypRKxsai5xB0GF9u11KNsDQi2ocU5MUQJBu8pOgiW9LctJij9_obaQr9BWnf6mN3vzeLN6IXThNR1LnqO2z37wPsWbD2LI0JjaMnthat6zSq_8qr_sGn86df" target="_blank" rel="noopener" aria-label="Open in the web app: Kyoto in autumn">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Kyoto in autumn</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// 4 friends, 5 nights</span></span><span class="res"></span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Flights:</span> <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">$</span><span class="t-num">1,180</span></span><span class="res">$4,720</span></li>
-    <li><span class="src"><span class="t-label">Ryokan:</span> <span class="t-num">5</span> nights <span class="t-op">*</span> <span class="t-num">¥</span><span class="t-num">68,000</span></span><span class="res">340,000 JPY</span></li>
-    <li><span class="src">Rail passes <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">¥</span><span class="t-num">50,000</span></span><span class="res">200,000 JPY</span></li>
-    <li><span class="src">Dinners <span class="t-num">¥</span><span class="t-num">14,000</span> <span class="t-op">*</span> <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">5</span></span><span class="res">280,000 JPY</span></li>
-    <li><span class="src"><span class="t-kw">total</span></span><span class="res">$9,910.06</span></li>
-    <li><span class="src"><span class="t-var">each</span> <span class="t-op">=</span> <span class="t-kw">prev</span> <span class="t-op">/</span> <span class="t-num">4</span></span><span class="res">$2,477.51</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">each</span> <span class="t-kw">in</span> EUR</span><span class="res">2,203.79 EUR</span></li>
-    <li><span class="src"><span class="t-var">each</span> <span class="t-kw">in</span> GBP</span><span class="res">1,860.21 GBP</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src">Lands <span class="t-num">4</span><span class="t-op">:</span><span class="t-num">10pm</span> JST <span class="t-kw">in</span> San Francisco</span><span class="res">12:10 AM PDT</span></li>
-    <li><span class="src">Call home <span class="t-num">8pm</span> JST <span class="t-kw">in</span> New York</span><span class="res">7:00 AM EDT</span></li>
+    <li><span class="src"><span class="t-head"># Kyoto in autumn</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// 4 friends, 5 nights</span></span> <span class="res"></span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Flights:</span> <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">$</span><span class="t-num">1,180</span></span> <span class="res">$4,720</span></li>
+    <li><span class="src"><span class="t-label">Ryokan:</span> <span class="t-num">5</span> nights <span class="t-op">*</span> <span class="t-num">¥</span><span class="t-num">68,000</span></span> <span class="res">340,000 JPY</span></li>
+    <li><span class="src">Rail passes <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">¥</span><span class="t-num">50,000</span></span> <span class="res">200,000 JPY</span></li>
+    <li><span class="src">Dinners <span class="t-num">¥</span><span class="t-num">14,000</span> <span class="t-op">*</span> <span class="t-num">4</span> <span class="t-op">*</span> <span class="t-num">5</span></span> <span class="res">280,000 JPY</span></li>
+    <li><span class="src"><span class="t-kw">total</span></span> <span class="res">$9,910.06</span></li>
+    <li><span class="src"><span class="t-var">each</span> <span class="t-op">=</span> <span class="t-kw">prev</span> <span class="t-op">/</span> <span class="t-num">4</span></span> <span class="res">$2,477.51</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">each</span> <span class="t-kw">in</span> EUR</span> <span class="res">2,203.79 EUR</span></li>
+    <li><span class="src"><span class="t-var">each</span> <span class="t-kw">in</span> GBP</span> <span class="res">1,860.21 GBP</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src">Lands <span class="t-num">4</span><span class="t-op">:</span><span class="t-num">10pm</span> JST <span class="t-kw">in</span> San Francisco</span> <span class="res">12:10 AM PDT</span></li>
+    <li><span class="src">Call home <span class="t-num">8pm</span> JST <span class="t-kw">in</span> New York</span> <span class="res">7:00 AM EDT</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/currency/">currency conversion</a>, <a href="/guides/time-zones/">time zones</a>.</p>
 
     <h2 id="invoice">A freelance invoice with tax</h2>
-    <p>Set the hourly rate once, list the work, and let <code>sum</code> and a named <code>tax</code> line do the rest. Change the rate and every line below updates.</p>
+    <p>Set the hourly rate once, list the work, and let <code>sum</code> and a named <code>tax</code> line do the rest. Still estimating? Start with a <a href="#quote">project quote and deposit</a>.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Invoice — October</span><a class="open-sheet" href="https://app.omacus.com#v1.U1bwzCvLz0xOVXjUMEXBP7kkPym1iKsosSRVwVZBxdDUQD8jv7SIi8sltTgzPU-hKLUsM7VcwUwBJFqsoKUAUsnlVJqZk6JgbIQq6pyTmZpXopCcmJNTrGCiZ4oqW1yaVJJfkpgDtKa4NJerJLECyLLQszA3VVXIT1OASSPUaSsA1XAVAF2gkJmn4BoaBAA" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Invoice — October</span><a class="open-sheet" href="https://app.omacus.com#v1.U1bwzCvLz0xOVXjUMEXBP7kkPym1iKsosSRVwVZBxdDUQD8jv7SIi8sltTgzPU-hKLUsM7VcwUwBJFqsoKUAUsnlVJqZk6JgbIQq6pyTmZpXopCcmJNTrGCiZ4oqW1yaVJJfkpgDtKa4NJerJLECyLLQszA3VVXIT1OASSPUaSsA1XAVAF2gkJmn4BoaBAA" target="_blank" rel="noopener" aria-label="Open in the web app: Invoice — October">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Invoice — October</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">rate</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">150</span><span class="t-op">/</span>hour</span><span class="res">$150 / hour</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src">Design review <span class="t-num">6</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span><span class="res">$900</span></li>
-    <li><span class="src">Build <span class="t-num">32</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span><span class="res">$4,800</span></li>
-    <li><span class="src">Client calls <span class="t-num">4.5</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span><span class="res">$675</span></li>
-    <li><span class="src"><span class="t-var">subtotal</span> <span class="t-op">=</span> <span class="t-kw">sum</span></span><span class="res">$6,375</span></li>
-    <li><span class="src"><span class="t-var">tax</span> <span class="t-op">=</span> <span class="t-num">8.875</span><span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">subtotal</span></span><span class="res">$565.78</span></li>
-    <li><span class="src"><span class="t-var">subtotal</span> <span class="t-op">+</span> <span class="t-var">tax</span></span><span class="res">$6,940.78</span></li>
-    <li><span class="src"><span class="t-kw">prev</span> <span class="t-kw">in</span> EUR</span><span class="res">6,173.94 EUR</span></li>
+    <li><span class="src"><span class="t-head"># Invoice — October</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">rate</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">150</span><span class="t-op">/</span>hour</span> <span class="res">$150 / hour</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src">Design review <span class="t-num">6</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span> <span class="res">$900</span></li>
+    <li><span class="src">Build <span class="t-num">32</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span> <span class="res">$4,800</span></li>
+    <li><span class="src">Client calls <span class="t-num">4.5</span> hours <span class="t-op">*</span> <span class="t-var">rate</span></span> <span class="res">$675</span></li>
+    <li><span class="src"><span class="t-var">subtotal</span> <span class="t-op">=</span> <span class="t-kw">sum</span></span> <span class="res">$6,375</span></li>
+    <li><span class="src"><span class="t-var">tax</span> <span class="t-op">=</span> <span class="t-num">8.875</span><span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">subtotal</span></span> <span class="res">$565.78</span></li>
+    <li><span class="src"><span class="t-var">subtotal</span> <span class="t-op">+</span> <span class="t-var">tax</span></span> <span class="res">$6,940.78</span></li>
+    <li><span class="src"><span class="t-kw">prev</span> <span class="t-kw">in</span> EUR</span> <span class="res">6,173.94 EUR</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/percentages/">percentages</a>.</p>
 
-    <h2 id="budget">A monthly budget</h2>
-    <p>Income at the top, spending in a block, and a quick check of how much of the income it takes.</p>
-<figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Monthly budget</span><a class="open-sheet" href="https://app.omacus.com#v1.TY3BCsIwEETv-xUDxpM9xGBEC56LBy_-QaxrDbQbSbaF_r0BL15n3rzZ4JZE3-OKx_wcWClKnybGBebYOGuJ7izawuybk7fU5dRzjlxgDs5iB3P2dBXlLKx1Uol1qp0nTRpG-mReEAq2SC_81FTCEmUo9cLZv_wL" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
-  <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Monthly budget</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">income</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">6,200</span></span><span class="res">$6,200</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Rent:</span> <span class="t-num">$</span><span class="t-num">1,850</span></span><span class="res">$1,850</span></li>
-    <li><span class="src">Groceries <span class="t-num">$</span><span class="t-num">420</span> <span class="t-op">+</span> <span class="t-num">$</span><span class="t-num">95</span></span><span class="res">$515</span></li>
-    <li><span class="src">Internet <span class="t-num">$</span><span class="t-num">60</span></span><span class="res">$60</span></li>
-    <li><span class="src">Gym <span class="t-num">$</span><span class="t-num">45</span></span><span class="res">$45</span></li>
-    <li><span class="src"><span class="t-kw">total</span></span><span class="res">$2,470</span></li>
-    <li><span class="src"><span class="t-kw">prev</span> <span class="t-kw">as</span> <span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">income</span></span><span class="res">39.84%</span></li>
-    <li><span class="src"><span class="t-var">savings</span> <span class="t-op">=</span> <span class="t-num">20</span><span class="t-num">%</span> <span class="t-kw">of</span> <span class="t-var">income</span></span><span class="res">$1,240</span></li>
-  </ol>
-</figure>
-
     <h2 id="recipe">Scaling a recipe</h2>
     <p>Double a recipe by changing one number, and convert the oven temperature while you're at it.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Banana bread, doubled</span><a class="open-sheet" href="https://app.omacus.com#v1.Vc09DsIwDAXgPad4Ehsg1BRlicTSoRti4ARpYtqoaYryw_lJQCCQF-vzs71Bp3wpDIGU2cOseXBkWNTKEU5oGevdmoNEKxqM2OI1Ydc8qoL8D7ucElXl4kfP1s0SzUFA53v8MKzH4tj7e5Q4fvPs8iBfoJy-qSmQn8imGtfkos2x7MwkIQSWgjvwpjZP" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Banana bread, doubled</span><a class="open-sheet" href="https://app.omacus.com#v1.Vc09DsIwDAXgPad4Ehsg1BRlicTSoRti4ARpYtqoaYryw_lJQCCQF-vzs71Bp3wpDIGU2cOseXBkWNTKEU5oGevdmoNEKxqM2OI1Ydc8qoL8D7ucElXl4kfP1s0SzUFA53v8MKzH4tj7e5Q4fvPs8iBfoJy-qSmQn8imGtfkos2x7MwkIQSWgjvwpjZP" target="_blank" rel="noopener" aria-label="Open in the web app: Banana bread, doubled">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Banana bread, doubled</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">scale</span> <span class="t-op">=</span> <span class="t-num">2</span></span><span class="res">2</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Flour:</span> <span class="t-num">250</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span><span class="res">500 g</span></li>
-    <li><span class="src"><span class="t-label">Sugar:</span> <span class="t-num">150</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span><span class="res">300 g</span></li>
-    <li><span class="src"><span class="t-label">Butter:</span> <span class="t-num">115</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span><span class="res">230 g</span></li>
-    <li><span class="src"><span class="t-label">Milk:</span> <span class="t-num">0.5</span> cups <span class="t-op">*</span> <span class="t-var">scale</span> <span class="t-kw">in</span> ml</span><span class="res">236.59 ml</span></li>
-    <li><span class="src"><span class="t-label">Bananas:</span> <span class="t-num">3</span> <span class="t-op">*</span> <span class="t-var">scale</span></span><span class="res">6</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Oven:</span> <span class="t-num">350</span> fahrenheit <span class="t-kw">in</span> celsius</span><span class="res">176.67 °C</span></li>
-    <li><span class="src"><span class="t-label">Bake:</span> <span class="t-num">55</span> min <span class="t-op">+</span> <span class="t-num">10</span> min</span><span class="res">65 mins</span></li>
+    <li><span class="src"><span class="t-head"># Banana bread, doubled</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">scale</span> <span class="t-op">=</span> <span class="t-num">2</span></span> <span class="res">2</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Flour:</span> <span class="t-num">250</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span> <span class="res">500 g</span></li>
+    <li><span class="src"><span class="t-label">Sugar:</span> <span class="t-num">150</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span> <span class="res">300 g</span></li>
+    <li><span class="src"><span class="t-label">Butter:</span> <span class="t-num">115</span> g <span class="t-op">*</span> <span class="t-var">scale</span></span> <span class="res">230 g</span></li>
+    <li><span class="src"><span class="t-label">Milk:</span> <span class="t-num">0.5</span> cups <span class="t-op">*</span> <span class="t-var">scale</span> <span class="t-kw">in</span> ml</span> <span class="res">236.59 ml</span></li>
+    <li><span class="src"><span class="t-label">Bananas:</span> <span class="t-num">3</span> <span class="t-op">*</span> <span class="t-var">scale</span></span> <span class="res">6</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Oven:</span> <span class="t-num">350</span> fahrenheit <span class="t-kw">in</span> celsius</span> <span class="res">176.67 °C</span></li>
+    <li><span class="src"><span class="t-label">Bake:</span> <span class="t-num">55</span> min <span class="t-op">+</span> <span class="t-num">10</span> min</span> <span class="res">65 mins</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/unit-conversion/">unit conversion</a>.</p>
@@ -246,19 +281,19 @@
     <h2 id="meeting">Picking a meeting time across time zones</h2>
     <p>Try a time, read down the column, adjust. Omacus flags when a time falls on the next day.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Weekly sync, Tuesday</span><a class="open-sheet" href="https://app.omacus.com#v1.Xc4xC8IwEAXgPb_igatYBBc7OjiJCA2I49mcWNrehaSh5N9L1SG6Hd-D926FK3M_ZMQs7Ro2cXSUTVXBB_Ua2dXY04hO0JDgGEjaLrZqFrw0dgnOPOOmoS_tpOJUSjlwGLofsdpnNcvW-8KsaXC4M5IHTdjSuIENGdOTQY-Jg6hKbXb-r6GA70ghn0de" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Weekly sync, Tuesday</span><a class="open-sheet" href="https://app.omacus.com#v1.Xc4xC8IwEAXgPb_igatYBBc7OjiJCA2I49mcWNrehaSh5N9L1SG6Hd-D926FK3M_ZMQs7Ro2cXSUTVXBB_Ua2dXY04hO0JDgGEjaLrZqFrw0dgnOPOOmoS_tpOJUSjlwGLofsdpnNcvW-8KsaXC4M5IHTdjSuIENGdOTQY-Jg6hKbXb-r6GA70ghn0de" target="_blank" rel="noopener" aria-label="Open in the web app: Weekly sync, Tuesday">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Weekly sync, Tuesday</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// proposed: 9am in San Francisco</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> New York</span><span class="res">12:00 PM EDT</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> London</span><span class="res">5:00 PM BST</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Berlin</span><span class="res">6:00 PM CEST</span></li>
-    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Tokyo</span><span class="res">1:00 AM JST (next day)</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// Tokyo would be up at 1am. Try the afternoon:</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Tokyo</span><span class="res">8:00 AM JST (next day)</span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Berlin</span><span class="res">1:00 AM CEST (next day)</span></li>
-    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> London</span><span class="res">12:00 AM BST (next day)</span></li>
+    <li><span class="src"><span class="t-head"># Weekly sync, Tuesday</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// proposed: 9am in San Francisco</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> New York</span> <span class="res">12:00 PM EDT</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> London</span> <span class="res">5:00 PM BST</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Berlin</span> <span class="res">6:00 PM CEST</span></li>
+    <li><span class="src"><span class="t-num">9am</span> PST <span class="t-kw">in</span> Tokyo</span> <span class="res">1:00 AM JST (next day)</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// Tokyo would be up at 1am. Try the afternoon:</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Tokyo</span> <span class="res">8:00 AM JST (next day)</span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> Berlin</span> <span class="res">1:00 AM CEST (next day)</span></li>
+    <li><span class="src"><span class="t-num">4pm</span> PST <span class="t-kw">in</span> London</span> <span class="res">12:00 AM BST (next day)</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/time-zones/">time zones</a>.</p>
@@ -266,21 +301,21 @@
     <h2 id="road-trip">Planning a road trip</h2>
     <p>Distance and fuel economy give the fuel needed; the price per liter turns it into money; dividing by your speed gives the driving time.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Road trip to the coast</span><a class="open-sheet" href="https://app.omacus.com#v1.TU5LCsIwEN3PKQbsSsT-wRbciQdQLzCkYxuaJiUZe35jKepu5v13eHPUoXg9oziUgVE5CgKdDkJWMZ4xPxRZhuMEkzZM_QrV8U-NFvbwfLGJ0NeQ4qYDuEaqxVWwxyQ_VvXmeThjAiblCe6W1BjPoo6SEsQJGWBSQ4ycPS8xrgK4eL1o27f_Lc1nUzr8lmq7Noc3" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Road trip to the coast</span><a class="open-sheet" href="https://app.omacus.com#v1.TU5LCsIwEN3PKQbsSsT-wRbciQdQLzCkYxuaJiUZe35jKepu5v13eHPUoXg9oziUgVE5CgKdDkJWMZ4xPxRZhuMEkzZM_QrV8U-NFvbwfLGJ0NeQ4qYDuEaqxVWwxyQ_VvXmeThjAiblCe6W1BjPoo6SEsQJGWBSQ4ycPS8xrgK4eL1o27f_Lc1nUzr8lmq7Noc3" target="_blank" rel="noopener" aria-label="Open in the web app: Road trip to the coast">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Road trip to the coast</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">distance</span> <span class="t-op">=</span> <span class="t-num">1,200</span> km</span><span class="res">1,200 km</span></li>
-    <li><span class="src"><span class="t-var">mileage</span> <span class="t-op">=</span> <span class="t-num">15</span> km<span class="t-op">/</span>liter</span><span class="res">15 km / liter</span></li>
-    <li><span class="src"><span class="t-var">fuel</span> <span class="t-op">=</span> <span class="t-var">distance</span> <span class="t-op">/</span> <span class="t-var">mileage</span></span><span class="res">80 liters</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Fuel:</span> <span class="t-var">fuel</span> <span class="t-op">*</span> <span class="t-num">$</span><span class="t-num">1.45</span><span class="t-op">/</span>liter</span><span class="res">$116</span></li>
-    <li><span class="src">Tolls <span class="t-num">$</span><span class="t-num">38</span></span><span class="res">$38</span></li>
-    <li><span class="src">Snacks <span class="t-num">$</span><span class="t-num">25</span> <span class="t-op">*</span> <span class="t-num">3</span></span><span class="res">$75</span></li>
-    <li><span class="src"><span class="t-kw">total</span></span><span class="res">$229</span></li>
-    <li><span class="src"><span class="t-var">each</span> <span class="t-op">=</span> <span class="t-kw">prev</span> <span class="t-op">/</span> <span class="t-num">4</span></span><span class="res">$57.25</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-label">Driving:</span> <span class="t-var">distance</span> <span class="t-op">/</span> <span class="t-num">90</span> km<span class="t-op">/</span>h</span><span class="res">13.33 h</span></li>
-    <li><span class="src"><span class="t-var">distance</span> <span class="t-kw">in</span> miles</span><span class="res">745.65 miles</span></li>
+    <li><span class="src"><span class="t-head"># Road trip to the coast</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">distance</span> <span class="t-op">=</span> <span class="t-num">1,200</span> km</span> <span class="res">1,200 km</span></li>
+    <li><span class="src"><span class="t-var">mileage</span> <span class="t-op">=</span> <span class="t-num">15</span> km<span class="t-op">/</span>liter</span> <span class="res">15 km / liter</span></li>
+    <li><span class="src"><span class="t-var">fuel</span> <span class="t-op">=</span> <span class="t-var">distance</span> <span class="t-op">/</span> <span class="t-var">mileage</span></span> <span class="res">80 liters</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Fuel:</span> <span class="t-var">fuel</span> <span class="t-op">*</span> <span class="t-num">$</span><span class="t-num">1.45</span><span class="t-op">/</span>liter</span> <span class="res">$116</span></li>
+    <li><span class="src">Tolls <span class="t-num">$</span><span class="t-num">38</span></span> <span class="res">$38</span></li>
+    <li><span class="src">Snacks <span class="t-num">$</span><span class="t-num">25</span> <span class="t-op">*</span> <span class="t-num">3</span></span> <span class="res">$75</span></li>
+    <li><span class="src"><span class="t-kw">total</span></span> <span class="res">$229</span></li>
+    <li><span class="src"><span class="t-var">each</span> <span class="t-op">=</span> <span class="t-kw">prev</span> <span class="t-op">/</span> <span class="t-num">4</span></span> <span class="res">$57.25</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-label">Driving:</span> <span class="t-var">distance</span> <span class="t-op">/</span> <span class="t-num">90</span> km<span class="t-op">/</span>h</span> <span class="res">13.33 h</span></li>
+    <li><span class="src"><span class="t-var">distance</span> <span class="t-kw">in</span> miles</span> <span class="res">745.65 miles</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/unit-conversion/">unit conversion</a>.</p>
@@ -288,17 +323,17 @@
     <h2 id="shopping">Comparing a purchase</h2>
     <p>A discount, sales tax, monthly payments, and the same model from a store abroad.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>New laptop</span><a class="open-sheet" href="https://app.omacus.com#v1.PYyxDoIwGIT3_ykuUSZRLJEIg5ubiYthNo38hIaWNqUGfR7fxCezMjDe993dCleeoKUL1pHz6sE4YS3SvKqoYaljEkUC27aYLU0qdPcgX1HMfoNyVx6LhIwdQqffkS-VDCInyjKM0jCMbVinaL01CB2jvmAM1jM9-zj6fkS6P1RQA-rb-c-2y9EP" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>New laptop</span><a class="open-sheet" href="https://app.omacus.com#v1.PYyxDoIwGIT3_ykuUSZRLJEIg5ubiYthNo38hIaWNqUGfR7fxCezMjDe993dCleeoKUL1pHz6sE4YS3SvKqoYaljEkUC27aYLU0qdPcgX1HMfoNyVx6LhIwdQqffkS-VDCInyjKM0jCMbVinaL01CB2jvmAM1jM9-zj6fkS6P1RQA-rb-c-2y9EP" target="_blank" rel="noopener" aria-label="Open in the web app: New laptop">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># New laptop</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">price</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">1,299</span></span><span class="res">$1,299</span></li>
-    <li><span class="src"><span class="t-var">deal</span> <span class="t-op">=</span> <span class="t-num">15</span><span class="t-num">%</span> <span class="t-kw">off</span> <span class="t-var">price</span></span><span class="res">$1,104.15</span></li>
-    <li><span class="src"><span class="t-var">with_tax</span> <span class="t-op">=</span> <span class="t-var">deal</span> <span class="t-op">+</span> <span class="t-num">8.875</span><span class="t-num">%</span></span><span class="res">$1,202.14</span></li>
-    <li><span class="src"><span class="t-var">monthly</span> <span class="t-op">=</span> <span class="t-var">with_tax</span> <span class="t-op">/</span> <span class="t-num">12</span></span><span class="res">$100.18</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// same model, from the UK store</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">uk</span> <span class="t-op">=</span> <span class="t-num">£</span><span class="t-num">1,049</span> <span class="t-kw">in</span> USD</span><span class="res">$1,397.10</span></li>
-    <li><span class="src"><span class="t-var">uk</span> <span class="t-op">-</span> <span class="t-var">with_tax</span></span><span class="res">$194.96</span></li>
+    <li><span class="src"><span class="t-head"># New laptop</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">price</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">1,299</span></span> <span class="res">$1,299</span></li>
+    <li><span class="src"><span class="t-var">deal</span> <span class="t-op">=</span> <span class="t-num">15</span><span class="t-num">%</span> <span class="t-kw">off</span> <span class="t-var">price</span></span> <span class="res">$1,104.15</span></li>
+    <li><span class="src"><span class="t-var">with_tax</span> <span class="t-op">=</span> <span class="t-var">deal</span> <span class="t-op">+</span> <span class="t-num">8.875</span><span class="t-num">%</span></span> <span class="res">$1,202.14</span></li>
+    <li><span class="src"><span class="t-var">monthly</span> <span class="t-op">=</span> <span class="t-var">with_tax</span> <span class="t-op">/</span> <span class="t-num">12</span></span> <span class="res">$100.18</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// same model, from the UK store</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">uk</span> <span class="t-op">=</span> <span class="t-num">£</span><span class="t-num">1,049</span> <span class="t-kw">in</span> USD</span> <span class="res">$1,397.10</span></li>
+    <li><span class="src"><span class="t-var">uk</span> <span class="t-op">-</span> <span class="t-var">with_tax</span></span> <span class="res">$194.96</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/percentages/">percentages</a>, <a href="/guides/currency/">currency conversion</a>.</p>
@@ -306,43 +341,43 @@
     <h2 id="founders">For founders</h2>
     <p>Runway, the month the cash runs out, MRR turned into ARR, what a hire costs once it's loaded, and the dilution on a round. The figures are an example for a fictional company.</p>
 <figure class="sheet-card">
-  <figcaption><i></i><i></i><i></i><span>Example seed round</span><a class="open-sheet" href="https://app.omacus.com#v1.PZDBboMwEETv-xUjtbk0NBiSVLn00EOOuSD1AzbBCQiw0doo4e9rG9TbeuaNZ7VvOL94GHsNp3UNsZOpKc8xcK0_pxFmGq5aHO5WwLi3N99awz1udhjZzEQ3dg2-8V5mB6UypRRdJzFRKU6qw6gFgzW-IZnMk-dgpESOiMWmYr_b7xfGwd6xcBm8hW80jGbRzq-feFuHP7YhtCaIBpHYdig74jRG4QNFSVHDparQGvxUFT3EPn1c9rQho19-ZbdYDCLHPcucdv9SHfU2HKEOz1UPn-7KI6XiPmIrkMcyEm6djtnjhUZJU6nCaF0sWtwtgkN120_xjP9yjkSFNTcU4mCfsgleDhys82_1Bw" target="_blank" rel="noopener">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
+  <figcaption><i></i><i></i><i></i><span>Example seed round</span><a class="open-sheet" href="https://app.omacus.com#v1.PZDBboMwEETv-xUjtbk0NBiSVLn00EOOuSD1AzbBCQiw0doo4e9rG9TbeuaNZ7VvOL94GHsNp3UNsZOpKc8xcK0_pxFmGq5aHO5WwLi3N99awz1udhjZzEQ3dg2-8V5mB6UypRRdJzFRKU6qw6gFgzW-IZnMk-dgpESOiMWmYr_b7xfGwd6xcBm8hW80jGbRzq-feFuHP7YhtCaIBpHYdig74jRG4QNFSVHDparQGvxUFT3EPn1c9rQho19-ZbdYDCLHPcucdv9SHfU2HKEOz1UPn-7KI6XiPmIrkMcyEm6djtnjhUZJU6nCaF0sWtwtgkN120_xjP9yjkSFNTcU4mCfsgleDhys82_1Bw" target="_blank" rel="noopener" aria-label="Open in the web app: Example seed round">Open in the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a></figcaption>
   <ol class="sheet-lines">
-    <li><span class="src"><span class="t-head"># Example seed round</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-com">// made-up numbers for a fictional company</span></span><span class="res"></span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">cash</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">2,400,000</span></span><span class="res">$2,400,000</span></li>
-    <li><span class="src"><span class="t-var">burn</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">180k</span> per month</span><span class="res">$180,000 / month</span></li>
-    <li><span class="src"><span class="t-var">runway</span> <span class="t-op">=</span> <span class="t-var">cash</span> <span class="t-op">/</span> <span class="t-var">burn</span></span><span class="res">13.33 months</span></li>
-    <li><span class="src"><span class="t-com">// 13.33 months of runway, to the nearest month</span></span><span class="res"></span></li>
-    <li><span class="src"><span class="t-kw">today</span> <span class="t-op">+</span> <span class="t-num">13</span> months</span><span class="res">Friday, 19 November 2027</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">mrr</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">42k</span></span><span class="res">$42,000</span></li>
-    <li><span class="src"><span class="t-var">arr</span> <span class="t-op">=</span> <span class="t-var">mrr</span> <span class="t-op">*</span> <span class="t-num">12</span></span><span class="res">$504,000</span></li>
-    <li><span class="src"><span class="t-num">$</span><span class="t-num">42k</span> MRR <span class="t-kw">in</span> ARR</span><span class="res">$504,000 / year</span></li>
-    <li><span class="src"><span class="t-var">growth</span> <span class="t-op">=</span> <span class="t-num">8</span><span class="t-num">%</span></span><span class="res">8%</span></li>
-    <li><span class="src"><span class="t-var">next</span> <span class="t-op">=</span> <span class="t-var">mrr</span> <span class="t-op">+</span> <span class="t-var">growth</span></span><span class="res">$45,360</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">salary</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">160k</span></span><span class="res">$160,000</span></li>
-    <li><span class="src"><span class="t-var">loaded</span> <span class="t-op">=</span> <span class="t-var">salary</span> <span class="t-op">*</span> <span class="t-num">1.25</span></span><span class="res">$200,000</span></li>
-    <li><span class="src"><span class="t-var">monthly</span> <span class="t-op">=</span> <span class="t-var">loaded</span> <span class="t-op">/</span> <span class="t-num">12</span></span><span class="res">$16,666.67</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">raise</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">5M</span></span><span class="res">$5,000,000</span></li>
-    <li><span class="src"><span class="t-var">pre</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">20M</span></span><span class="res">$20,000,000</span></li>
-    <li><span class="src"><span class="t-var">post</span> <span class="t-op">=</span> <span class="t-var">raise</span> <span class="t-op">+</span> <span class="t-var">pre</span></span><span class="res">$25,000,000</span></li>
-    <li><span class="src"><span class="t-var">dilution</span> <span class="t-op">=</span> <span class="t-var">raise</span> <span class="t-op">/</span> <span class="t-var">post</span> <span class="t-kw">in</span> <span class="t-num">%</span></span><span class="res">20%</span></li>
-    <li><span class="src"><span class="t-num">$</span><span class="t-num">5M</span> at <span class="t-num">$</span><span class="t-num">20M</span> <span class="t-var">pre</span></span><span class="res">$25,000,000 post, 20%</span></li>
-    <li><span class="src"> </span><span class="res"></span></li>
-    <li><span class="src"><span class="t-var">cash</span> <span class="t-kw">in</span> EUR</span><span class="res">2,138,066.40 EUR</span></li>
+    <li><span class="src"><span class="t-head"># Example seed round</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-com">// made-up numbers for a fictional company</span></span> <span class="res"></span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">cash</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">2,400,000</span></span> <span class="res">$2,400,000</span></li>
+    <li><span class="src"><span class="t-var">burn</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">180k</span> per month</span> <span class="res">$180,000 / month</span></li>
+    <li><span class="src"><span class="t-var">runway</span> <span class="t-op">=</span> <span class="t-var">cash</span> <span class="t-op">/</span> <span class="t-var">burn</span></span> <span class="res">13.33 months</span></li>
+    <li><span class="src"><span class="t-com">// 13.33 months of runway, to the nearest month</span></span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-kw">today</span> <span class="t-op">+</span> <span class="t-num">13</span> months</span> <span class="res">Friday, 19 November 2027</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">mrr</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">42k</span></span> <span class="res">$42,000</span></li>
+    <li><span class="src"><span class="t-var">arr</span> <span class="t-op">=</span> <span class="t-var">mrr</span> <span class="t-op">*</span> <span class="t-num">12</span></span> <span class="res">$504,000</span></li>
+    <li><span class="src"><span class="t-num">$</span><span class="t-num">42k</span> MRR <span class="t-kw">in</span> ARR</span> <span class="res">$504,000 / year</span></li>
+    <li><span class="src"><span class="t-var">growth</span> <span class="t-op">=</span> <span class="t-num">8</span><span class="t-num">%</span></span> <span class="res">8%</span></li>
+    <li><span class="src"><span class="t-var">next</span> <span class="t-op">=</span> <span class="t-var">mrr</span> <span class="t-op">+</span> <span class="t-var">growth</span></span> <span class="res">$45,360</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">salary</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">160k</span></span> <span class="res">$160,000</span></li>
+    <li><span class="src"><span class="t-var">loaded</span> <span class="t-op">=</span> <span class="t-var">salary</span> <span class="t-op">*</span> <span class="t-num">1.25</span></span> <span class="res">$200,000</span></li>
+    <li><span class="src"><span class="t-var">monthly</span> <span class="t-op">=</span> <span class="t-var">loaded</span> <span class="t-op">/</span> <span class="t-num">12</span></span> <span class="res">$16,666.67</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">raise</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">5M</span></span> <span class="res">$5,000,000</span></li>
+    <li><span class="src"><span class="t-var">pre</span> <span class="t-op">=</span> <span class="t-num">$</span><span class="t-num">20M</span></span> <span class="res">$20,000,000</span></li>
+    <li><span class="src"><span class="t-var">post</span> <span class="t-op">=</span> <span class="t-var">raise</span> <span class="t-op">+</span> <span class="t-var">pre</span></span> <span class="res">$25,000,000</span></li>
+    <li><span class="src"><span class="t-var">dilution</span> <span class="t-op">=</span> <span class="t-var">raise</span> <span class="t-op">/</span> <span class="t-var">post</span> <span class="t-kw">in</span> <span class="t-num">%</span></span> <span class="res">20%</span></li>
+    <li><span class="src"><span class="t-num">$</span><span class="t-num">5M</span> at <span class="t-num">$</span><span class="t-num">20M</span> <span class="t-var">pre</span></span> <span class="res">$25,000,000 post, 20%</span></li>
+    <li><span class="src"> </span> <span class="res"></span></li>
+    <li><span class="src"><span class="t-var">cash</span> <span class="t-kw">in</span> EUR</span> <span class="res">2,138,066.40 EUR</span></li>
   </ol>
 </figure>
     <p>Related: <a href="/guides/founders/">for founders</a>, <a href="/guides/percentages/">percentages</a>, <a href="/guides/currency/">currency conversion</a>.</p>
 
     <h2 id="questions">Questions</h2>
     <h3>What is a notepad calculator?</h3>
-    <p>A calculator you use like a notepad: you write calculations in plain words, one per line, alongside notes, and each line shows its answer. Unlike a regular calculator, nothing disappears, and changing one line updates everything that depends on it.</p>
+    <p>Write calculations in plain words alongside your notes, one per line. Each answer appears beside its line. Change a number and the answers that depend on it update.</p>
     <h3>Can I keep several pages?</h3>
-    <p>Yes. Omacus has a sidebar of pages, one per trip, budget or project, each saved automatically as a plain text file.</p>
+    <p>Yes. The sidebar holds a page for each trip, budget or project. The desktop app saves unlocked pages as plain text files. The web app saves pages in this browser. <a href="/sync/">Sync</a> between devices is optional and invite-only.</p>
     <h3>Can I use these pages myself?</h3>
     <p>Yes. Copy any page above into Omacus and the answers appear as it's pasted. Exchange rates and time zones will reflect the day you paste it.</p>
   </article>
@@ -360,9 +395,8 @@
 
   <div class="cta">
     <h2>Try it on your own <em class="serif">numbers</em>.</h2>
-    <p>Free for Linux, macOS and Windows. One command, and Omacus is a keystroke away.</p>
-    <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
-    <div class="dl-row"><a class="btn" href="/#download"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a><a class="btn" href="/docs/"><svg aria-hidden="true"><use href="/img/sprite.svg#book"/></svg>Read the docs</a></div>
+    <p>Free in your browser and on Linux, macOS and Windows. No account needed.</p>
+    <div class="dl-row"><a class="btn primary" href="https://app.omacus.com">Open the web app <svg aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg></a><a class="btn" href="/download/"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>All downloads</a></div>
   </div>
 </main>
 

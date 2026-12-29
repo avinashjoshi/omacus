@@ -1,17 +1,17 @@
 <!--
 path: /privacy/
-title: Privacy: what Omacus does with your data (nothing)
-description: What Omacus sends. Desktop pages stay on this computer. The web app can store a sealed copy when you turn on sync. The server cannot read it.
+title: Privacy: where Omacus saves your pages and what it sends
+description: Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.
 kicker: privacy
 h1: Privacy
-lede: Omacus has no ads and no analytics. Desktop pages stay on this computer. The web app keeps pages in the browser until you turn on sync. This page lists what is sent, and why.
+lede: The Omacus app has no ads or analytics. Pages stay on this device by default. Optional, invite-only <a href="/sync/">sync</a> sends an encrypted copy on desktop and web. This page lists what is sent, and why.
 card: Privacy
-blurb: Where your pages live, and the only two things Omacus fetches.
+blurb: Where your pages live and what Omacus sends.
 related: /docs/, /use-cases/
 -->
     <h2 id="desktop">The desktop app</h2>
     <ul>
-      <li><strong>Your pages</strong> are plain text files in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
+      <li><strong>Your pages</strong> live in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
       <li><strong>On the disk.</strong> Pages that are not locked are plain text in that folder. Turn on full-disk encryption for the computer. Lock a page when the note is sensitive. The seal on a synced copy stops the server from reading it. It does not hide the folder on the computer.</li>
       <li><strong>Where the sync key lives.</strong> This app keeps the sync key in the system key store. The web app keeps that key in the browser, and an extension on that page can read it. The desktop app is the stronger place for the key. Settings in the web app shows a build hash. The same hash is on the release, and <a href="https://app.omacus.com/SHA256SUMS.txt">the file list</a> names every file in that build.</li>
       <li><strong>Exchange rates.</strong> Omacus downloads the latest rates from <a href="https://www.exchangerate-api.com/docs/free">open.er-api.com</a> at most every 12 hours while you use it, and keeps them on disk so currency math works offline. The request carries nothing from your pages.</li>
@@ -21,10 +21,10 @@ related: /docs/, /use-cases/
 
     <h2 id="web-app">The web app</h2>
     <ul>
-      <li><strong>Your pages</strong> are saved in your browser until you turn on sync. Sync sends a sealed copy. The server cannot read the pages, the names, or the recovery words. A sealed copy is also saved each night and kept for about 30 days. That copy is not opened. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
+      <li><strong>Your pages</strong> are saved in your browser. If you turn on sync, it sends a sealed copy of synced pages. The server cannot read the pages, the names, or the recovery words. A sealed copy is also saved each night and kept for about 30 days. That copy is not opened. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
       <li><strong>In this browser.</strong> Pages that are not locked stay in the browser's storage. Lock a page when the note is sensitive. The sync key for this browser is in that storage too.</li>
       <li><strong>Exchange rates</strong> come from the same source as the desktop app, kept in the browser for 12 hours.</li>
-      <li><strong>The app itself</strong> is downloaded from omacus.com and cached so it works offline.</li>
+      <li><strong>The app itself</strong> is downloaded from app.omacus.com and cached so it works offline.</li>
     </ul>
 
     <h2 id="share-links">Share links</h2>

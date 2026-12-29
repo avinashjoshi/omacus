@@ -1,0 +1,7 @@
+# Mural quote
+rate = $75/hour
+work = 8 hours * rate
+paint = $120
+quote = work + paint
+deposit = 25% of quote
+Balance: quote - deposit
