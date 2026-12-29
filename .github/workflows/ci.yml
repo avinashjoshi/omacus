@@ -19,90 +19,135 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    ci-${{ github.workflow == 'CI' && github.event_name == 'pull_request' && github.run_attempt == 1
+    && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.workflow == 'CI' && github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
-  test:
-    # The slowest recent green run was 21 minutes, on macOS.
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  scope:
+    if: github.workflow == 'CI' && !inputs.ref && !inputs.prepare_web_release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      public_only: ${{ steps.scope.outputs.public_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        name: Check the merged tree with the base revision's policy
+        run: |
+          if git show HEAD^1:.github/scripts/ci-scope.py > "$RUNNER_TEMP/ci-scope.py" 2>/dev/null; then
+            python3 -I "$RUNNER_TEMP/ci-scope.py"
+          else
+            echo 'No base policy available. Running the full suite.'
+          fi
+
+  test:
+    name: test (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
+      - name: CI scope
+        run: python3 tests/check_ci_scope.py
       - name: Updates page
-        if: runner.os == 'Linux'
         run: python3 site/tools/test_updates.py
       - name: Story page
-        if: runner.os == 'Linux'
         run: python3 site/tools/test_story.py
       - name: Release notes
-        if: runner.os == 'Linux'
         run: python3 tests/check_release_notes.py && python3 tests/check_versions.py && python3 tests/check_release_workflow.py && python3 tests/check_update_signature.py && python3 tests/check_site_pages.py && python3 tests/check_sync_health.py && python3 tests/check_security_review.py && python3 tests/check_ci_browser.py
-      - name: Windows update ZIP
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python tests/check_windows_update.py "$BASH"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - &rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - &cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - name: macOS packaging checks
-        if: runner.os == 'Linux'
         run: python3 tests/check_dmg_retry.py
       - name: Linux build dependencies
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev
       - name: Design tokens
-        if: runner.os == 'Linux'
         run: python3 tests/check_design.py && python3 tests/check_sync_devices.py
       - name: Audit dependencies
-        if: runner.os == 'Linux'
         run: |
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit
-      - run: cargo test --workspace --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - &workspace
+        run: cargo test --workspace --locked
+      - &clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Answers checked against exact maths and unit definitions, not fend.
       - name: Accuracy
-        if: runner.os == 'Linux'
         run: cargo build --locked && python3 engine/tests/accuracy.py target/debug/omacus
       # install.sh refuses a download that doesn't match the release's checksum, and says so.
-      - name: Installer download check
-        if: runner.os != 'Windows'
+      - &installer
+        name: Installer download check
         run: tests/install-fetch.sh
+
+  windows:
+    name: test (windows-latest)
+    needs: scope
+    if: &native ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.public_only != 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Windows update ZIP
+        shell: bash
+        run: python tests/check_windows_update.py "$BASH"
+      - *rust
+      - *cache
+      - *workspace
+      - *clippy
       # omacus.exe runs without the Visual C++ runtime, and the setup and one-liner
       # install, update and uninstall it.
       - name: Windows installer
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo build --locked
           tests/windows-installer.ps1 target/debug/omacus.exe
       - name: Keep the Windows installer to try
-        if: runner.os == 'Windows' && github.workflow == 'CI' # keep this installer on regular CI runs
+        if: github.workflow == 'CI' # keep this installer on regular CI runs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-setup-debug
           path: target/installer/omacus-windows-x86_64-setup.exe
       - name: Keep the window's screenshot
-        if: always() && runner.os == 'Windows' && github.workflow == 'CI'
+        if: always() && github.workflow == 'CI'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-window
           path: ${{ runner.temp }}/omacus-window.png
           if-no-files-found: ignore
+
+  macos:
+    name: test (macos-latest)
+    needs: scope
+    if: *native
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+      - *cache
+      - *workspace
+      - *clippy
+      - *installer
       - name: Native sync round trip
-        if: runner.os == 'macOS'
         run: |
           cargo build --locked
           node tests/e2e/joined-native.mjs
       # The .dmg window (layout and background) builds, from a debug app bundle.
       - name: macOS .dmg
-        if: runner.os == 'macOS' && github.event_name == 'pull_request' # releases check their own disk images
+        if: github.event_name == 'pull_request' # releases check their own disk images
         timeout-minutes: 40
         run: |
           python3 -m pip install --break-system-packages dmgbuild==1.6.5
@@ -118,7 +163,7 @@ jobs:
           test -f mnt/.DS_Store
           .github/scripts/dmg-retry.sh 60 hdiutil detach -quiet mnt
       - name: Keep the .dmg to try
-        if: runner.os == 'macOS' && github.event_name == 'pull_request' # keep this installer on regular CI runs
+        if: github.event_name == 'pull_request' # keep this installer on regular CI runs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-dmg-debug
