@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.22
 
 **Keep typing on the page you opened**
 
