@@ -37,6 +37,18 @@ if "!needs.check.outputs.artifact_run" not in job("build", "build-app"):
 macos = build_job("macos")
 if not all(part in macos for part in ("matrix:", "aarch64-apple-darwin", "x86_64-apple-darwin", "bundle-macos.py", "codesign --verify")):
     errors.append("macOS must bundle one prebuilt executable per chip in parallel")
+mac_runners = re.findall(r"- chip: (\S+)\s+target: (\S+)\s+os: (\S+)", macos)
+if "runs-on: ${{ matrix.os }}" not in macos or sorted(mac_runners) != [
+    ("arm64", "aarch64-apple-darwin", "macos-latest"),
+    ("x86_64", "x86_64-apple-darwin", "macos-26-intel"),
+]:
+    errors.append("build each Mac disk image on the matching standard runner")
+if not all(part in macos for part in (
+    '[[ "$(uname -m)" == "$CHIP" ]]',
+    '[[ "$(lipo -archs "$bin")" == "$CHIP" ]]',
+    'arch "-$CHIP" "$bin" --version',
+)):
+    errors.append("check the runner and mounted executable match the chip and run the app natively")
 if "cargo install cargo-bundle" in macos:
     errors.append("macOS release must package with the runner's existing tools")
 if "pattern: release-*" not in publish:

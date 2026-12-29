@@ -89,9 +89,11 @@ jobs:
         include:
           - chip: arm64
             target: aarch64-apple-darwin
+            os: macos-latest
           - chip: x86_64
             target: x86_64-apple-darwin
-    runs-on: macos-latest
+            os: macos-26-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
       CHIP: ${{ matrix.chip }}
@@ -122,14 +124,12 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          [[ "$(uname -m)" == "$CHIP" ]]
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           mnt="$RUNNER_TEMP/mnt-$CHIP"
           .github/scripts/dmg-retry.sh 60 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "omacus-macos-$CHIP.dmg"
           bin="$mnt/Omacus.app/Contents/MacOS/omacus"
           [[ "$(lipo -archs "$bin")" == "$CHIP" ]]
-          if [[ "$CHIP" == x86_64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            softwareupdate --install-rosetta --agree-to-license >/dev/null
-          fi
           out="$(arch "-$CHIP" "$bin" --version)"
           echo "$CHIP: $out"
           [[ "$out" == "omacus $version" ]]
