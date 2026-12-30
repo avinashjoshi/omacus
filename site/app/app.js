@@ -677,7 +677,7 @@ function showGate() {
   if (el.editor) el.editor.hidden = true;
   if (el.pagePreview) el.pagePreview.hidden = true;
   pagePreviewOpen = false;
-  el.gatePassword?.focus();
+  if (pagesReady) el.gatePassword?.focus();
 }
 
 function hideGate() {
@@ -1098,6 +1098,14 @@ const vaultSwitch = document.querySelector("[data-vault-switch]");
 const vaultMenu = document.querySelector("[data-vault-menu]");
 const createMenu = document.querySelector("[data-side-create]");
 const createToggle = document.querySelector("[data-side-create-toggle]");
+
+let pagesReady = false;
+function setPagesReady(ready) {
+  pagesReady = ready;
+  const actions = $$('[data-action="new"], [data-action="new-folder"], [data-action="import"], [data-action="export"], [data-action="ask-reset"]');
+  for (const control of [createToggle, el.menuButton, el.importInput, ...actions]) control.disabled = !ready;
+  el.sheets.inert = el.deleted.inert = !ready;
+}
 
 function closeSideMenus(focus = false) {
   const trigger = !vaultMenu.hidden ? vaultSwitch : !createMenu.hidden ? createToggle : null;
@@ -2185,9 +2193,11 @@ function showSheet() {
   let es = editorStates.get(state.active);
   if (!es || es.doc.toString() !== text) es = EditorState.create({ doc: text, extensions: editorExtensions });
   view.setState(es);
-  view.dispatch({ effects: pageFindEffect.of({ query: pageFindBar.hidden ? "" : pageFindInput.value, index: 0 }) });
+  view.dispatch({
+    selection: es.selection,
+    effects: pageFindEffect.of({ query: pageFindBar.hidden ? "" : pageFindInput.value, index: 0 }),
+  });
   switchingPage = false;
-  syncRenameButton();
   el.shared.hidden = EMBED || state.active !== "shared";
   showInstall();
   evaluate();
@@ -2204,7 +2214,7 @@ function select(id) {
     if (id !== "shared") saveIndex();
   }
   showSheet();
-  if (!pageConcealed(id)) focusOpenedPage();
+  if (pagesReady && !pageConcealed(id)) focusOpenedPage();
   setDrawer(false);
 }
 
@@ -3567,7 +3577,7 @@ function completionOpen(state) {
   }
 }
 
-const view = new EditorView({ parent: el.host, state: EditorState.create({ doc: "", extensions: editorExtensions }) });
+const view = new EditorView({ state: EditorState.create({ doc: "", extensions: editorExtensions }) });
 
 const lineTools = $("[data-line-tools]");
 const lineCopy = $("[data-line-copy]");
@@ -3935,7 +3945,7 @@ async function share() {
 async function openShared() {
   if (captureSyncLink()) {
     if (typeof globalThis.omacusOpenSyncLink === "function") await globalThis.omacusOpenSyncLink();
-    return;
+    return "sync";
   }
   const fragment = location.hash.slice(1);
   if (!fragment) return;
@@ -3989,8 +3999,6 @@ function saveShared() {
   showSheet();
   toast("Saved to your pages.");
 }
-
-addEventListener("hashchange", openShared);
 
 // ---------------------------------------------------------------------------------
 // Exchange rates: the same source as the desktop app, cached for 12 hours.
@@ -5167,6 +5175,7 @@ document.addEventListener("click", (event) => {
 }, true);
 
 document.addEventListener("click", (e) => {
+  if (!pagesReady && e.target.closest?.("button:disabled")) return;
   if (!e.target.closest?.("[data-row-menu]")) closeRowMenu();
   const button = e.target.closest?.("[data-action]");
   const tab = e.target.closest?.("[data-settings-tab]");
@@ -5289,10 +5298,11 @@ addEventListener(
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") {
       e.preventDefault();
       e.stopPropagation();
+      if (!pagesReady) return;
       if (el.switcher && !el.switcher.hidden) closeSwitcher();
       else openSwitcher();
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    if (pagesReady && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((el.confirm && !el.confirm.hidden) || (el.pick && !el.pick.hidden) || (el.rename && !el.rename.hidden) || (el.move && !el.move.hidden) || (el.syncMove && !el.syncMove.hidden) || (el.syncDest && !el.syncDest.hidden) || (el.switcher && !el.switcher.hidden)) return;
@@ -5305,7 +5315,7 @@ addEventListener(
     // Ctrl+Shift+L copies a share link, as in the desktop app.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      action("share");
+      if (pagesReady) action("share");
     }
     // Ctrl+, opens settings. Ctrl+\ hides the answers column. Ctrl+P previews
     // the page (and must not open the browser's print dialog).
@@ -5313,6 +5323,7 @@ addEventListener(
       e.preventDefault();
       e.stopPropagation();
       if (e.key === ",") openSettings();
+      else if (!pagesReady) return;
       else if (e.key === "\\") toggleAnswers();
       else if (!e.repeat) togglePagePreview();
     }
@@ -6185,6 +6196,7 @@ async function compileEngine() {
 }
 
 async function start() {
+  setPagesReady(false);
   [engineModule] = await Promise.all([compileEngine(), storeReady()]);
   settings = loadSettings();
   applySettings();
@@ -6228,9 +6240,19 @@ async function start() {
   setRates(JSON.stringify(FALLBACK_RATES));
   if (!EMBED) await ensureLibraryDoc();
   if (typeof Worker !== "undefined") startWorker();
-  el.loading.remove();
-  await openShared();
+  const link = await openShared();
   if (state.active !== "shared") showSheet();
+  el.host.append(view.dom);
+  el.loading.remove();
+  setPagesReady(true);
+  addEventListener("hashchange", openShared);
+  const params = new URLSearchParams(location.search);
+  const openingSync = link === "sync" || ["1", "setup"].includes(params.get("sync")) || params.has("syncCard");
+  if (!openingSync && matchMedia("(min-width: 761px)").matches && typeOnOpen() &&
+      document.activeElement === document.body && el.settings.hidden && !nestedDialogOpen()) {
+    if (el.gate.hidden) view.focus();
+    else el.gatePassword?.focus();
+  }
   loadRates();
   if (!EMBED) goOffline();
   if (!EMBED) {
@@ -6265,9 +6287,6 @@ async function start() {
       },
       setSyncPlaces,
     });
-  }
-  if (matchMedia("(min-width: 761px)").matches && typeOnOpen() && document.activeElement === document.body) {
-    view.focus();
   }
 }
 
