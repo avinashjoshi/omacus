@@ -52,6 +52,7 @@ const SHARED = [
   "/css/tokens.css",
   "/fonts/jetbrains-mono-latin.woff2",
   "/fonts/inter-latin.woff2",
+  "/fonts/inter-tight-latin.woff2",
   "/img/icon.svg",
   "/img/icon-192.png",
   "/img/icon-512.png",
@@ -59,11 +60,8 @@ const SHARED = [
 ];
 
 function shellUrls() {
-  const base = new URL("./", self.location);
-  return [
-    ...APP_FILES.map((path) => new URL(path, base).href),
-    ...SHARED.map((path) => new URL(path, self.location.origin).href),
-  ];
+  const files = new Set([...APP_FILES, "manifest.webmanifest", ...SHARED]);
+  return [...files].map((path) => new URL(path, self.location).href);
 }
 
 self.addEventListener("install", (e) => {
@@ -154,11 +152,16 @@ function fetchFresh(url, ms) {
 
 // Every shell file is fetched before any of it is stored. A short set is thrown
 // away, so a waiting worker never serves a mix of two versions.
-async function storeShell(extra = []) {
-  const urls = [...new Set([...shellUrls(), ...extra])];
+async function storeShell() {
+  const urls = shellUrls();
+  const entry = APP_FILES.find((path) => /(^|\/)app\.js(\?|$)/.test(path));
   const fresh = await Promise.all(urls.map(async (url) => {
     const res = await fetchFresh(url, 20000);
     if (!honest(res, new Request(url))) throw new Error(url);
+    if (isAppNavigation(new URL(url).pathname)) {
+      const html = await res.clone().text();
+      if (!html.includes(`src="${entry}"`)) throw new Error(url);
+    }
     return [url, res];
   }));
   const cache = await caches.open(CACHE);
@@ -167,7 +170,6 @@ async function storeShell(extra = []) {
   for (const url of urls) {
     if (!stored.has(url)) throw new Error(url);
   }
-  return cache;
 }
 
 function offline() {
@@ -202,7 +204,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (req.mode === "navigate") {
-    if (isAppNavigation(url.pathname)) e.respondWith(networkFirstPage());
+    if (isAppNavigation(url.pathname)) e.respondWith(installedPage());
     return;
   }
   e.respondWith((async () => {
@@ -212,7 +214,7 @@ self.addEventListener("fetch", (e) => {
     try {
       const res = await fetchFresh(req, 15000);
       if (honest(res, req)) {
-        await enqueue(() => cache.put(req, res.clone()));
+        if (!isDocument(req)) await enqueue(() => cache.put(req, res.clone()));
         return res;
       }
     } catch {
@@ -222,33 +224,17 @@ self.addEventListener("fetch", (e) => {
   })());
 });
 
-// Fresh when the network answers; the cached shell when it does not. A reload
-// that skips the HTTP cache still comes through here, including with no connection.
-async function networkFirstPage() {
+async function installedPage() {
   const key = new URL("./", self.location).href;
   const cache = await caches.open(CACHE);
-  if (self.navigator.onLine !== false) {
-    try {
-      const res = await fetchFresh(key, 2500);
-      if (res.ok) {
-        await enqueue(() => cache.put(key, res.clone()));
-        return res;
-      }
-    } catch {
-      // Offline, or the reload could not reach the network.
-    }
-  }
   const cached = (await enqueue(() => cache.match(key)))
     || (await enqueue(() => cache.match(new URL("index.html", self.location).href)));
-  if (!cached) return offline();
-  const headers = new Headers(cached.headers);
-  headers.set("X-Omacus-Offline", "1");
-  return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
+  return cached || fetchFresh(key, 15000).catch(() => offline());
 }
 
 self.addEventListener("message", (e) => {
   if (e.data?.type === "skip-waiting") {
-    self.skipWaiting();
+    e.waitUntil(self.skipWaiting());
     return;
   }
   if (e.data?.type === "shell-status") {
@@ -264,19 +250,5 @@ self.addEventListener("message", (e) => {
         else source?.postMessage(reply);
       })(),
     );
-    return;
   }
-  if (e.data?.type !== "cache") return;
-  const extra = Array.isArray(e.data.urls) ? e.data.urls : [];
-  const keep = new Set([...shellUrls(), ...extra]);
-  e.waitUntil(
-    (async () => {
-      const cache = await storeShell(extra);
-      const base = new URL("./", self.location).pathname;
-      for (const req of await enqueue(() => cache.keys())) {
-        const path = new URL(req.url).pathname;
-        if (path !== base && !keep.has(req.url)) await enqueue(() => cache.delete(req));
-      }
-    })(),
-  );
 });

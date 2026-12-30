@@ -978,6 +978,11 @@ impl Store {
         let Some(dir) = self.dir.clone() else {
             return synced;
         };
+        let written = self
+            .library
+            .as_ref()
+            .map(Library::written_hashes)
+            .unwrap_or_default();
         let active = self.sheets[self.active].id.clone();
         let mut i = 0;
         while i < self.sheets.len() {
@@ -987,7 +992,11 @@ impl Store {
             let path = dir.join(format!("{id}.txt"));
             let now = stamp(&path);
             let disk_text = std::fs::read_to_string(&path).ok();
-            let hash_diverged = self.hash_diverged(&id, disk_text.as_deref());
+            let hash_diverged = written
+                .get(&id)
+                .and_then(Option::as_ref)
+                .zip(disk_text.as_deref())
+                .is_some_and(|(hash, disk)| *hash != omacus_doc::content_hash(disk));
             if dirty || seen.is_none() || (now == seen && !hash_diverged) {
                 i += 1;
                 continue;
@@ -2397,6 +2406,8 @@ impl Store {
         let Some(disk) = disk else {
             return false;
         };
+        #[cfg(test)]
+        tests::SINGLE_HASH_LOOKUPS.set(tests::SINGLE_HASH_LOOKUPS.get() + 1);
         let Some(hash) = self.library.as_ref().and_then(|lib| lib.written_hash(id)) else {
             return false;
         };
@@ -2406,18 +2417,15 @@ impl Store {
     /// Merge `local` with the file, using the document's last lines as the base.
     /// A page the document has never seen takes the file as that base first.
     fn fold_page(&mut self, id: &str, local: &str, disk: Option<&str>) -> Option<String> {
-        let missing = self
-            .library
-            .as_ref()
-            .is_none_or(|lib| lib.snapshot(id).is_none());
-        if missing
-            && let Some(disk) = disk
-            && let Some(lib) = self.library.as_mut()
-        {
+        let lib = self.library.as_mut()?;
+        if let Some(snapshot) = lib.snapshot(id) {
+            if snapshot == local && disk.is_none_or(|text| text == local) {
+                return Some(snapshot);
+            }
+        } else if let Some(disk) = disk {
             lib.reconcile(id, disk, None);
             lib.note_written(id, disk);
         }
-        let lib = self.library.as_mut()?;
         lib.reconcile(id, local, disk);
         lib.snapshot(id)
     }
@@ -3519,6 +3527,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    thread_local! {
+        pub(super) static SINGLE_HASH_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_file_check_does_not_look_up_each_written_hash_separately() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(root.path().into());
+        for i in 0..16 {
+            store.new_sheet(&format!("Fare: {i} * 2"));
+        }
+        store.save().unwrap();
+        let mut reopened = Store::open_at(root.path().into());
+        assert_eq!(reopened.sheets.len(), 16);
+        SINGLE_HASH_LOOKUPS.set(0);
+        assert!(!reopened.sync().changed);
+        assert_eq!(SINGLE_HASH_LOOKUPS.get(), 0);
+    }
+
+    #[test]
+    fn a_file_check_keeps_same_stamp_edits_separate_from_dirty_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        for id in ["fare", "meal", "tax"] {
+            std::fs::write(pages.join(format!("{id}.txt")), format!("{id} = 2")).unwrap();
+        }
+        let mut store = Store::open_at(root.path().into());
+        store.select(store.idx("fare").unwrap());
+        let meal = store.idx("meal").unwrap();
+        store.sheets[meal].text = "meal = 3".into();
+        store.sheets[meal].mark_dirty();
+        for id in ["fare", "meal"] {
+            let path = pages.join(format!("{id}.txt"));
+            let seen = stamp(&path).unwrap();
+            std::fs::write(&path, format!("{id} = 4")).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(seen.0)
+                .unwrap();
+            assert_eq!(stamp(&path), Some(seen));
+        }
+        std::fs::remove_file(pages.join("tax.txt")).unwrap();
+        let synced = store.sync();
+        assert!(synced.changed && synced.active_changed);
+        assert_eq!(store.current().text, "fare = 4");
+        assert!(store.idx("tax").is_none());
+        let meal = &store.sheets[store.idx("meal").unwrap()];
+        assert_eq!(meal.text, "meal = 3");
+        assert!(meal.dirty);
+        assert!(!store.sync().changed);
+        store.save().unwrap();
+        let mut reopened = Store::open_at(root.path().into());
+        assert_eq!(reopened.current().text, "fare = 4");
+        assert!(reopened.idx("tax").is_none());
+        let conflicts = reopened.line_conflicts();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].page_id, "meal");
+        assert_eq!(conflicts[0].ours, "meal = 3");
+        assert_eq!(conflicts[0].theirs, "meal = 4");
+    }
+
     #[test]
     fn two_windows_see_each_others_changes() {
         let root = temp_root("windows");
@@ -3599,6 +3671,60 @@ mod tests {
         assert!(store.line_conflicts().is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ferry = 60");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saving_a_pick_keeps_the_other_choices_until_they_are_picked() {
+        for theirs in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let open = || Store::open_at(root.path().to_path_buf());
+            let mut ours = open();
+            ours.new_sheet("# Dock 3\nfare = 4");
+            ours.new_sheet("# Dock 1\nfare = 4\nmeal = 2");
+            ours.save().unwrap();
+            let mut other = open();
+            for (store, fare, meal) in [(&mut other, 7, 6), (&mut ours, 5, 3)] {
+                store.sheets[0].text = format!("# Dock 1\nfare = {fare}\nmeal = {meal}");
+                store.sheets[1].text = format!("# Dock 3\nfare = {fare}");
+                for sheet in &mut store.sheets {
+                    sheet.mark_dirty();
+                }
+                store.save().unwrap();
+            }
+
+            let pending = ours.line_conflicts();
+            assert_eq!(pending.len(), 3);
+            assert_eq!(pending[0].page_id, ours.sheets[0].id);
+            assert_eq!(pending[1].page_id, ours.sheets[0].id);
+            assert_eq!(pending[1].ours, "meal = 3");
+            assert_eq!(pending[1].theirs, "meal = 6");
+            assert_eq!(pending[2].page_id, ours.sheets[1].id);
+            assert!(ours.pick_line(&pending[0].page_id, &pending[0].line_id, theirs));
+            assert_eq!(ours.line_conflicts(), pending[1..]);
+            ours.save().unwrap();
+            assert_eq!(ours.line_conflicts(), pending[1..]);
+
+            let mut reopened = open();
+            let fare = if theirs { 7 } else { 5 };
+            assert_eq!(
+                reopened.current().text,
+                format!("# Dock 1\nfare = {fare}\nmeal = 3")
+            );
+            reopened.current().stamp = Some((UNIX_EPOCH, 0));
+            assert!(reopened.sync().changed);
+            assert_eq!(reopened.line_conflicts(), pending[1..]);
+            assert!(!reopened.sync().changed);
+            assert_eq!(reopened.line_conflicts(), pending[1..]);
+            assert!(reopened.pick_line(&pending[1].page_id, &pending[1].line_id, !theirs));
+            reopened.save().unwrap();
+            let mut final_store = open();
+            let meal = if theirs { 3 } else { 6 };
+            assert_eq!(
+                final_store.current().text,
+                format!("# Dock 1\nfare = {fare}\nmeal = {meal}")
+            );
+            assert_eq!(final_store.line_conflicts(), pending[2..]);
+        }
     }
 
     #[test]

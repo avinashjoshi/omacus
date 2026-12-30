@@ -57,6 +57,43 @@ test("the first tap is not mistaken for a recent long press", async ({ page }) =
   expect(accepted).toBe(true);
 });
 
+test("the first line takes a tap on the first frame after picking a page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, "# Trip Budget\n6 + 5");
+  const pages = page.locator(".sheets-toggle");
+  const transition = () => page.locator("#side").evaluate(side => getComputedStyle(side).transition);
+  await pages.tap();
+  const opening = await transition();
+  await page.locator("[data-sheets]").evaluate(list => {
+    window.firstFrame = new Promise(resolve => {
+      list.addEventListener("click", () => requestAnimationFrame(() => {
+        const line = document.querySelector(".cm-line");
+        const box = line.getBoundingClientRect();
+        const x = box.left + 6;
+        const y = box.top + box.height / 2;
+        resolve({
+          x, y, text: line.textContent,
+          hit: line.contains(document.elementFromPoint(x, y)),
+          editing: !!document.activeElement.closest(".cm-editor"),
+        });
+      }), { once: true });
+    });
+  });
+  await page.locator('[data-id="prices"] .side-name').tap();
+  const first = await page.evaluate(() => window.firstFrame);
+  expect(first).toMatchObject({ text: "# Prices", hit: true, editing: false });
+  await page.touchscreen.tap(first.x, first.y);
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" today");
+  expect(await documentText(page)).toBe("# Prices today\nticket = 7");
+  await expect(page.locator(".cm-line .res:not(.stale)")).toHaveText("7");
+  await pages.tap();
+  await expect(page.locator('[data-id="prices"][aria-current=true]')).toBeInViewport();
+  expect(await transition()).toBe(opening);
+});
+
 test("typing between offscreen lines preserves both ends of a page, including on reload", async ({ page }) => {
   const lines = Array.from({ length: 140 }, (_, i) => `// Stop ${i}`);
   lines[0] = "# Trip Budget";

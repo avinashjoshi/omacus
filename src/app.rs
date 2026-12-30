@@ -536,6 +536,7 @@ pub struct OmacusApp {
     /// Sheets whose saved cursor has been put back this session.
     restored: HashSet<String>,
     reveal_while_calculating: Option<egui::Id>,
+    pending_navigation: Vec<egui::Event>,
     focus_editor: bool,
     title: String,
     help: Option<help::Tab>,
@@ -703,6 +704,7 @@ impl OmacusApp {
             pending_cursor: None,
             restored: HashSet::new(),
             reveal_while_calculating: None,
+            pending_navigation: Vec::new(),
             focus_editor: true,
             title: String::new(),
             updates,
@@ -1510,7 +1512,22 @@ rental = rent + 50
             }
             return;
         }
-        let chords = ctx.input_mut(|i| take_chords(&mut i.events));
+        let chords = ctx.input_mut(|i| {
+            if !self.pending_navigation.is_empty() {
+                i.events.splice(..0, self.pending_navigation.drain(..));
+            }
+            if let Some(at) = page_input_boundary(&i.events, self.switcher.is_some()) {
+                self.pending_navigation =
+                    i.events.extract_if(at.., |e| page_key_event(e)).collect();
+            }
+            take_chords(&mut i.events)
+        });
+        if !self.pending_navigation.is_empty() {
+            ctx.request_discard("Finish typing on the previous page");
+            if !ctx.will_discard() {
+                ctx.request_repaint();
+            }
+        }
         let mut toggle_switcher = false;
         let mut prev_sheet = false;
         let mut next_sheet = false;
@@ -1590,10 +1607,10 @@ rental = rent + 50
             self.focus_editor = false;
         }
         if prev_sheet {
-            self.apply(self.cycle_action(-1));
+            self.apply_shortcut(self.cycle_action(-1));
         }
         if next_sheet {
-            self.apply(self.cycle_action(1));
+            self.apply_shortcut(self.cycle_action(1));
         }
         if dismiss && self.page_find.open && self.help.is_none() && self.switcher.is_none() {
             self.page_find.open = false;
@@ -1614,8 +1631,28 @@ rental = rent + 50
             if self.switcher.is_some() {
                 self.refresh_trash(false);
             }
-            self.switcher_keys(ctx);
-            return;
+            let jump = ctx.input_mut(|i| {
+                let mut after = i
+                    .events
+                    .iter()
+                    .position(switcher_confirm)
+                    .map(|index| i.events.split_off(index + 1))
+                    .unwrap_or_default();
+                let jump = self.switcher_keys(take_switcher_edits(&mut i.events));
+                if !matches!(jump, Some(Jump::Sheet(_))) {
+                    take_switcher_edits(&mut after);
+                }
+                i.events.append(&mut after);
+                jump
+            });
+            match jump {
+                Some(Jump::Sheet(i)) => self.apply_shortcut(SheetAction::Select(i)),
+                Some(jump) => {
+                    self.follow(jump);
+                    return;
+                }
+                None => return,
+            }
         }
         if self.move_page.is_some() {
             if dismiss {
@@ -1792,18 +1829,7 @@ rental = rent + 50
             if i.consume_key(cmd_shift, Key::Delete) {
                 action = Some(SheetAction::Delete(self.store.active));
             }
-            let digits = [
-                Key::Num1,
-                Key::Num2,
-                Key::Num3,
-                Key::Num4,
-                Key::Num5,
-                Key::Num6,
-                Key::Num7,
-                Key::Num8,
-                Key::Num9,
-            ];
-            for (n, key) in digits.into_iter().enumerate() {
+            for (n, key) in PAGE_KEYS.into_iter().enumerate() {
                 if i.consume_key(cmd, key) {
                     action = Some(SheetAction::Select(n));
                 }
@@ -1812,7 +1838,7 @@ rental = rent + 50
         });
 
         if let Some(a) = action {
-            self.apply(a);
+            self.apply_shortcut(a);
         }
         if sidebar {
             self.store.toggle_sidebar();
@@ -1830,6 +1856,24 @@ rental = rent + 50
             self.copied = Some((idx, Instant::now()));
             self.toast = Some(Toast::info(format!("Copied {}", r.display)));
         }
+    }
+
+    fn apply_shortcut(&mut self, action: SheetAction) {
+        let navigate = matches!(action, SheetAction::Select(_) | SheetAction::New);
+        self.apply(action);
+        if !navigate || !self.focus_editor || self.switcher.is_some() || self.naming() {
+            return;
+        }
+        let page = &self.store.sheets[self.store.active];
+        if self.page_preview || self.store.concealed(&page.id) {
+            return;
+        }
+        let id = sheet_editor_id(&page.id);
+        self.ctx.memory_mut(|m| {
+            if !m.has_focus(id) {
+                m.request_focus(id);
+            }
+        });
     }
 
     /// Open suggestions for the word at the caret. `explicit` is Ctrl+Space:
@@ -2577,17 +2621,13 @@ rental = rent + 50
 
     /// Switcher keystrokes, taken out of the event list before the sheet editor
     /// sees them. The sheet keeps keyboard focus, so the IME cursor stays put.
-    fn switcher_keys(&mut self, ctx: &egui::Context) {
-        let edits = ctx.input_mut(|i| take_switcher_edits(&mut i.events));
-        if self.switcher.is_none() {
-            return;
-        }
+    fn switcher_keys(&mut self, edits: Vec<SwitcherEdit>) -> Option<Jump> {
         // The hit list is only needed to move or confirm, and only for the
         // query those keys apply to. Typing does not search.
         let mut hits: Option<Vec<Hit>> = None;
         for edit in edits {
             let outcome = {
-                let Some(sw) = &mut self.switcher else { return };
+                let sw = self.switcher.as_mut()?;
                 match &edit {
                     SwitcherEdit::Type(_) | SwitcherEdit::Backspace => {
                         apply_switcher_query(&mut sw.query, &mut sw.selected, &edit);
@@ -2604,7 +2644,7 @@ rental = rent + 50
                 SwitcherOutcome::Close => {
                     self.switcher = None;
                     self.focus_editor = false;
-                    return;
+                    return None;
                 }
                 SwitcherOutcome::Move(step) => {
                     let n = self.switcher_hits_cached(&mut hits).len().max(1);
@@ -2614,16 +2654,14 @@ rental = rent + 50
                 }
                 SwitcherOutcome::Confirm => {
                     let selected = self.switcher.as_ref().map(|s| s.selected).unwrap_or(0);
-                    if let Some(hit) = self.switcher_hits_cached(&mut hits).get(selected) {
-                        let jump = hit.jump.clone();
-                        self.switcher = None;
-                        self.focus_editor = false;
-                        self.follow(jump);
-                    }
-                    return;
+                    let hit = self.switcher_hits_cached(&mut hits).get(selected)?;
+                    self.switcher = None;
+                    self.focus_editor = false;
+                    return Some(hit.jump.clone());
                 }
             }
         }
+        None
     }
 
     fn switcher_hits_cached<'a>(&self, hits: &'a mut Option<Vec<Hit>>) -> &'a [Hit] {
@@ -4318,7 +4356,16 @@ rental = rent + 50
         let editor_width = editor_width(ui);
         let min_rows = (ui.available_height() / row_height).floor().max(1.0) as usize;
 
-        let sheet_id = self.store.current().id.clone();
+        let page = self.store.current();
+        let editor_id = sheet_editor_id(&page.id);
+        let restore = self.restored.insert(page.id.clone());
+        if restore {
+            let mut state = TextEdit::load_state(ui.ctx(), editor_id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(page.cursor))));
+            state.store(ui.ctx(), editor_id);
+        }
 
         // A name field is a real text editor. The page must not keep the keys.
         if self.naming() {
@@ -4349,7 +4396,7 @@ rental = rent + 50
             .open
             .then(|| ui.painter().add(egui::Shape::Noop));
         let output = TextEdit::multiline(&mut self.store.sheets[self.store.active].text)
-            .id_salt(("sheet", &sheet_id))
+            .id(editor_id)
             .font(font.clone())
             .frame(Frame::NONE)
             .desired_width(editor_width)
@@ -4383,11 +4430,6 @@ rental = rent + 50
                     || i.pointer.any_down()
                     || i.smooth_scroll_delta() != Vec2::ZERO
             });
-        let restoring = self.restored.insert(sheet_id);
-        if restoring {
-            self.pending_cursor
-                .get_or_insert(self.store.current().cursor);
-        }
         let match_start = |index: usize| CCursor {
             prefer_next_row: true,
             ..CCursor::new(index)
@@ -4403,20 +4445,24 @@ rental = rent + 50
             state.store(ui.ctx(), response.id);
             reveal = Some((match_start(range.start), None));
             ui.ctx().request_repaint();
-        } else if let Some(pos) = self.pending_cursor.take() {
-            let mut state = output.state.clone();
-            state
-                .cursor
-                .set_char_range(Some(CCursorRange::one(CCursor::new(pos))));
-            state.store(ui.ctx(), response.id);
-            if restoring {
-                reveal = Some((CCursor::new(pos), None));
+        } else if restore || self.pending_cursor.is_some() {
+            let mut cursor = output.state.cursor.char_range().map(|range| range.primary);
+            if let Some(pos) = self.pending_cursor.take() {
+                cursor = Some(CCursor::new(pos));
+                let mut state = output.state.clone();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(pos))));
+                state.store(ui.ctx(), response.id);
+            }
+            if restore {
+                reveal = cursor.map(|cursor| (cursor, None));
             }
             ui.ctx().request_repaint();
         }
         if self.switcher.is_some() {
             self.focus_editor = false;
-        } else if std::mem::take(&mut self.focus_editor) {
+        } else if std::mem::take(&mut self.focus_editor) && !response.has_focus() {
             response.request_focus();
         }
 
@@ -7719,6 +7765,72 @@ fn owns_key(command: bool, alt: bool, shift: bool, key: Key) -> bool {
     }
 }
 
+const PAGE_KEYS: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+
+fn sheet_editor_id(page: &str) -> egui::Id {
+    egui::Id::unique(("sheet", page))
+}
+
+fn page_key_event(event: &egui::Event) -> bool {
+    use egui::Event;
+    matches!(
+        event,
+        Event::Key { .. }
+            | Event::Text(_)
+            | Event::Paste(_)
+            | Event::Cut
+            | Event::Copy
+            | Event::Ime(_)
+    )
+}
+
+fn page_input_boundary(events: &[egui::Event], mut navigating: bool) -> Option<usize> {
+    use egui::{Event, Key::*};
+    let mut has_input = false;
+    for (index, event) in events.iter().enumerate() {
+        match event {
+            Event::Key { pressed: false, .. } => continue,
+            Event::Key {
+                key:
+                    ControlLeft | ControlRight | AltLeft | AltRight | ShiftLeft | ShiftRight | SuperLeft
+                    | SuperRight,
+                ..
+            } => continue,
+            Event::Key {
+                key,
+                repeat,
+                modifiers,
+                ..
+            } if modifiers.command => {
+                let chord = shortcut_for(true, modifiers.alt, modifiers.shift, *key, *repeat);
+                let page = PAGE_KEYS.contains(key)
+                    || matches!(key, N | Tab | PageDown | PageUp)
+                    || matches!(
+                        chord,
+                        Some(Shortcut::ToggleSwitcher | Shortcut::NextSheet | Shortcut::PrevSheet)
+                    );
+                if has_input && (page || navigating && chord == Some(Shortcut::Quit)) {
+                    return Some(index);
+                }
+                navigating |= page;
+            }
+            _ => {}
+        }
+        has_input |= page_key_event(event);
+    }
+    None
+}
+
 fn take_chords(events: &mut Vec<egui::Event>) -> Vec<Shortcut> {
     let mut swallow_text = false;
     let mut actions = Vec::new();
@@ -7792,6 +7904,10 @@ fn switcher_insertable(text: &str) -> bool {
     !text.is_empty() && text != "\n" && text != "\r"
 }
 
+fn switcher_confirm(event: &egui::Event) -> bool {
+    matches!(event, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.alt)
+}
+
 /// Remove switcher input from `events` so the focused sheet cannot apply it too.
 /// Releases are removed and produce no edit. An IME commit is used only when
 /// the same batch has no plain text, so a character delivered both ways is typed once.
@@ -7838,7 +7954,7 @@ fn take_switcher_edits(events: &mut Vec<egui::Event>) -> Vec<SwitcherEdit> {
                 }
                 Key::ArrowUp if modifiers.is_none() => edits.push(SwitcherEdit::Up),
                 Key::ArrowDown if modifiers.is_none() => edits.push(SwitcherEdit::Down),
-                Key::Enter if !modifiers.command && !modifiers.alt => {
+                Key::Enter if switcher_confirm(event) => {
                     edits.push(SwitcherEdit::Confirm);
                 }
                 Key::Escape if modifiers.is_none() => edits.push(SwitcherEdit::Close),
@@ -8270,6 +8386,9 @@ mod tests {
             modifiers: Modifiers::NONE,
         }
     }
+
+    #[cfg(target_os = "linux")]
+    mod page_switch;
 
     #[cfg(target_os = "linux")]
     #[test]

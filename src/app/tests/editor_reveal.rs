@@ -10,7 +10,13 @@ fn with_page(text: &str, cursor: usize, check: impl FnOnce(&mut OmacusApp)) {
         let home = dir.path();
         fs::create_dir_all(home.join("pages")).unwrap();
         fs::write(home.join("pages/trip.txt"), text).unwrap();
-        let state = serde_json::json!({"active":"trip", "cursors":{"trip":cursor}, "seeded":true});
+        fs::write(home.join("pages/park.txt"), "# Park\n6").unwrap();
+        let state = serde_json::json!({
+            "active": "trip",
+            "order": ["trip", "park"],
+            "cursors": {"trip": cursor, "park": 8},
+            "seeded": true
+        });
         fs::write(home.join("state.json"), state.to_string()).unwrap();
         fs::create_dir_all(home.join(".cache/omacus")).unwrap();
         fs::write(
@@ -50,11 +56,12 @@ fn with_page(text: &str, cursor: usize, check: impl FnOnce(&mut OmacusApp)) {
 }
 
 fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>, at: usize) -> (Rect, Rect) {
-    let input = egui::RawInput {
+    let mut input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(680.0, 360.0))),
         events: events.into(),
         ..Default::default()
     };
+    app.raw_input_hook(&app.ctx.clone(), &mut input);
     let mut output = app
         .ctx
         .clone()
@@ -77,6 +84,31 @@ fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>, at: usize) -> (Rect
             None
         })
         .expect("editor was painted")
+}
+
+#[test]
+fn first_visit_shows_the_typed_row_when_a_shortcut_splits_input() {
+    let text = format!("# Trip\n{}Rail: 24 * 1", "Café: 4 * 5\n".repeat(80));
+    let end = text.chars().count();
+    with_page(&text, end, |app| {
+        app.store.select(1);
+        app.sheet_switched();
+        frame(app, [], 8);
+        let (clip, row) = frame(
+            app,
+            [
+                Event::Text("4".into()),
+                press(Key::Num1, Modifiers::CTRL | Modifiers::COMMAND, false),
+                release(Key::Num1),
+                Event::Text("2".into()),
+            ],
+            end + 1,
+        );
+        assert_eq!(app.store.sheets[1].text, "# Park\n64");
+        assert_eq!(app.store.current().text, format!("{text}2"));
+        assert_eq!(app.store.current().cursor, end + 1);
+        assert!(clip.contains_rect(row), "{row:?} outside {clip:?}");
+    });
 }
 
 #[test]

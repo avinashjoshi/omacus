@@ -77,7 +77,7 @@ mkdir -p "$out/css" "$out/fonts" "$out/img"
 bind_engines "$out/pkg"
 cp site/app/index.html site/app/app.js site/app/app.css site/app/editor.js site/app/version.js site/app/version.json \
   site/app/worker.js site/app/tree.js site/app/layer.js site/app/store.js site/app/sw.js \
-  site/app/trust.js site/app/recover.js site/app/frame.js site/app/backup.js \
+  site/app/trust.js site/app/recover.js site/app/frame.js site/app/backup.js site/app/jsqr.js \
   site/app/seed.js site/app/examples.js site/app/sync.js site/app/recovery-words.js site/app/word-check.js site/app/sync-link.mjs site/app/device-name.js site/app/sync-save.mjs site/app/library-state.mjs site/app/sync-vaults.mjs site/app/sync-leader.mjs site/app/sync-config.js \
   site/app/manifest.webmanifest site/app/migrate.js site/app/migrate.html \
   site/app/migrate-client.js site/app/migrate-protocol.js site/app/_headers "$out/"
@@ -225,6 +225,8 @@ for name in names:
     published = f"v/{version}/{name}" + (f"?v={query}" if query else "")
     replacements[name] = published
 
+shutil.copy2(out / "jsqr.js", dest_root)
+
 def rewrite_list(found):
     chunk = found.group(0)
     for name, published in replacements.items():
@@ -252,4 +254,5 @@ PY
   find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum
 ) > "$out/SHA256SUMS.txt"
 grep -q "omacus_web_bg.wasm" "$out/SHA256SUMS.txt"
+python3 tests/check_web_qr.py "$out"
 echo "$hash"

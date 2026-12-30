@@ -677,7 +677,7 @@ function showGate() {
   if (el.editor) el.editor.hidden = true;
   if (el.pagePreview) el.pagePreview.hidden = true;
   pagePreviewOpen = false;
-  el.gatePassword?.focus();
+  if (pagesReady) el.gatePassword?.focus();
 }
 
 function hideGate() {
@@ -1099,6 +1099,14 @@ const vaultMenu = document.querySelector("[data-vault-menu]");
 const createMenu = document.querySelector("[data-side-create]");
 const createToggle = document.querySelector("[data-side-create-toggle]");
 
+let pagesReady = false;
+function setPagesReady(ready) {
+  pagesReady = ready;
+  const actions = $$('[data-action="new"], [data-action="new-folder"], [data-action="import"], [data-action="export"], [data-action="ask-reset"]');
+  for (const control of [createToggle, el.menuButton, el.importInput, ...actions]) control.disabled = !ready;
+  el.sheets.inert = el.deleted.inert = !ready;
+}
+
 function closeSideMenus(focus = false) {
   const trigger = !vaultMenu.hidden ? vaultSwitch : !createMenu.hidden ? createToggle : null;
   vaultMenu.hidden = createMenu.hidden = true;
@@ -1435,9 +1443,10 @@ function noteSyncEdit() {
 }
 
 function saveSheet(id) {
-  if (id === "shared" || !id) return Promise.resolve(false);
-  const saved = store.set("page:" + id, state.texts.get(id) ?? "");
-  const noted = noteDocPage(id);
+  if (id === "shared" || !id || !state.texts.has(id)) return Promise.resolve(false);
+  const merged = mergeTabPage(id);
+  const saved = store.set("page:" + id, state.texts.get(id));
+  const noted = noteDocPage(id, merged);
   noteSyncEdit();
   return Promise.all([saved, noted]).then(([ok]) => ok);
 }
@@ -1634,40 +1643,41 @@ function openPick(conflict) {
   el.pick.hidden = false;
 }
 
-async function noteDocPage(id) {
-  if (EMBED || docHeld || !engineReady || !id || id === "shared") return;
+function mergeTabPage(id) {
+  if (!docBytes || docHeld) return;
+  const stored = store.get("library-doc");
+  if (!stored || stored === docSaved) return;
+  const text = state.texts.get(id);
+  try {
+    const ancestor = docSnapshot(docBytes, id);
+    let bytes = docUnion(docBytes, b64ToBytes(stored));
+    const disk = docSnapshot(bytes, id);
+    if (disk === ancestor) return docApply(bytes, id, text);
+    // The lines already stored are the last common copy. Diff against that,
+    // then fold this editor and the other copy.
+    bytes = docApply(bytes, id, ancestor);
+    bytes = docMergeDisk(bytes, id, text, disk);
+    const merged = docSnapshot(bytes, id);
+    if (merged !== text && !isLock(text) && !isLock(disk)) {
+      state.texts.set(id, merged);
+      if (id === state.active) patchOpenEditor();
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function noteDocPage(id, merged) {
+  if (EMBED || docHeld || !engineReady || merged === null) return;
   if (!docBytes) {
     const made = await ensureLibraryDoc();
     if (!made) return;
   }
   const text = state.texts.get(id) ?? "";
-  let bytes = docBytes;
+  let bytes = merged || docBytes;
   try {
-    const stored = store.get("library-doc");
-    if (stored === docSaved && docSnapshot(bytes, id) === text) {
-      bytes = docSetFolders(bytes, JSON.stringify(folderSeeds()));
-      docBytes = bytes;
-      const encoded = bytesToB64(bytes);
-      docSaved = encoded;
-      await store.set("library-doc", encoded);
-      showDocConflicts();
-      return;
-    }
-    if (stored && stored !== docSaved) {
-      const ancestor = docSnapshot(bytes, id);
-      bytes = docUnion(bytes, b64ToBytes(stored));
-      const disk = docSnapshot(bytes, id);
-      if (disk !== ancestor) {
-        // The lines already stored are the last common copy. Diff against that,
-        // then fold this editor and the other copy.
-        bytes = docApply(bytes, id, ancestor);
-        bytes = docMergeDisk(bytes, id, text, disk);
-      } else {
-        bytes = docApply(bytes, id, text);
-      }
-    } else {
-      bytes = docApply(bytes, id, text);
-    }
+    if (!merged && docSnapshot(bytes, id) !== text) bytes = docApply(bytes, id, text);
     bytes = docSetFolders(bytes, JSON.stringify(folderSeeds()));
   } catch {
     return;
@@ -1997,19 +2007,21 @@ function title(text) {
 function onStoreWrite(key, value) {
   if (EMBED || typeof key !== "string") return;
   storeAdopt(key, value);
-  const typing = view.hasFocus && pendingSave;
   const before = currentText();
   const mine = state.active;
   // A save from another tab reloads the library. The page open in this tab
   // stays as typed, and the next save folds the two copies together.
-  const draft = typing && mine && mine !== "shared" ? state.texts.get(mine) : null;
+  const draft = pendingSave && state.texts.get(pendingSave.id);
   load();
-  if (draft != null) state.texts.set(mine, draft);
+  if (pendingSave) {
+    if (draft != null && state.texts.has(pendingSave.id)) state.texts.set(pendingSave.id, draft);
+    else cancelSave();
+  }
   reconcileUnlocks();
   // Each tab keeps its own open sheet.
   if (mine === "shared" || state.order.includes(mine)) state.active = mine;
   renderSidebar();
-  if (!typing && currentText() !== before) showSheet();
+  if (state.active !== mine || currentText() !== before) showSheet();
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
@@ -2097,22 +2109,16 @@ function onInput() {
   const text = view.state.doc.toString();
   if (state.active === "shared") {
     state.shared.text = text;
-  } else if (keyFor(state.active)) {
-    plains.set(state.active, text);
-    const sealed = reseal(state.active, text);
-    if (sealed) state.texts.set(state.active, sealed);
-    clearTimeout(pendingSave);
-    pendingSave = setTimeout(() => {
-      pendingSave = null;
-      saveSheet(state.active);
-    }, 300);
   } else {
-    state.texts.set(state.active, text);
-    clearTimeout(pendingSave);
-    pendingSave = setTimeout(() => {
-      pendingSave = null;
-      saveSheet(state.active);
-    }, 300);
+    if (keyFor(state.active)) {
+      plains.set(state.active, text);
+      const sealed = reseal(state.active, text);
+      if (sealed) state.texts.set(state.active, sealed);
+    } else {
+      state.texts.set(state.active, text);
+    }
+    cancelSave();
+    pendingSave = { id: state.active, timer: setTimeout(flushSave, 300) };
   }
   evaluate();
   if (heading(text) !== heading(previous)) renderSidebar();
@@ -2137,8 +2143,14 @@ let shownId = null;
 // replace the saved text for another page; it must not throw this one away.
 function rememberOpenEditor() {
   if (!view || shownId == null) return;
+  if (shownId !== "shared" && !state.texts.has(shownId)) {
+    if (pendingSave?.id === shownId) cancelSave();
+    editorStates.delete(shownId);
+    return;
+  }
   editorStates.set(shownId, view.state);
   if (applyingRemote || shownId === "shared" || pageConcealed(shownId)) return;
+  if (pendingSave?.id === shownId) return flushSave();
   const live = view.state.doc.toString();
   if (keyFor(shownId)) {
     plains.set(shownId, live);
@@ -2148,8 +2160,6 @@ function rememberOpenEditor() {
   }
   if ((state.texts.get(shownId) ?? "") === live) return;
   state.texts.set(shownId, live);
-  clearTimeout(pendingSave);
-  pendingSave = null;
   saveSheet(shownId);
 }
 
@@ -2185,9 +2195,11 @@ function showSheet() {
   let es = editorStates.get(state.active);
   if (!es || es.doc.toString() !== text) es = EditorState.create({ doc: text, extensions: editorExtensions });
   view.setState(es);
-  view.dispatch({ effects: pageFindEffect.of({ query: pageFindBar.hidden ? "" : pageFindInput.value, index: 0 }) });
+  view.dispatch({
+    selection: es.selection,
+    effects: pageFindEffect.of({ query: pageFindBar.hidden ? "" : pageFindInput.value, index: 0 }),
+  });
   switchingPage = false;
-  syncRenameButton();
   el.shared.hidden = EMBED || state.active !== "shared";
   showInstall();
   evaluate();
@@ -2204,17 +2216,21 @@ function select(id) {
     if (id !== "shared") saveIndex();
   }
   showSheet();
-  if (!pageConcealed(id)) focusOpenedPage();
+  if (pagesReady && !pageConcealed(id)) focusOpenedPage();
   setDrawer(false);
 }
 
+function cancelSave() {
+  if (!pendingSave) return;
+  clearTimeout(pendingSave.timer);
+  pendingSave = null;
+}
+
 function flushSave() {
-  if (pendingSave) {
-    clearTimeout(pendingSave);
-    pendingSave = null;
-    return saveSheet(state.active);
-  }
-  return Promise.resolve(false);
+  if (!pendingSave) return Promise.resolve(false);
+  const { id } = pendingSave;
+  cancelSave();
+  return saveSheet(id);
 }
 addEventListener("pagehide", () => {
   flushSave();
@@ -3567,7 +3583,7 @@ function completionOpen(state) {
   }
 }
 
-const view = new EditorView({ parent: el.host, state: EditorState.create({ doc: "", extensions: editorExtensions }) });
+const view = new EditorView({ state: EditorState.create({ doc: "", extensions: editorExtensions }) });
 
 const lineTools = $("[data-line-tools]");
 const lineCopy = $("[data-line-copy]");
@@ -3935,7 +3951,7 @@ async function share() {
 async function openShared() {
   if (captureSyncLink()) {
     if (typeof globalThis.omacusOpenSyncLink === "function") await globalThis.omacusOpenSyncLink();
-    return;
+    return "sync";
   }
   const fragment = location.hash.slice(1);
   if (!fragment) return;
@@ -3957,7 +3973,7 @@ async function openShared() {
     select(same);
     return toast("This page is already in your pages.");
   }
-  state.shared = { text, link: hash };
+  state.shared = { text, original: text };
   state.active = "shared";
   showSheet();
 }
@@ -3980,17 +3996,21 @@ function openInApp() {
   }, 1600);
 }
 
-function saveShared() {
-  if (!state.shared) return;
-  const id = addSheet(state.shared.text, { select: false });
-  state.shared = null;
-  state.active = id;
-  saveIndex();
-  showSheet();
-  toast("Saved to your pages.");
-}
+const unsavedCopies = new Set();
 
-addEventListener("hashchange", openShared);
+async function saveShared() {
+  if (!state.shared) return;
+  const id = addSheet(state.shared.text);
+  if (!id) return;
+  state.shared = null;
+  showSheet();
+  try {
+    await storeDrained();
+    toast("Saved to your pages.");
+  } catch {
+    unsavedCopies.add(id);
+  }
+}
 
 // ---------------------------------------------------------------------------------
 // Exchange rates: the same source as the desktop app, cached for 12 hours.
@@ -4403,6 +4423,7 @@ function commitDeleteFolder(id) {
 }
 
 function setDrawer(open) {
+  if (open) el.page.classList.remove("instant-side-close");
   el.page.classList.toggle("drawer", open);
   $(".sheets-toggle")?.setAttribute("aria-expanded", String(open));
 }
@@ -4961,6 +4982,7 @@ function onSideClick(e) {
     renderSidebar();
     return;
   }
+  if (el.page.classList.contains("drawer")) el.page.classList.add("instant-side-close");
   select(row.dataset.id);
 }
 
@@ -5167,6 +5189,7 @@ document.addEventListener("click", (event) => {
 }, true);
 
 document.addEventListener("click", (e) => {
+  if (!pagesReady && e.target.closest?.("button:disabled")) return;
   if (!e.target.closest?.("[data-row-menu]")) closeRowMenu();
   const button = e.target.closest?.("[data-action]");
   const tab = e.target.closest?.("[data-settings-tab]");
@@ -5289,10 +5312,11 @@ addEventListener(
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") {
       e.preventDefault();
       e.stopPropagation();
+      if (!pagesReady) return;
       if (el.switcher && !el.switcher.hidden) closeSwitcher();
       else openSwitcher();
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    if (pagesReady && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((el.confirm && !el.confirm.hidden) || (el.pick && !el.pick.hidden) || (el.rename && !el.rename.hidden) || (el.move && !el.move.hidden) || (el.syncMove && !el.syncMove.hidden) || (el.syncDest && !el.syncDest.hidden) || (el.switcher && !el.switcher.hidden)) return;
@@ -5305,7 +5329,7 @@ addEventListener(
     // Ctrl+Shift+L copies a share link, as in the desktop app.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      action("share");
+      if (pagesReady) action("share");
     }
     // Ctrl+, opens settings. Ctrl+\ hides the answers column. Ctrl+P previews
     // the page (and must not open the browser's print dialog).
@@ -5313,6 +5337,7 @@ addEventListener(
       e.preventDefault();
       e.stopPropagation();
       if (e.key === ",") openSettings();
+      else if (!pagesReady) return;
       else if (e.key === "\\") toggleAnswers();
       else if (!e.repeat) togglePagePreview();
     }
@@ -5444,7 +5469,13 @@ $("[data-handle-cancel]")?.addEventListener("click", closeHandleDialog);
 $("[data-sync-move-yes]")?.addEventListener("click", commitSyncMove);
 $("[data-sync-move-no]")?.addEventListener("click", closeSyncMove);
 $("[data-sync-dest-cancel]")?.addEventListener("click", closeSyncDest);
-$("[data-confirm-yes]")?.addEventListener("click", commitDelete);
+$("[data-confirm-yes]")?.addEventListener("click", () => {
+  if (el.confirm.dataset.mode !== "update") return commitDelete();
+  el.confirm.hidden = true;
+  if (state.active !== "shared" || !state.shared) return;
+  saveShared();
+  applyUpdate();
+});
 $("[data-confirm-no]")?.addEventListener("click", () => {
   if (el.confirm) el.confirm.hidden = true;
 });
@@ -5752,72 +5783,86 @@ if (window.visualViewport) {
 addEventListener("resize", noteIsland);
 noteIsland();
 
-let applyingUpdate = false;
-let waitingUpdate = null;
 let settleSync = async () => {};
 
-function offerUpdate(reg, mismatch) {
+function offerUpdate() {
   if (!navigator.serviceWorker.controller) return;
-  // The first install activates on its own. A banner is for a version that is
-  // waiting, or for a shell the network has that this page is not running.
-  if (!mismatch && !reg?.waiting) return;
-  if (reg) waitingUpdate = reg;
   const banner = $("[data-update-banner]");
   if (banner) banner.hidden = false;
 }
 
 function watchUpdate(reg) {
+  let controller = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (controller) offerUpdate();
+    controller = navigator.serviceWorker.controller;
+  });
   const installed = (worker) => {
     worker?.addEventListener("statechange", () => {
-      if (worker.state === "installed") offerUpdate(reg);
+      if (worker.state === "installed" && reg.waiting) offerUpdate();
     });
   };
   reg.addEventListener("updatefound", () => installed(reg.installing));
-  if (reg.waiting) offerUpdate(reg);
+  installed(reg.installing);
+  if (reg.waiting) offerUpdate();
 }
 
-function waitForWorker(worker) {
-  if (!worker || worker.state === "installed" || worker.state === "activated") return Promise.resolve();
+function activateUpdate(waiting) {
   return new Promise((resolve) => {
-    const done = () => resolve();
-    worker.addEventListener("statechange", () => {
-      if (worker.state === "installed" || worker.state === "activated" || worker.state === "redundant") done();
-    });
-    setTimeout(done, 8000);
+    const done = () => {
+      clearTimeout(timer);
+      waiting.removeEventListener("statechange", changed);
+      resolve(waiting.state === "activated");
+    };
+    const changed = () => {
+      if (waiting.state === "activated" || waiting.state === "redundant") done();
+    };
+    const timer = setTimeout(done, 8000);
+    waiting.addEventListener("statechange", changed);
+    waiting.postMessage({ type: "skip-waiting" });
   });
 }
 
 async function applyUpdate() {
-  applyingUpdate = true;
-  const button = $('[data-action="apply-update"]');
-  if (button) button.disabled = true;
-  await flushSave();
-  await storeDrained();
-  try {
-    await settleSync();
-  } catch {
-    // Pages stay in this browser. Reloading does not remove them.
-  }
-  const reg = waitingUpdate || (await navigator.serviceWorker.getRegistration());
-  try {
-    await reg?.update();
-  } catch {
-    // The reload still asks the network for the shell.
-  }
-  const current = await navigator.serviceWorker.getRegistration();
-  await waitForWorker(current?.installing);
-  const waiting = (await navigator.serviceWorker.getRegistration())?.waiting;
-  if (!waiting) {
-    location.reload();
+  if (state.shared && state.shared.text !== state.shared.original) {
+    if (state.active !== "shared") select("shared");
+    el.confirmText.textContent = "Save a copy of this shared page before reloading?";
+    el.confirm.dataset.mode = "update";
+    confirmButton("Save and reload", false);
+    el.confirm.hidden = false;
+    $("[data-confirm-no]").focus();
     return;
   }
-  waiting.postMessage({ type: "skip-waiting" });
-  await new Promise((resolve) => {
-    const done = () => resolve();
-    navigator.serviceWorker.addEventListener("controllerchange", done, { once: true });
-    setTimeout(done, 1500);
-  });
-  location.reload();
+  const button = $('[data-action="apply-update"]');
+  button.disabled = true;
+  const doc = view.state.doc;
+  const shared = state.shared?.text;
+  try {
+    if (pendingSave && !await flushSave()) return;
+    await storeDrained();
+    for (const id of unsavedCopies) {
+      if (state.texts.has(id)) {
+        saveIndex();
+        const saved = saveSheet(id);
+        await storeDrained();
+        if (!await saved) return;
+      }
+      unsavedCopies.delete(id);
+    }
+    try {
+      await settleSync();
+    } catch {
+      // Pages stay in this browser. Reloading does not remove them.
+    }
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg?.waiting && !await activateUpdate(reg.waiting)) return;
+    if (view.state.doc !== doc || state.shared?.text !== shared) return;
+    location.reload();
+  } catch {
+    toast("Couldn't reload. Your page is still open.");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 const UPDATE_CHECK_MS = 30000;
@@ -5825,17 +5870,16 @@ const UPDATE_CHECK_MS = 30000;
 async function lookForUpdate() {
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) return;
-  try { await reg.update(); } catch { /* Offline. The next open tries again. */ }
-  let remote = "";
+  if (!reg || reg.installing) return;
+  if (reg.waiting) return offerUpdate();
   try {
     const res = await fetch(new URL("version.json", document.baseURI), { cache: "no-store" });
-    if (res.ok) remote = String((await res.json())?.version || "");
+    if (res.ok && (await res.json())?.version === APP_VERSION) return;
   } catch {
-    // The worker check above is the other way an open copy notices.
+    // The worker check is the other way an open copy notices.
   }
-  if (reg.waiting) offerUpdate(reg);
-  else if (remote && remote !== APP_VERSION) offerUpdate(reg, true);
+  try { await reg.update(); } catch { /* Offline. The next open tries again. */ }
+  if (reg.waiting) offerUpdate();
 }
 
 async function goOffline() {
@@ -5851,9 +5895,6 @@ async function goOffline() {
   }
   try {
     const reg = await navigator.serviceWorker.register(scriptURL(new URL("sw.js", document.baseURI).href), { scope: "./" });
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (applyingUpdate) location.reload();
-    });
     // The first install takes over so this visit is enough for a later offline reload.
     // An update waits and offers Reload, after the open page has been saved.
     if (!navigator.serviceWorker.controller) {
@@ -5868,18 +5909,6 @@ async function goOffline() {
     window.addEventListener("pageshow", () => lookForUpdate());
     setInterval(() => lookForUpdate(), UPDATE_CHECK_MS);
     lookForUpdate();
-    const base = new URL("./", import.meta.url).href;
-    const urls = [
-      ...new Set([
-        base,
-        WORKER,
-        ...performance
-          .getEntriesByType("resource")
-          .map((r) => r.name)
-          .filter((u) => u.startsWith(location.origin)),
-      ]),
-    ];
-    (reg.active ?? navigator.serviceWorker.controller)?.postMessage({ type: "cache", urls });
   } catch {
     // No offline support here (a private window, say); the app still works online.
   }
@@ -5904,11 +5933,9 @@ async function takeSyncSnapshot() {
   }
   let saving;
   if (pendingSave) {
-    clearTimeout(pendingSave);
-    pendingSave = null;
     applyingRemote = true;
     try {
-      if (state.active && state.active !== "shared") saving = saveSheet(state.active);
+      saving = flushSave();
     } finally {
       applyingRemote = false;
       // This save is the copy being sent. It is not a new edit.
@@ -6185,6 +6212,7 @@ async function compileEngine() {
 }
 
 async function start() {
+  setPagesReady(false);
   [engineModule] = await Promise.all([compileEngine(), storeReady()]);
   settings = loadSettings();
   applySettings();
@@ -6228,9 +6256,19 @@ async function start() {
   setRates(JSON.stringify(FALLBACK_RATES));
   if (!EMBED) await ensureLibraryDoc();
   if (typeof Worker !== "undefined") startWorker();
-  el.loading.remove();
-  await openShared();
+  const link = await openShared();
   if (state.active !== "shared") showSheet();
+  el.host.append(view.dom);
+  el.loading.remove();
+  setPagesReady(true);
+  addEventListener("hashchange", openShared);
+  const params = new URLSearchParams(location.search);
+  const openingSync = link === "sync" || ["1", "setup"].includes(params.get("sync")) || params.has("syncCard");
+  if (!openingSync && matchMedia("(min-width: 761px)").matches && typeOnOpen() &&
+      document.activeElement === document.body && el.settings.hidden && !nestedDialogOpen()) {
+    if (el.gate.hidden) view.focus();
+    else el.gatePassword?.focus();
+  }
   loadRates();
   if (!EMBED) goOffline();
   if (!EMBED) {
@@ -6265,9 +6303,6 @@ async function start() {
       },
       setSyncPlaces,
     });
-  }
-  if (matchMedia("(min-width: 761px)").matches && typeOnOpen() && document.activeElement === document.body) {
-    view.focus();
   }
 }
 

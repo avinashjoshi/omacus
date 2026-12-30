@@ -2440,6 +2440,10 @@ body.answers-inline .md .pill {
     box-shadow: 20px 0 60px -20px var(--black);
   }
 
+  .app-page.instant-side-close .side {
+    transition: none;
+  }
+
   .cm-editor .cm-scroller {
     padding: 16px max(16px, var(--safe-right)) calc(max(var(--space-5), 40vh - var(--kb, 0px)) + var(--safe-bottom)) max(16px, var(--safe-left));
   }
