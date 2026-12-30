@@ -5,7 +5,7 @@
 //! by character. Two libraries that were never the same document are kept side
 //! by side. Nothing here opens a socket.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod state;
 
@@ -613,11 +613,16 @@ impl Library {
                 conflicts.push((object, id, text.clone(), theirs.clone()));
             }
         }
-        let conflicts = self.bind_line_conflicts(&list, conflicts, Vec::new());
-        self.write_conflicts(&page, &conflicts);
+        let added = self.bind_line_conflicts(&list, conflicts, Vec::new());
+        let mut pending = Vec::new();
+        if let Some(choices) = self.conflict_list(&page) {
+            pending = self.retain_line_conflicts(&choices, pieces);
+            self.append_conflicts(&choices, &added);
+        }
         self.doc.commit();
-        conflicts
+        pending
             .into_iter()
+            .chain(added)
             .map(|(line_id, ours, theirs)| LineConflict {
                 page_id: page_id.to_string(),
                 line_id,
@@ -625,6 +630,46 @@ impl Library {
                 theirs,
             })
             .collect()
+    }
+
+    fn retain_line_conflicts(
+        &mut self,
+        list: &automerge::ObjId,
+        pieces: &[Piece<'_>],
+    ) -> Vec<(String, String, String)> {
+        let n = self.doc.length(list);
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut kept: HashMap<_, Vec<_>> = HashMap::new();
+        let mut entries = Vec::with_capacity(n);
+        for index in 0..n {
+            if let Some(row) = self.read_conflict_at(list, index) {
+                kept.entry(row.0.clone()).or_default();
+                entries.push((index, row));
+            }
+        }
+        for piece in pieces {
+            if let Piece::Keep {
+                line: Some(line),
+                text,
+            } = piece
+                && line.text == *text
+                && let Some(values) = kept.get_mut(&line.id)
+            {
+                values.extend(self.all_str(&line.exid, "text"));
+            }
+        }
+        let mut pending = Vec::with_capacity(entries.len());
+        for (index, (id, ours, theirs)) in entries.into_iter().rev() {
+            if kept[&id].contains(&ours) {
+                pending.push((id, ours, theirs));
+            } else {
+                let _ = self.doc.delete(list, index);
+            }
+        }
+        pending.reverse();
+        pending
     }
 
     fn bind_line_conflicts(
@@ -885,41 +930,48 @@ impl Library {
         self.doc.commit();
     }
 
+    fn read_conflict_at(
+        &self,
+        list: &automerge::ObjId,
+        index: usize,
+    ) -> Option<(String, String, String)> {
+        let (_, item) = self.doc.get(list, index).ok().flatten()?;
+        Some((
+            self.str_at(&item, "line")?,
+            self.str_at(&item, "ours").unwrap_or_default(),
+            self.str_at(&item, "theirs").unwrap_or_default(),
+        ))
+    }
+
     fn read_conflicts(&self, page: &automerge::ObjId) -> Vec<(String, String, String)> {
         let Some(list) = self.child(page, "conflicts") else {
             return Vec::new();
         };
-        let n = self.doc.length(&list);
-        let mut out = Vec::new();
-        for i in 0..n {
-            let Some((_, item)) = self.doc.get(&list, i).ok().flatten() else {
-                continue;
-            };
-            let Some(line_id) = self.str_at(&item, "line") else {
-                continue;
-            };
-            out.push((
-                line_id,
-                self.str_at(&item, "ours").unwrap_or_default(),
-                self.str_at(&item, "theirs").unwrap_or_default(),
-            ));
-        }
-        out
+        (0..self.doc.length(&list))
+            .filter_map(|i| self.read_conflict_at(&list, i))
+            .collect()
+    }
+
+    fn conflict_list(&mut self, page: &automerge::ObjId) -> Option<automerge::ObjId> {
+        self.child(page, "conflicts")
+            .or_else(|| self.doc.put_object(page, "conflicts", ObjType::List).ok())
     }
 
     fn write_conflicts(&mut self, page: &automerge::ObjId, conflicts: &[(String, String, String)]) {
-        let list = if let Some(list) = self.child(page, "conflicts") {
-            list
-        } else {
-            match self.doc.put_object(page, "conflicts", ObjType::List) {
-                Ok(list) => list,
-                Err(_) => return,
-            }
-        };
-        self.clear_obj_list(&list);
+        if let Some(list) = self.conflict_list(page) {
+            self.clear_obj_list(&list);
+            self.append_conflicts(&list, conflicts);
+        }
+    }
+
+    fn append_conflicts(
+        &mut self,
+        list: &automerge::ObjId,
+        conflicts: &[(String, String, String)],
+    ) {
         for (line, ours, theirs) in conflicts {
-            let at = self.doc.length(&list);
-            let Ok(item) = self.doc.insert_object(&list, at, ObjType::Map) else {
+            let at = self.doc.length(list);
+            let Ok(item) = self.doc.insert_object(list, at, ObjType::Map) else {
                 continue;
             };
             let _ = self.doc.put(&item, "line", line.as_str());
