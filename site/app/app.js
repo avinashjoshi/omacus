@@ -8,7 +8,7 @@ import init, {
   bindingAt, renameVariable, definitionChange, pageRefAt, rewriteVarRefs, renameBlurb, propagateRename, propagateHandle,
   lockCreate, lockWrap, lockSeal, lockOpen, lockUnwrap, lockOpenPassword, lockIs,
   docMigrate, docSnapshot, docApply, docMergeDisk, docConflicts, docPick, docRemove, docSetFolders, docUnion,
-  docNoteState, docNoteSeen, docState,
+  docNoteState, docNoteSeen, docState, docBatch,
   appVersion,
 } from "./pkg/omacus_web.js";
 import { applyPresent, changedSpan, structuralState, WEB_THEMES } from "./library-state.mjs";
@@ -6014,18 +6014,13 @@ function forgetRemotePage(id) {
 
 // Text typed after sync read a page is in neither copy sync merged. Fold it
 // into the merged page. `before` is the text sync read, `mine` is the page now,
-// and `theirs` is the merged copy. Returns the document and the page text.
-function foldTyped(doc, id, before, mine, theirs) {
-  if (theirs === before) return [doc, mine];
-  if (!doc || !doc.length || isLock(before) || isLock(mine) || isLock(theirs)) return [doc, mine];
+// and `theirs` is the merged copy.
+function foldTyped(batch, id, before, mine, theirs) {
+  if (!batch || theirs === before || isLock(before) || isLock(mine) || isLock(theirs)) return mine;
   try {
-    let next = docApply(doc, id, before);
-    next = docMergeDisk(next, id, mine, theirs);
-    const text = docSnapshot(next, id);
-    if (!text && mine) return [doc, mine];
-    return [next, text];
+    return batch.foldTyped(id, before, mine, theirs);
   } catch {
-    return [doc, mine];
+    return mine;
   }
 }
 
@@ -6076,42 +6071,40 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds, removed) 
     // `nextDoc` is already the merged document. Folding it into the copy
     // already on this device would put a deleted line back.
     let doc = nextDoc && nextDoc.length ? nextDoc : (docBytes && docBytes.length ? docBytes : null);
-    for (const id of removed) if (doc?.length) doc = docRemove(doc, id);
     const stay = new Set(localIds.filter((id) => state.texts.has(id)));
     const activeBefore = state.active && state.active !== "shared" ? (state.texts.get(state.active) ?? "") : null;
-    for (const [id, text] of pages) {
-      if (!id || id === "shared") continue;
-      if (stay.has(id) && state.texts.has(id)) continue;
-      let body = typeof text === "string" ? text : "";
-      const mine = state.texts.get(id);
-      if (mine != null && before.has(id) && mine !== before.get(id) && mine !== body) {
-        typed = true;
-        [doc, body] = foldTyped(doc, id, before.get(id), mine, body);
-      }
-      if (doc && doc.length && !isLock(body)) {
-        let shown = "";
-        try {
-          shown = docSnapshot(doc, id) || "";
-        } catch {
-          shown = "";
+    const batch = doc?.length ? docBatch(doc) : null;
+    try {
+      for (const id of removed) batch?.remove(id);
+      for (const [id, text] of pages) {
+        if (!id || id === "shared") continue;
+        if (stay.has(id) && state.texts.has(id)) continue;
+        let body = typeof text === "string" ? text : "";
+        const mine = state.texts.get(id);
+        if (mine != null && before.has(id) && mine !== before.get(id) && mine !== body) {
+          typed = true;
+          body = foldTyped(batch, id, before.get(id), mine, body);
         }
-        if (shown !== body) {
+        if (batch && !isLock(body)) {
           try {
-            doc = docApply(doc, id, body);
+            batch.apply(id, body);
           } catch {
             // The page text is still kept below.
           }
         }
+        if (!state.texts.has(id)) {
+          state.texts.set(id, body);
+          if (!pageIds(state.tree).includes(id)) state.tree.push({ type: "page", id });
+          const taken = new Set([...state.handles.values()].map((handle) => handle.toLowerCase()));
+          if (!state.handles.has(id)) state.handles.set(id, allocateHandle(heading(body), taken));
+        } else if ((state.texts.get(id) ?? "") !== body) {
+          state.texts.set(id, body);
+          if (plains.has(id) && !isLock(body)) plains.set(id, body);
+        }
       }
-      if (!state.texts.has(id)) {
-        state.texts.set(id, body);
-        if (!pageIds(state.tree).includes(id)) state.tree.push({ type: "page", id });
-        const taken = new Set([...state.handles.values()].map((handle) => handle.toLowerCase()));
-        if (!state.handles.has(id)) state.handles.set(id, allocateHandle(heading(body), taken));
-      } else if ((state.texts.get(id) ?? "") !== body) {
-        state.texts.set(id, body);
-        if (plains.has(id) && !isLock(body)) plains.set(id, body);
-      }
+      doc = batch?.save() ?? doc;
+    } finally {
+      batch?.free();
     }
     // Nothing has waited since the pages were read above. The editor still
     // shows the open page as it was, and the next key pressed would save that
