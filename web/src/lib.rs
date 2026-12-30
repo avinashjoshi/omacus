@@ -923,6 +923,11 @@ pub fn doc_snapshot(bytes: &[u8], page_id: &str) -> String {
         .unwrap_or_default()
 }
 
+fn write_page(lib: &mut omacus_doc::Library, page_id: &str, text: &str) {
+    lib.reconcile(page_id, text, None);
+    lib.note_written(page_id, text);
+}
+
 /// Replace one page with `text`, keeping line ids where the line is the same.
 #[wasm_bindgen(js_name = docApply)]
 pub fn doc_apply(bytes: &[u8], page_id: &str, text: &str) -> Vec<u8> {
@@ -932,9 +937,56 @@ pub fn doc_apply(bytes: &[u8], page_id: &str, text: &str) -> Vec<u8> {
     if page_id.is_empty() || page_id == "shared" {
         return lib.save();
     }
-    lib.reconcile(page_id, text, None);
-    lib.note_written(page_id, text);
+    write_page(&mut lib, page_id, text);
     lib.save()
+}
+
+#[wasm_bindgen]
+pub struct DocBatch {
+    lib: omacus_doc::Library,
+    changed: bool,
+}
+
+#[wasm_bindgen(js_name = docBatch)]
+pub fn doc_batch(bytes: &[u8]) -> Option<DocBatch> {
+    open_doc(bytes).map(|lib| DocBatch {
+        lib,
+        changed: false,
+    })
+}
+
+#[wasm_bindgen]
+impl DocBatch {
+    pub fn remove(&mut self, id: &str) {
+        self.changed |= self.lib.remove_page(id);
+    }
+
+    pub fn apply(&mut self, id: &str, body: &str) {
+        if self.lib.snapshot(id).unwrap_or_default() != body {
+            write_page(&mut self.lib, id, body);
+            self.changed = true;
+        }
+    }
+
+    #[wasm_bindgen(js_name = foldTyped)]
+    pub fn fold_typed(&mut self, id: &str, before: &str, mine: &str, theirs: &str) -> String {
+        let prior = self.lib.save();
+        write_page(&mut self.lib, id, before);
+        self.lib.reconcile(id, mine, Some(theirs));
+        let text = self.lib.snapshot(id).unwrap_or_default();
+        if text.is_empty() && !mine.is_empty() {
+            if let Some(original) = open_doc(&prior) {
+                self.lib = original;
+            }
+            return mine.to_owned();
+        }
+        self.changed = true;
+        text
+    }
+
+    pub fn save(&mut self) -> Option<Vec<u8>> {
+        self.changed.then(|| self.lib.save())
+    }
 }
 
 /// Fold an outside copy of a page into the document.
@@ -1288,6 +1340,31 @@ mod tests {
         assert!(doc_conflicts(&picked) == "[]");
         let again = doc_apply(&picked, "trip", &doc_snapshot(&picked, "trip"));
         assert!(doc_snapshot(&again, "trip").contains("ferry = 60"));
+    }
+
+    #[test]
+    fn matching_remote_pages_reuse_the_incoming_bytes() {
+        let bytes = doc_migrate(r#"{"pages":[{"id":"trip","text":"Ferry\n"}]}"#);
+        let mut batch = doc_batch(&bytes).unwrap();
+        batch.apply("trip", "Ferry\n");
+        batch.apply("absent", "");
+        batch.remove("absent");
+        assert!(batch.save().is_none());
+        assert!(doc_batch(b"not a document").is_none());
+    }
+
+    #[test]
+    fn an_empty_fold_keeps_the_typed_copy_and_the_earlier_batch_edit() {
+        let bytes = doc_migrate(r#"{"pages":[{"id":"trip","text":"\nFerry"}]}"#);
+        let mut batch = doc_batch(&bytes).unwrap();
+        batch.apply("ticket", "fare 3");
+        let body = batch.fold_typed("trip", "Harbor\n\nFerry", "Harbor\n", "\nFerry");
+        assert_eq!(body, "Harbor\n");
+        assert_eq!(batch.lib.snapshot("trip").as_deref(), Some("\nFerry"));
+        batch.apply("trip", &body);
+        let saved = batch.save().unwrap();
+        assert_eq!(doc_snapshot(&saved, "trip"), body);
+        assert_eq!(doc_snapshot(&saved, "ticket"), "fare 3");
     }
 
     #[test]
