@@ -5,7 +5,7 @@
 //! by character. Two libraries that were never the same document are kept side
 //! by side. Nothing here opens a socket.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod state;
 
@@ -59,6 +59,7 @@ struct SourceLine {
 #[cfg(test)]
 thread_local! {
     static LINE_REFS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ID_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,10 +243,7 @@ impl Library {
 
     pub fn conflicts(&self) -> Vec<LineConflict> {
         let mut out = Vec::new();
-        for id in self.page_ids() {
-            let Some((_, page)) = self.find_page(&id) else {
-                continue;
-            };
+        for (id, page) in self.conflict_pages() {
             for (line_id, ours, theirs) in self.read_conflicts(&page) {
                 out.push(LineConflict {
                     page_id: id.clone(),
@@ -670,12 +668,27 @@ impl Library {
         pending
     }
 
-    fn harvest_conflicts(&mut self) {
-        let ids = self.page_ids();
-        for id in ids {
-            let Some((_, page)) = self.find_page(&id) else {
-                continue;
+    fn conflict_pages(&self) -> Vec<(String, automerge::ObjId)> {
+        let Some(pages) = self.child(&ROOT, "pages") else {
+            return Vec::new();
+        };
+        let n = self.doc.length(&pages);
+        let mut first_by_id = HashMap::with_capacity(n);
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let Some((_, page)) = self.doc.get(&pages, i).ok().flatten() else {
+                break;
             };
+            if let Some(id) = self.str_at(&page, "id") {
+                let first = first_by_id.entry(id.clone()).or_insert(page);
+                out.push((id, first.clone()));
+            }
+        }
+        out
+    }
+
+    fn harvest_conflicts(&mut self) {
+        for (_, page) in self.conflict_pages() {
             if self.bool_at(&page, "sealed") {
                 let all = self.all_str(&page, "body");
                 if all.len() > 1 {
@@ -955,6 +968,10 @@ impl Library {
     }
 
     fn str_at(&self, obj: &automerge::ObjId, key: &str) -> Option<String> {
+        #[cfg(test)]
+        if key == "id" {
+            ID_READS.set(ID_READS.get() + 1);
+        }
         let (value, _) = self.doc.get(obj, key).ok().flatten()?;
         match value {
             Value::Scalar(v) => match v.as_ref() {
@@ -1508,7 +1525,7 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
         return Vec::new();
     }
     if n.saturating_mul(m) > 250_000 {
-        return greedy_match(a, b);
+        return sparse_matches(a, b).unwrap_or_else(|| indexed_matches(a, b));
     }
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -1520,15 +1537,25 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
             };
         }
     }
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut j = 0;
-    while i < n && j < m {
+    trace_matches(a, b, dp[0][0] as usize, |i, j, _| {
+        dp[i + 1][j] >= dp[i][j + 1]
+    })
+}
+
+fn trace_matches(
+    a: &[String],
+    b: &[String],
+    count: usize,
+    can_delete: impl Fn(usize, usize, usize) -> bool,
+) -> Vec<(usize, usize)> {
+    let mut out = Vec::with_capacity(count);
+    let (mut i, mut j) = (0, 0);
+    while out.len() < count {
         if a[i] == b[j] {
             out.push((i, j));
             i += 1;
             j += 1;
-        } else if dp[i + 1][j] >= dp[i][j + 1] {
+        } else if can_delete(i, j, count - out.len()) {
             i += 1;
         } else {
             j += 1;
@@ -1537,19 +1564,109 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     out
 }
 
-fn greedy_match(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut j = 0;
-    for (i, line) in a.iter().enumerate() {
-        while j < b.len() && &b[j] != line {
-            j += 1;
+fn sparse_matches(a: &[String], b: &[String]) -> Option<Vec<(usize, usize)>> {
+    const MAX_EDITS: usize = 64;
+    let (n, m) = (a.len(), b.len());
+    if n.abs_diff(m) > MAX_EDITS {
+        return None;
+    }
+    let mut suffixes: Vec<Vec<usize>> = Vec::new();
+    for edits in 0..=MAX_EDITS {
+        let mut layer = Vec::with_capacity(edits + 1);
+        for deleted in 0..=edits {
+            let inserted = edits - deleted;
+            let mut matched = 0;
+            if deleted > 0 {
+                matched = suffixes[edits - 1][deleted - 1];
+            }
+            if inserted > 0 {
+                matched = matched.max(suffixes[edits - 1][deleted]);
+            }
+            while deleted + matched < n
+                && inserted + matched < m
+                && a[n - deleted - matched - 1] == b[m - inserted - matched - 1]
+            {
+                matched += 1;
+            }
+            if deleted + matched == n && inserted + matched == m {
+                return Some(trace_matches(a, b, matched, |i, j, remaining| {
+                    let deletes = n - i - remaining;
+                    let inserts = m - j - remaining;
+                    deletes > 0 && suffixes[deletes + inserts - 1][deletes - 1] >= remaining
+                }));
+            }
+            layer.push(matched);
         }
-        if j < b.len() {
-            out.push((i, j));
-            j += 1;
+        suffixes.push(layer);
+    }
+    None
+}
+
+fn indexed_matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+    fn index(lines: &[String]) -> HashMap<&str, Vec<usize>> {
+        let mut positions = HashMap::<_, Vec<usize>>::new();
+        for (i, line) in lines.iter().enumerate() {
+            positions.entry(line.as_str()).or_default().push(i);
+        }
+        positions
+    }
+
+    fn rank(rows: &[usize], start: usize) -> (usize, usize) {
+        let remaining = &rows[rows.partition_point(|&p| p < start)..];
+        match remaining.first() {
+            Some(&row) => (remaining.len(), row - start),
+            None => (usize::MAX, usize::MAX),
         }
     }
+
+    let left = index(a);
+    let right = index(b);
+    let mut from_a = a
+        .iter()
+        .enumerate()
+        .map(|(i, line)| (i, right.get(line.as_str()).map_or(&[][..], Vec::as_slice)))
+        .peekable();
+    let mut from_b = b
+        .iter()
+        .enumerate()
+        .map(|(j, line)| (j, left.get(line.as_str()).map_or(&[][..], Vec::as_slice)))
+        .peekable();
+    let mut out = Vec::new();
+    while let (Some(&(i, in_b)), Some(&(j, in_a))) = (from_a.peek(), from_b.peek()) {
+        if a[i] == b[j] {
+            out.push((i, j));
+            from_a.next();
+            from_b.next();
+        } else if rank(in_a, i) <= rank(in_b, j) {
+            from_a.next();
+        } else {
+            from_b.next();
+        }
+    }
+    align_repeated_lines(a, b, &mut out);
     out
+}
+
+fn align_repeated_lines(a: &[String], b: &[String], matches: &mut [(usize, usize)]) {
+    let mut end = a.len();
+    for (i, j) in matches.iter_mut().rev() {
+        end -= 1;
+        while a[end] != b[*j] {
+            end -= 1;
+        }
+        *i = end;
+    }
+    let (mut start, mut next) = (0, 0);
+    for (i, j) in matches {
+        if *j == next {
+            while a[start] != b[*j] {
+                start += 1;
+            }
+            *i = start;
+        }
+        start = *i + 1;
+        next = *j + 1;
+    }
 }
 
 fn bool_at_heads(
@@ -1580,6 +1697,8 @@ fn object_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod line_alignment;
 
     #[test]
     fn migrating_pages_round_trips_and_names_the_vault() {
@@ -1802,6 +1921,78 @@ mod tests {
             lib.snapshot("trip").as_deref(),
             Some("# Trip Budget\nferry = 50\nmilk $3")
         );
+    }
+
+    #[test]
+    fn checking_for_conflicts_reads_each_page_id_once() {
+        let mut lib = Library::new();
+        for i in 0..16 {
+            lib.reconcile(&format!("page-{i}"), "fare = 4", None);
+        }
+        ID_READS.set(0);
+        assert!(lib.conflicts().is_empty());
+        assert_eq!(ID_READS.get(), 16);
+
+        let other = Library::load(&lib.save()).unwrap();
+        ID_READS.set(0);
+        let lib = lib.union(other);
+        assert_eq!(ID_READS.get(), 16);
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_listing_skips_pages_that_cannot_be_picked_from_a_map() {
+        let mut lib = Library::new();
+        let pages = lib.doc.put_object(ROOT, "pages", ObjType::Map).unwrap();
+        let page = lib.doc.put_object(&pages, "first", ObjType::Map).unwrap();
+        lib.doc.put(&page, "id", "trip").unwrap();
+        lib.write_conflicts(&page, &[("l1".into(), "10".into(), "20".into())]);
+        let mut lib = Library::load(&lib.save()).unwrap();
+        assert!(lib.page_ids().is_empty());
+        assert!(lib.snapshot("trip").is_none());
+        assert!(!lib.pick("trip", "l1", true));
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_listing_and_picking_use_the_same_page_after_concurrent_inserts() {
+        let bytes = Library::new().save();
+        let mut a = Library::load(&bytes).unwrap();
+        let mut b = Library::load(&bytes).unwrap();
+        a.reconcile("trip", "fare = 1", None);
+        b.reconcile("trip", "fare = 2", None);
+        assert!(a.add_conflict_on("trip", "fare = 1", "fare = 3"));
+        assert!(b.add_conflict_on("trip", "fare = 2", "fare = 4"));
+        let mut lib = a.union(b);
+        let visible = lib.snapshot("trip").unwrap();
+        let choices = lib.conflicts();
+        assert_eq!(choices.len(), 2);
+        assert!(choices.iter().all(|c| c.ours == visible));
+        assert!(lib.pick("trip", &choices[0].line_id, true));
+        assert_eq!(lib.snapshot("trip").unwrap(), choices[0].theirs);
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_choices_follow_page_and_line_order_across_picks_and_removal() {
+        let mut lib = Library::new();
+        lib.reconcile("trip", "fare = 1\nfood = 2", None);
+        lib.reconcile("notes", "unchanged", None);
+        lib.reconcile("bank", "OMACUS-LOCK/1\nbase", None);
+        let locked = lib.reconcile("bank", "OMACUS-LOCK/1\nhere", Some("OMACUS-LOCK/1\nthere"));
+        let lines = lib.reconcile("trip", "fare = 3\nfood = 4", Some("fare = 5\nfood = 6"));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(locked.len(), 1);
+        let mut lib = Library::load(&lib.save()).unwrap();
+        assert_eq!(lib.conflicts(), [lines.clone(), locked.clone()].concat());
+        assert!(lib.pick("trip", &lines[1].line_id, true));
+        assert_eq!(lib.snapshot("trip").unwrap(), "fare = 3\nfood = 6");
+        assert_eq!(lib.conflicts(), [lines[0].clone(), locked[0].clone()]);
+        assert!(lib.remove_page("trip"));
+        assert_eq!(lib.conflicts(), locked);
+        assert!(lib.pick("bank", "body", false));
+        assert_eq!(lib.snapshot("bank").unwrap(), "OMACUS-LOCK/1\nhere");
+        assert!(lib.conflicts().is_empty());
     }
 
     #[test]

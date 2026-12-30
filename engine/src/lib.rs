@@ -214,7 +214,19 @@ impl Budget {
         if self.stopped() {
             return Err("interrupted".into());
         }
-        let r = fend_core::evaluate_with_interrupt(input, ctx, self);
+        let r = if has_extremes(input) {
+            ctx.set_echo_result(false);
+            let prior = if fend_core::evaluate_with_interrupt("ans", ctx, self).is_ok() {
+                "ans"
+            } else {
+                "()"
+            };
+            let folded = fold_extremes(input, ctx, self, prior, &mut 0);
+            ctx.set_echo_result(true);
+            folded.and_then(|s| fend_core::evaluate_with_interrupt(&s, ctx, self))
+        } else {
+            fend_core::evaluate_with_interrupt(input, ctx, self)
+        };
         if let Err(e) = &r {
             *self.error.lock().unwrap() = Some(e.clone());
         }
@@ -1972,24 +1984,25 @@ fn founder_line(s: &str, vars: &HashSet<String>) -> String {
     })
 }
 
-/// `sum(1, 2, 3)` and the same for `total`, `avg`, `average`, `mean`, `min`, `max`,
-/// turned into arithmetic fend can evaluate. A comma inside the parentheses
-/// separates arguments unless it groups thousands (`1,000`, `$1,000`). An
-/// unclosed call is left as written. Nested calls are expanded from the inside.
-fn expand_calls(s: &str) -> String {
+/// Replace complete calls, leaving unclosed ones as written. The caller handles
+/// nested arguments: first to rewrite them, then to evaluate them in order.
+fn map_calls<E>(
+    s: &str,
+    names: &[&'static str],
+    mut render: impl FnMut(&str, Vec<String>) -> Result<Option<String>, E>,
+) -> Result<String, E> {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < chars.len() {
-        if let Some((name, paren)) = match_call(&chars, i) {
+        if let Some((name, paren)) = match_call(&chars, i, names) {
             if let Some(end) = matching_paren(&chars, paren) {
                 let inside: String = chars[paren + 1..end].iter().collect();
-                let args: Vec<String> = split_args(&inside)
+                let args = split_args(&inside)
                     .into_iter()
                     .filter(|a| !a.is_empty())
-                    .map(|a| expand_calls(&a))
                     .collect();
-                match render_call(name, &args) {
+                match render(name, args)? {
                     Some(rendered) => out.push_str(&rendered),
                     None => out.extend(chars[i..=end].iter()),
                 }
@@ -2003,29 +2016,30 @@ fn expand_calls(s: &str) -> String {
         out.push(chars[i]);
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 const CALLS: &[&str] = &["average", "total", "mean", "sum", "avg", "min", "max"];
+const MIN_CALL: &str = "_min\"\"";
+const MAX_CALL: &str = "_max\"\"";
 
 /// A function name at `i`, and the index of the `(` that opens it.
-fn match_call(chars: &[char], i: usize) -> Option<(&'static str, usize)> {
+fn match_call(chars: &[char], i: usize, names: &[&'static str]) -> Option<(&'static str, usize)> {
     if i > 0 && is_ident_char(chars[i - 1]) {
         return None;
     }
-    for name in CALLS {
-        let n: Vec<char> = name.chars().collect();
-        if i + n.len() > chars.len() {
+    for name in names {
+        let after_name = i + name.len();
+        let Some(word) = chars.get(i..after_name) else {
             continue;
-        }
-        if !chars[i..i + n.len()]
+        };
+        if !word
             .iter()
-            .zip(&n)
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            .zip(name.chars())
+            .all(|(a, b)| a.eq_ignore_ascii_case(&b))
         {
             continue;
         }
-        let after_name = i + n.len();
         if chars.get(after_name).is_some_and(|c| is_ident_char(*c)) {
             continue;
         }
@@ -2143,21 +2157,43 @@ fn render_call(name: &str, args: &[String]) -> Option<String> {
             let n = wrapped.len();
             (n > 0).then(|| format!("(({})/{n})", wrapped.join("+")))
         }
-        "max" => (!wrapped.is_empty()).then(|| fold_extreme(true, &wrapped)),
-        "min" => (!wrapped.is_empty()).then(|| fold_extreme(false, &wrapped)),
+        "max" | "min" if wrapped.len() == 1 => wrapped.into_iter().next(),
         _ => None,
     }
 }
 
-/// `max(a, b) = (a + b + abs(a - b)) / 2`, folded. fend has `abs` and no `min`/`max`,
-/// and `abs` keeps a unit, so `max($1, $5)` stays in dollars.
-fn fold_extreme(max: bool, args: &[String]) -> String {
-    let mut acc = args[0].clone();
-    let sign = if max { "+" } else { "-" };
-    for arg in &args[1..] {
-        acc = format!("(({acc}+{arg}{sign}abs({acc}-{arg}))/2)");
-    }
-    acc
+fn has_extremes(s: &str) -> bool {
+    s.contains(MAX_CALL) || s.contains(MIN_CALL)
+}
+
+/// Fold (a + b ± abs(a - b)) / 2 in fend, keeping exact values and units.
+/// The temporary names contain `""`, which `rewrite` strips from page text.
+/// Ending each step with `prior` keeps fend's `ans` out of the calculation.
+fn fold_extremes(
+    input: &str,
+    ctx: &mut fend_core::Context,
+    budget: &Budget,
+    prior: &str,
+    index: &mut usize,
+) -> Result<String, String> {
+    map_calls(input, &[MIN_CALL, MAX_CALL], |name, args| {
+        let acc = format!("_extreme\"\"{index}");
+        let term = "_term\"\"";
+        *index += 1;
+        let sign = if name == MAX_CALL { "+" } else { "-" };
+        for (i, mut arg) in args.into_iter().enumerate() {
+            if has_extremes(&arg) {
+                arg = fold_extremes(&arg, ctx, budget, prior, index)?;
+            }
+            let step = if i == 0 {
+                format!("{acc} = {arg}; {prior}")
+            } else {
+                format!("{term} = {arg}; {acc} = ({acc}+{term}{sign}abs({acc}-{term}))/2; {prior}")
+            };
+            fend_core::evaluate_with_interrupt(&step, ctx, budget)?;
+        }
+        Ok(Some(acc))
+    })
 }
 
 fn unit_position(code: &str, start: usize) -> bool {
@@ -2273,7 +2309,8 @@ fn is_name_keyword(w: &str) -> bool {
     )
 }
 
-/// Turn a notepad-style line into something fend understands.
+/// Rewrite a notepad line for evaluation. Keep min/max as single operands until
+/// the surrounding math and each argument have had their own percentage rewrites.
 pub fn rewrite(line: &str, prev: Option<&str>, vars: &HashSet<String>) -> String {
     // Inline comments and quoted text are ignored.
     let mut s = match line.find("//") {
@@ -2283,7 +2320,43 @@ pub fn rewrite(line: &str, prev: Option<&str>, vars: &HashSet<String>) -> String
     s = QUOTED.replace_all(&s, " ").into_owned();
     // Before commas become decimal points: inside sum()/avg()/min()/max() a comma
     // separates arguments, except a thousands group ("sum(1,000, 2,000)").
-    s = expand_calls(&s);
+    let mut extremes = Vec::new();
+    let expanded = expand_calls(&s, prev, vars, &mut extremes);
+    let mut s = rewrite_terms(expanded, prev, vars);
+    for (token, call) in extremes.into_iter().rev() {
+        s = s.replace(&token, &call);
+    }
+    s
+}
+
+fn expand_calls(
+    s: &str,
+    prev: Option<&str>,
+    vars: &HashSet<String>,
+    extremes: &mut Vec<(String, String)>,
+) -> String {
+    let Ok(expanded): Result<_, std::convert::Infallible> = map_calls(s, CALLS, |name, args| {
+        let args: Vec<_> = args
+            .iter()
+            .map(|a| expand_calls(a, prev, vars, extremes))
+            .collect();
+        if matches!(name, "min" | "max") && args.len() > 1 {
+            let op = if name == "max" { MAX_CALL } else { MIN_CALL };
+            let token = format!("(_extreme\"\"{})", extremes.len());
+            let args: Vec<_> = args
+                .into_iter()
+                .map(|a| format!("({})", rewrite_terms(a, prev, vars)))
+                .collect();
+            extremes.push((token.clone(), format!("({op}({}))", args.join(","))));
+            Ok(Some(token))
+        } else {
+            Ok(render_call(name, &args))
+        }
+    });
+    expanded
+}
+
+fn rewrite_terms(mut s: String, prev: Option<&str>, vars: &HashSet<String>) -> String {
     // Twice: "1,5 + 2,5" shares the space between two matches.
     for _ in 0..2 {
         s = DOT_THOUSANDS
