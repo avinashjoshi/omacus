@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { shellStatus } from "./shell-status.mjs";
 
 const genPath = "/tmp/omacus-e2e-sw-gen";
 const downPath = "/tmp/omacus-e2e-down";
@@ -31,21 +32,7 @@ test("first load, offline reload, edit, and an update with unsaved text", async 
     await page.waitForFunction(() => navigator.serviceWorker?.controller);
     // Every shell file has to be stored before the origin drops. Two files
     // landing early used to let the reload run while a write was still open.
-    await expect.poll(async () => page.evaluate(async () => {
-      const worker = (await navigator.serviceWorker.getRegistration())?.active;
-      if (!worker) return "no-worker";
-      return await new Promise((resolve) => {
-        const channel = new MessageChannel();
-        const timer = setTimeout(() => resolve("no-reply"), 1000);
-        channel.port1.onmessage = (event) => {
-          clearTimeout(timer);
-          const data = event.data || {};
-          if (data.ready === true) resolve("ready");
-          else resolve("missing " + (data.missing || []).join(" "));
-        };
-        worker.postMessage({ type: "shell-status" }, [channel.port2]);
-      });
-    }), { timeout: 20000 }).toBe("ready");
+    await expect.poll(() => page.evaluate(shellStatus), { timeout: 20000 }).toBe("ready");
 
     const editor = page.locator(".cm-content");
     await editor.click();

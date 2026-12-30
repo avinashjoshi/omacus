@@ -21,7 +21,7 @@ const SECRET = "omacus-access-test-secret";
 const ADMIN = "admin-test-key-value";
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
-const TOP_KEYS = ["accounts", "activeDay", "activeWeek", "bytes", "copy", "devices", "errors", "paused", "signupsWeek", "storage"];
+const TOP_KEYS = ["accounts", "activeDay", "activeWeek", "bytes", "copy", "devices", "errors", "paused", "signupsWeek", "storage", "storageAlert"];
 const ROW_KEYS = ["account", "bytes", "changed", "created", "devices", "requests", "used"];
 
 class Storage {
@@ -291,6 +291,29 @@ function shape(stats) {
   assert(!finalStats.text.toLowerCase().includes(ADMIN.toLowerCase()), "stats kept the admin key");
   assert(!finalStats.text.includes("hours"), "stats returned the hour buckets");
   assert(!finalStats.text.includes(made.json.code), "stats kept the code");
+}
+
+{
+  const { storage, env } = harness();
+  const key = "r:" + "33".repeat(32);
+  const baseline = 128;
+  const gib = 1024 ** 3;
+  await storage.put(key, { bytes: baseline });
+  const first = await call(env, "GET", "/v1/admin/stats");
+  shape(first);
+  assert(first.json.storageAlert === null, "the first reading should not alert");
+
+  await storage.put(key, { bytes: baseline + gib - 1 });
+  const below = await call(env, "GET", "/v1/admin/stats");
+  assert(below.json.storageAlert === null, "growth below one GiB should not alert");
+
+  await storage.put(key, { bytes: baseline + gib });
+  const grown = await call(env, "GET", "/v1/admin/stats");
+  shape(grown);
+  const alert = grown.json.storageAlert;
+  assert(alert && Object.keys(alert).sort().join() === "at,bytes,grew,previous", "storage alert shape");
+  assert(alert.previous === baseline && alert.bytes === baseline + gib && alert.grew === gib, JSON.stringify(alert));
+  assert(Number.isInteger(alert.at) && alert.at > 0, "storage alert time");
 }
 
 {

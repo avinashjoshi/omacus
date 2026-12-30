@@ -2,7 +2,7 @@
 // above the home indicator, and a tap outside it closes it without editing.
 // Layout checks run in Chrome when it is installed. Anything that needs the
 // running editor (the embed class, a tap on the sheet) waits for the built
-// wasm package, which CI does not produce.
+// wasm package.
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -10,6 +10,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { placeRowMenu, swallowDrawerTap } from "../site/app/layer.js";
+import { shellStatus } from "./e2e/shell-status.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const site = join(root, "site");
@@ -398,9 +399,12 @@ console.log("static checks ok");
 
 const chrome = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => existsSync(p));
 if (!chrome || process.env.OMACUS_SKIP_BROWSER === "1") {
+  if (process.env.CI) throw new Error("Mobile editor checks require Chrome in CI");
   console.log("browser checks skipped (no Chrome)");
   process.exit(0);
 }
+const pkg = existsSync(join(site, "app/pkg/omacus_web.js"));
+if (!pkg && process.env.CI) throw new Error("Build the web app with .github/scripts/build-web.sh --into site before running editor checks");
 
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -841,7 +845,6 @@ await waitFor(`innerWidth >= 1200 && matchMedia("(min-width: 761px)").matches`);
 
 if (shots) await shot(join(shots, "desktop.png"));
 
-const pkg = existsSync(join(site, "app/pkg/omacus_web.js"));
 if (pkg) {
   // app.js imports the wasm package, so the module (and Settings) only runs when it exists.
   await waitFor(`document.documentElement.dataset.appTheme`);
@@ -1635,7 +1638,7 @@ if (failures.length) {
   console.error(failures.map((f) => "  - " + f).join("\n"));
   process.exit(1);
 }
-console.log("browser checks ok");
+console.log(pkg ? "browser and editor checks ok" : "browser checks ok");
 
 async function resetStore() {
   await navigate(`http://127.0.0.1:${port}/404.html`);
@@ -1668,15 +1671,7 @@ async function waitForAppCache() {
   let last = "";
   while (Date.now() - start < 40000) {
     try {
-      last = await evalJson(`(async () => {
-        const keys = await caches.keys();
-        const name = keys.find((key) => key.startsWith("omacus-app-"));
-        if (!name) return "no-cache";
-        const urls = (await (await caches.open(name)).keys()).map((k) => new URL(k.url).pathname);
-        const need = ["/app/", "/app/app.js", "/app/pkg/omacus_web_bg.wasm"];
-        const missing = need.filter((path) => !urls.includes(path));
-        return missing.length ? "missing " + missing.join(",") : "ready";
-      })()`);
+      last = await evalJson(`(${shellStatus})()`);
     } catch (e) {
       last = String(e);
     }
