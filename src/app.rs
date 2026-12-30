@@ -493,6 +493,7 @@ pub struct OmacusApp {
     side_scope: SidePass,
     page_find: crate::page_find::PageFind,
     side_query: String,
+    side_scroll: SideScroll,
     side_trash_open: bool,
     /// A page or folder waiting for a delete confirmation. Escape cancels.
     pending_delete: Option<PendingDelete>,
@@ -762,6 +763,7 @@ impl OmacusApp {
             side_scope: SidePass::All,
             page_find: crate::page_find::PageFind::default(),
             side_query: String::new(),
+            side_scroll: SideScroll::default(),
             side_trash_open: false,
             pending_delete: None,
             move_page: None,
@@ -2908,6 +2910,7 @@ rental = rent + 50
         self.synced_at = Instant::now();
         let synced = self.store.sync();
         if synced.changed {
+            self.side_scroll.synced = true;
             self.hover.invalidate();
         }
         if synced.active_changed {
@@ -3161,6 +3164,7 @@ rental = rent + 50
                 self.sync_job = None;
                 self.sync.resume(session);
                 if let Some(present) = self.sync.take_present() {
+                    self.side_scroll.synced = true;
                     for sheet in &self.store.sheets {
                         if let Some(base) = self.sync_base.get(&sheet.id)
                             && !sheet.locked()
@@ -3185,8 +3189,12 @@ rental = rent + 50
                     self.refresh_trash(true);
                     self.shared_noted.clear();
                     self.evaluate();
-                } else if self.store.sync().answers_changed {
-                    self.evaluate();
+                } else {
+                    let synced = self.store.sync();
+                    self.side_scroll.synced |= synced.changed;
+                    if synced.answers_changed {
+                        self.evaluate();
+                    }
                 }
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -3797,11 +3805,46 @@ rental = rent + 50
         } else {
             vec![SidePass::All]
         };
-        egui::ScrollArea::vertical()
+        let query = self.side_query.trim().to_lowercase();
+        let list_id = id.with(("sidebar-rows", self.side_scope, &query));
+        let mut sections = Vec::new();
+        for pass in passes {
+            let mut rows = Vec::new();
+            for (index, entry) in entries.iter().enumerate() {
+                if !pass.includes(grouped, vault_rows.contains(&index)) {
+                    continue;
+                }
+                let (row_id, label) = match &entry.kind {
+                    SideKind::Page { id } => {
+                        let Some(heading) = headings.get(id) else {
+                            continue;
+                        };
+                        (list_id.with((pass, "page", id)), heading)
+                    }
+                    SideKind::Folder { id, name, .. } if pass != SidePass::Here => {
+                        (list_id.with((pass, "folder", id)), name)
+                    }
+                    SideKind::Folder { .. } => continue,
+                };
+                if query.is_empty() || label.to_lowercase().contains(&query) {
+                    rows.push((row_id, entry));
+                }
+            }
+            sections.push((pass, rows));
+        }
+        let mut area = egui::ScrollArea::vertical();
+        let row_ids = sections
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(id, _)| *id));
+        if let Some(offset) = self.side_scroll.take_adjustment(row_ids) {
+            area = area.vertical_scroll_offset(offset);
+        }
+        let mut position = 0;
+        let output = area
             .auto_shrink([false, false])
             .max_height((ui.available_height() - 38.0 - theme::token::HIT - 8.0).max(0.0))
             .show(ui, |ui| {
-                for pass in passes {
+                for (pass, rows) in sections {
                     if grouped && self.side_scope == SidePass::All {
                         if pass == SidePass::Here {
                             ui.add_space(10.0);
@@ -3814,33 +3857,14 @@ rental = rent + 50
                         section_label(ui, &theme, &label);
                         ui.add_space(4.0);
                     }
-                    let mut shown = 0usize;
-                    for (index, entry) in entries.iter().enumerate() {
-                        let page_in = match &entry.kind {
-                            SideKind::Page { id } => self.sync.in_set(id),
-                            SideKind::Folder { .. } => false,
-                        };
-                        let keep = match pass {
-                            SidePass::All => true,
-                            SidePass::Vault => vault_rows.contains(&index),
-                            SidePass::Here => {
-                                matches!(entry.kind, SideKind::Page { .. }) && !page_in
-                            }
-                        };
-                        let matches_query = self.side_query.trim().is_empty()
-                            || match &entry.kind {
-                                SideKind::Page { id } => headings.get(id).is_some_and(|name| {
-                                    name.to_lowercase()
-                                        .contains(&self.side_query.trim().to_lowercase())
-                                }),
-                                SideKind::Folder { name, .. } => name
-                                    .to_lowercase()
-                                    .contains(&self.side_query.trim().to_lowercase()),
-                            };
-                        if !keep || !matches_query {
-                            continue;
+                    let shown = rows.len();
+                    for (row_id, entry) in rows {
+                        let top = ui.next_widget_position().y;
+                        if top < ui.clip_rect().bottom() && top + SIDEBAR_ROW > ui.clip_rect().top()
+                        {
+                            self.side_scroll.visible.insert(row_id, position);
                         }
-                        shown += 1;
+                        position += 1;
                         let indent = if pass == SidePass::Here {
                             0.0
                         } else {
@@ -3856,6 +3880,7 @@ rental = rent + 50
                                     ui,
                                     &theme,
                                     RowLook {
+                                        id: row_id,
                                         heading: name,
                                         selected: false,
                                         accent: false,
@@ -3930,11 +3955,12 @@ rental = rent + 50
                                 let active = i == self.store.active && viewing.is_none();
                                 let (first, last) = self.store.at_sibling_edge(i);
                                 let page_menu = self.page_menu(i);
-                                let in_set = self.sync.grouped().then_some(page_in);
+                                let in_set = grouped.then_some(pass == SidePass::Vault);
                                 let resp = sidebar_row(
                                     ui,
                                     &theme,
                                     RowLook {
+                                        id: row_id,
                                         heading,
                                         selected: active,
                                         accent: true,
@@ -3952,7 +3978,7 @@ rental = rent + 50
                                 let dots = sidebar_dots(
                                     ui,
                                     &resp.rect,
-                                    ui.scope_id().with(("sheet-dots", i)),
+                                    ui.scope_id().with(("sheet-dots", id)),
                                 );
                                 let menu = egui::Popup::menu(&dots);
                                 let open = menu.is_open();
@@ -4017,6 +4043,7 @@ rental = rent + 50
                         ui,
                         &theme,
                         RowLook {
+                            id: ui.scope_id().with("device-waiting"),
                             heading: "Device waiting",
                             selected: false,
                             accent: false,
@@ -4068,6 +4095,7 @@ rental = rent + 50
                             ui,
                             &theme,
                             RowLook {
+                                id: ui.scope_id().with(("trash-row", &item.id)),
                                 heading: &heading,
                                 selected,
                                 accent: false,
@@ -4124,6 +4152,7 @@ rental = rent + 50
                 }
             });
 
+        self.side_scroll.offset = output.state.unclamped_offset().y;
         if let Some(id) = expand_id {
             let due = match &self.drag_expand {
                 Some((hover, at)) if hover == &id => at.elapsed() >= Duration::from_millis(450),
@@ -6557,6 +6586,7 @@ impl eframe::App for OmacusApp {
                 top: 8,
                 bottom: 14,
             });
+            self.side_scroll = SideScroll::default();
             egui::Panel::left("sheets-rail")
                 .resizable(false)
                 .exact_size(SIDEBAR_RAIL)
@@ -7403,7 +7433,32 @@ fn icon_slot(row: Rect, slot: usize) -> Rect {
     Rect::from_center_size(pos2(x, row.center().y), Vec2::splat(ICON_BOX))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
+struct SideScroll {
+    synced: bool,
+    offset: f32,
+    visible: HashMap<egui::Id, isize>,
+}
+
+impl SideScroll {
+    fn take_adjustment(&mut self, rows: impl Iterator<Item = egui::Id>) -> Option<f32> {
+        let mut shifts = Vec::new();
+        if self.synced && self.offset > 0.0 {
+            for (index, id) in rows.enumerate() {
+                if let Some(old) = self.visible.get(&id) {
+                    shifts.push(index as isize - old);
+                }
+            }
+        }
+        self.synced = false;
+        self.visible.clear();
+        shifts.sort_unstable();
+        let shift = *shifts.get(shifts.len() / 2)?;
+        (shift != 0).then(|| (self.offset + shift as f32 * SIDEBAR_ROW).max(0.0))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum SidePass {
     All,
     Vault,
@@ -8065,6 +8120,7 @@ enum TrashChoice {
 }
 
 struct RowLook<'a> {
+    id: egui::Id,
     heading: &'a str,
     selected: bool,
     accent: bool,
@@ -8084,7 +8140,8 @@ fn sidebar_row(ui: &mut egui::Ui, theme: &Theme, look: RowLook<'_>) -> egui::Res
     } else {
         Sense::click()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), SIDEBAR_ROW), sense);
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), SIDEBAR_ROW));
+    let resp = ui.interact(rect, look.id, sense);
     let painter = ui.painter();
     if look.selected {
         painter.rect_filled(rect, design::radius_row(), theme.selection);
