@@ -5,7 +5,7 @@
 
 import init, {
   Calc, shareEncode, shareDecode, layoutAnswers, realignMap, pageMarks, previewBlocks, variables, wordKind,
-  bindingAt, renameVariable, definitionChange, pageRefAt, rewriteVarRefs, renameBlurb, propagateRename, propagateHandle,
+  bindingAt, renameVariable, definitionChange, pageRefAt, referencedHandles, rewriteVarRefs, renameBlurb, propagateRename, propagateHandle,
   lockCreate, lockWrap, lockSeal, lockOpen, lockUnwrap, lockOpenPassword, lockIs,
   docMigrate, docSnapshot, docApply, docMergeDisk, docConflicts, docPick, docRemove, docSetFolders, docUnion,
   docNoteState, docNoteSeen, docState,
@@ -1713,6 +1713,7 @@ async function choosePick(theirs) {
     if (plains.has(page)) plains.set(page, snapshot);
     if (!isLock(state.texts.get(page) ?? "")) state.texts.set(page, snapshot);
   }
+  if (state.active !== page) refreshLinkedAnswers();
   const encoded = bytesToB64(docBytes);
   docSaved = encoded;
   await store.set("library-doc", encoded);
@@ -1893,7 +1894,7 @@ function applyEdits(edits, blurb, cursor) {
     applyingRename = false;
   } else {
     toast(blurb || "Updated", { label: "Undo", run: restoreCrossUndo });
-    evaluate();
+    refreshAnswers();
   }
 }
 
@@ -1910,7 +1911,7 @@ function restoreCrossUndo() {
   for (const other of undo.others) writePageEdit(other);
   saveIndex();
   renderSidebar();
-  evaluate();
+  refreshAnswers();
 }
 
 function noteCrossUndo(update) {
@@ -2010,6 +2011,7 @@ function onStoreWrite(key, value) {
   if (mine === "shared" || state.order.includes(mine)) state.active = mine;
   renderSidebar();
   if (!typing && currentText() !== before) showSheet();
+  else if (key === "index" || key === TRASH_KEY || key.startsWith("page:")) refreshLinkedAnswers();
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
@@ -2167,6 +2169,7 @@ function showSheet() {
   if (leaving) rememberOpenEditor();
   else if (shownId !== null) editorStates.set(shownId, view.state);
   shownId = state.active;
+  latest = null;
   results = [];
   resultsText = "";
   resultsExact = false;
@@ -2190,7 +2193,7 @@ function showSheet() {
   syncRenameButton();
   el.shared.hidden = EMBED || state.active !== "shared";
   showInstall();
-  evaluate();
+  refreshAnswers();
   renderSidebar();
   syncEmpty();
 }
@@ -2715,7 +2718,10 @@ function renderPreview(host, blocks) {
 function refreshPagePreview() {
   if (!pagePreviewOpen || !el.pagePreviewBody || !engineReady) return;
   const text = view.state.doc.toString();
-  const answers = view.state.field(sheetField).answers;
+  const answers = view.state.field(sheetField).answers.map(answer => answer?.stale ? null : answer);
+  for (const action of ["print-preview", "export-preview"]) {
+    $(`[data-action="${action}"]`).disabled = !resultsExact;
+  }
   let blocks = [];
   try {
     blocks = JSON.parse(previewBlocks(text, JSON.stringify(answers)));
@@ -2728,6 +2734,7 @@ function refreshPagePreview() {
 function printPagePreview() {
   if (refuseConcealed()) return;
   if (!pagePreviewOpen) openPagePreview();
+  if (!resultsExact) return;
   // The browser picks the folder and whether to replace a file. The title is
   // the page name, so Save as PDF suggests that instead of "Omacus".
   const previous = document.title;
@@ -2777,14 +2784,13 @@ class Answer extends WidgetType {
   }
   toDOM() {
     const span = document.createElement("span");
-    // Stale: from before an edit above it, until its new answer arrives.
     span.className = this.r.stale ? "res stale" : "res";
-    span.title = "Click to copy";
+    if (!this.r.stale) span.title = "Click to copy";
     const swatch = swatchOr(this.r.color);
     if (swatch) span.append(swatch);
     span.append(answerLabel(this.r.display));
     span.addEventListener("mousedown", (e) => e.preventDefault());
-    span.addEventListener("click", () => copyAnswer(span, this.r.display));
+    if (!this.r.stale) span.addEventListener("click", () => copyAnswer(span, this.r.display));
     return span;
   }
   ignoreEvent() {
@@ -3707,7 +3713,7 @@ function startWorker() {
     // A worker that can't start (an old browser without module workers): calculate here.
     worker?.terminate();
     worker = null;
-    for (const c of copies.values()) c.resolve(pageLayout(c.text));
+    for (const c of copies.values()) c.resolve(pageLayout(c));
     copies.clear();
     evaluate();
   };
@@ -3726,8 +3732,9 @@ function startWorker() {
 function onWorker(m) {
   heardAt = performance.now();
   if (m.type === "sheet") {
-    if (m.done) answered = Math.max(answered, m.seq);
-    if (m.sheet === (state.active ?? "")) show(m.results, m.text, m.done);
+    if (evaluationQueued || m.seq !== latest?.seq || m.seq <= answered || m.sheet !== (state.active ?? "")) return;
+    if (m.done) answered = m.seq;
+    show(m.results, m.text, m.done);
   } else if (m.type === "copy") {
     copies.get(m.seq)?.resolve(m.results);
     copies.delete(m.seq);
@@ -3754,19 +3761,61 @@ function show(answers, text, done) {
   if (pagePreviewOpen) refreshPagePreview();
 }
 
+function calculation(text) {
+  return { sheet: state.active ?? "", handle: currentHandle(), text, pages: text.includes("@") ? pageCatalog() : null };
+}
+
+function linksChanged({ pages, handle, text }) {
+  if (!pages) return false;
+  if (handle !== currentHandle()) return true;
+  const next = pageCatalog();
+  const same = (a, b) => a.length === b.length && a.every((page, i) =>
+    page.id === b[i].id && page.handle === b[i].handle && page.text === b[i].text &&
+    page.locked === b[i].locked && page.deleted === b[i].deleted);
+  if (same(pages, next)) return false;
+  const sources = new Map();
+  for (const page of pages) {
+    if (page.locked || page.deleted) continue;
+    const key = page.handle.toLowerCase();
+    if (!sources.has(key)) sources.set(key, []);
+    sources.get(key).push(page.text);
+  }
+  const needed = new Set(referencedHandles(text));
+  for (const key of needed) {
+    for (const source of sources.get(key) || []) {
+      if (source.includes("@")) for (const link of referencedHandles(source)) needed.add(link);
+    }
+  }
+  const linked = page => needed.has(page.handle.toLowerCase());
+  return !same(pages.filter(linked), next.filter(linked));
+}
+
+function refreshLinkedAnswers() {
+  if (latest?.sheet === (state.active ?? "") && linksChanged(latest)) refreshAnswers();
+}
+
+function refreshAnswers() {
+  const shown = view.state.field(sheetField).answers;
+  if (shown.some(r => r && !r.stale)) {
+    view.dispatch({ effects: setResults.of(shown.map(r => r && { ...r, stale: true })) });
+  }
+  evaluate();
+}
+
 let evaluationQueued = false;
 function evaluate() {
+  resultsExact = false;
+  if (pagePreviewOpen) refreshPagePreview();
   if (evaluationQueued) return;
   evaluationQueued = true;
   const run = () => {
     evaluationQueued = false;
     const text = view.state.doc.toString();
-    const sheet = state.active ?? "";
+    latest = { seq: ++seq, ...calculation(text) };
     if (worker) {
-      latest = { seq: ++seq, sheet, handle: currentHandle(), text, pages: text.includes("@") ? pageCatalog() : null };
       worker.postMessage({ type: "sheet", ...latest });
     } else if (calc) {
-      show(JSON.parse(pageLayout(text)), text, true);
+      show(JSON.parse(pageLayout(latest)), text, true);
     }
   };
   if (worker) queueMicrotask(run);
@@ -3778,18 +3827,23 @@ function evaluate() {
 function laidOut(text, markdown) {
   const lay = (json) => layoutAnswers(text, json, markdown);
   if (resultsExact && resultsText === text) return Promise.resolve(lay(JSON.stringify(results)));
-  if (!worker) return Promise.resolve(lay(pageLayout(text)));
+  const job = calculation(text);
+  if (!worker) return Promise.resolve(lay(pageLayout(job)));
   const id = ++seq;
-  const handle = currentHandle();
-  const pages = text.includes("@") ? pageCatalog() : null;
-  worker.postMessage({ type: "copy", seq: id, sheet: state.active ?? "", handle, text, pages });
-  return new Promise((resolve) => copies.set(id, { sheet: state.active ?? "", handle, text, pages, resolve })).then(lay);
+  const rates = ratesJson;
+  worker.postMessage({ type: "copy", seq: id, ...job });
+  return new Promise(resolve => copies.set(id, { ...job, resolve })).then(json => {
+    if (job.sheet === (state.active ?? "") && text === editingText() && (rates !== ratesJson || linksChanged(job))) {
+      return laidOut(text, markdown);
+    }
+    return lay(json);
+  });
 }
 
 // Without a worker: the answers worked out here.
-function pageLayout(text) {
-  if (!text.includes("@")) return calc.evaluateSheet(state.active ?? "", text);
-  return calc.evaluateSheetWith(state.active ?? "", currentHandle(), text, JSON.stringify(pageCatalog()));
+function pageLayout({ sheet, handle, text, pages }) {
+  if (!pages) return calc.evaluateSheet(sheet, text);
+  return calc.evaluateSheetWith(sheet, handle, text, JSON.stringify(pages));
 }
 
 function definedVars(text) {
@@ -3997,9 +4051,11 @@ addEventListener("hashchange", openShared);
 
 // Rates for both engines: the page's (for copies without a worker) and the worker's.
 function setRates(json) {
+  if (ratesJson === json) return true;
   if (!calc.setRates(json)) return false;
   ratesJson = json;
   worker?.postMessage({ type: "rates", rates: json });
+  if (latest) refreshAnswers();
   return true;
 }
 
@@ -4021,7 +4077,6 @@ async function loadRates() {
   const age = Number.isFinite(cached?.at) ? Date.now() - cached.at : Infinity;
   if (have && age < RATES_MAX_AGE) {
     setRatesNote("fresh");
-    evaluate();
     return;
   }
   try {
@@ -4031,7 +4086,6 @@ async function loadRates() {
     if (!rates || !setRates(JSON.stringify(rates))) throw new Error("no rates");
     store.set("rates", JSON.stringify({ at: Date.now(), rates }));
     setRatesNote("fresh");
-    evaluate();
   } catch {
     // A refresh was due and failed. Cached rates, when we have them, stay in use.
     setRatesNote("stale");
@@ -6117,6 +6171,7 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds, removed) 
     // shows the open page as it was, and the next key pressed would save that
     // older text over the merged page. Show the merged page first.
     patchOpenEditor();
+    refreshLinkedAnswers();
     if (doc && doc.length) {
       docBytes = doc;
       const encoded = bytesToB64(doc);
@@ -6160,6 +6215,7 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds, removed) 
     syncOrder();
     if (state.active !== "shared" && !state.order.includes(state.active)) state.active = state.order[0] ?? state.active;
     saveIndex();
+    refreshLinkedAnswers();
     await storeDrained();
     renderSidebar();
     const activeAfter = state.active && state.active !== "shared" ? (state.texts.get(state.active) ?? "") : null;

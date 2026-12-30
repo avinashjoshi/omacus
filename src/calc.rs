@@ -28,6 +28,7 @@ struct Job {
 
 /// Answers for a sheet's text: all of them, or (`complete` false) the first lines'.
 pub struct Done {
+    id: u64,
     pub sheet: String,
     pub text: String,
     pub results: Vec<LineResult>,
@@ -78,6 +79,7 @@ impl Calculator {
                         }
                         let complete = results.is_some();
                         let done = Done {
+                            id: job.id,
                             sheet: job.sheet.clone(),
                             text: job.text.clone(),
                             results: results.unwrap_or_else(|| sheet.done().to_vec()),
@@ -123,7 +125,10 @@ impl Calculator {
 
     /// The newest answers that have arrived, if any.
     pub fn take(&self) -> Option<Done> {
-        self.done.try_iter().last()
+        self.done
+            .try_iter()
+            .last()
+            .filter(|done| done.id == self.latest.load(Ordering::Relaxed))
     }
 }
 
@@ -146,6 +151,26 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30), "no answers");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_queued_reply_cannot_answer_a_newer_request_for_the_same_text() {
+        let (sent, received) = channel();
+        let (resume, paused) = channel();
+        let calc = Calculator::new(engine(), move || {
+            let _ = sent.send(());
+            let _ = paused.recv();
+        });
+        let text = "@basis.amount * 3";
+        let request = |source| {
+            calc.request_with("plan", "plan", text, &[Page::new("basis", "Basis", source)]);
+        };
+        request("amount = 2");
+        received.recv_timeout(Duration::from_secs(30)).unwrap();
+        request("amount = 7");
+        assert!(calc.take().is_none());
+        resume.send(()).unwrap();
+        assert_eq!(wait(&calc).results[0].display, "21");
     }
 
     #[test]

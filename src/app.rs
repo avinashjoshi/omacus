@@ -429,10 +429,25 @@ fn find_sheets(titles: &[String], texts: &[&str], query: &str) -> Vec<usize> {
 /// what to say when it's done, and whether the window has kept focus since (a copy
 /// that lands after you've switched away could replace what you copied there).
 struct PendingCopy {
+    sheet: String,
     text: String,
     format: fn(&str, &[LineResult]) -> String,
     done: &'static str,
     focused: bool,
+}
+
+fn answer_to_copy(
+    results: &[LineResult],
+    complete: bool,
+    line: Option<usize>,
+) -> Option<(usize, &str)> {
+    let line = match line {
+        Some(line) => line,
+        None if complete => results.iter().rposition(|r| !r.display.is_empty())?,
+        None => return None,
+    };
+    let result = results.get(line)?;
+    (!result.stale && !result.display.is_empty()).then_some((line, &result.display))
 }
 
 pub struct OmacusApp {
@@ -934,16 +949,35 @@ rental = rent + 50
 
     /// Ask for fresh answers; they arrive in `take_answers`.
     fn evaluate(&mut self) {
+        for result in &mut self.results {
+            result.stale = true;
+        }
+        self.evaluate_edit();
+    }
+
+    fn evaluate_edit(&mut self) {
+        self.results_exact = false;
         self.hover.invalidate();
         self.refresh_trash(false);
-        let pages = self.page_catalog(false);
+        let pages = if self.store.current().text.contains('@') {
+            self.page_catalog(false)
+        } else {
+            Vec::new()
+        };
         let sheet = self.store.current();
         self.calc
             .request_with(&sheet.id, &sheet.handle, &sheet.text, &pages);
+        if self
+            .copy
+            .as_ref()
+            .is_some_and(|copy| copy.sheet == sheet.id && copy.text == sheet.text)
+        {
+            self.copier
+                .request_with(&sheet.id, &sheet.handle, &sheet.text, &pages);
+        }
         if self.results_text != sheet.text {
             self.results = engine::realign(&self.results_text, &self.results, &sheet.text);
             self.results_text = sheet.text.clone();
-            self.results_exact = false;
         }
         let vars = engine::defined_variables(&sheet.text);
         if self.vars != vars {
@@ -974,6 +1008,7 @@ rental = rent + 50
         let pages = self.page_catalog(false);
         self.copier.request_with(&id, &handle, &text, &pages);
         self.copy = Some(PendingCopy {
+            sheet: id,
             text,
             format,
             done,
@@ -987,7 +1022,10 @@ rental = rent + 50
         let Some(done) = self.copier.take().filter(|d| d.complete) else {
             return;
         };
-        let Some(copy) = self.copy.take_if(|c| c.text == done.text) else {
+        let Some(copy) = self
+            .copy
+            .take_if(|c| c.sheet == done.sheet && c.text == done.text)
+        else {
             return;
         };
         if copy.focused {
@@ -1450,8 +1488,6 @@ rental = rent + 50
         let repaint = ctx.clone();
         self.updates.check_if_due(move || repaint.request_repaint());
 
-        self.take_copy(ctx);
-
         // Share links from the command line, macOS, or a paste.
         for text in crate::links::take() {
             let new = self.store.open(&text);
@@ -1471,6 +1507,7 @@ rental = rent + 50
             self.evaluate();
         }
         self.sync_with_other_windows(ctx);
+        self.take_copy(ctx);
         if self.store.has_unsaved() {
             let since = *self.dirty_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= SAVE_DELAY {
@@ -1817,16 +1854,11 @@ rental = rent + 50
             self.touched();
         }
         if copy_last
-            && let Some((idx, r)) = self
-                .results
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, r)| !r.display.is_empty())
+            && let Some((idx, display)) = answer_to_copy(&self.results, self.results_exact, None)
         {
-            ctx.copy_text(r.display.clone());
+            ctx.copy_text(display.to_string());
             self.copied = Some((idx, Instant::now()));
-            self.toast = Some(Toast::info(format!("Copied {}", r.display)));
+            self.toast = Some(Toast::info(format!("Copied {display}")));
         }
     }
 
@@ -1996,7 +2028,7 @@ rental = rent + 50
                 });
             }
         }
-        self.evaluate();
+        self.evaluate_edit();
         self.touched();
     }
 
@@ -2841,6 +2873,8 @@ rental = rent + 50
         if synced.active_changed {
             self.popup = None;
             self.pending_cursor = Some(self.store.current().cursor);
+        }
+        if synced.answers_changed {
             self.evaluate();
         }
         ctx.request_repaint_after(EVERY);
@@ -3004,6 +3038,7 @@ rental = rent + 50
                     }
                 })
                 .collect();
+            let mut changed_pages = Vec::new();
             for (id, text, locked) in edits {
                 let have = self.sync.page_text(&id).map(str::to_string);
                 let base = self.sync_base.get(&id).cloned();
@@ -3024,9 +3059,11 @@ rental = rent + 50
                 };
                 match shown {
                     Some(shown) => {
-                        if let Some(cursor) = self.store.show_synced(&id, &shown) {
-                            self.pending_cursor = Some(cursor);
-                            self.evaluate();
+                        if !locked && shown != text {
+                            if let Some(cursor) = self.store.show_synced(&id, &shown) {
+                                self.pending_cursor = Some(cursor);
+                            }
+                            changed_pages.push(id.clone());
                         }
                         self.sync_base.insert(id, shown);
                     }
@@ -3034,6 +3071,9 @@ rental = rent + 50
                         self.sync_base.insert(id, text);
                     }
                 }
+            }
+            if self.store.affects_answers(&changed_pages) {
+                self.evaluate();
             }
         }
         let structural = self.store.structural_state(&self.settings.shared_prefs());
@@ -3105,7 +3145,7 @@ rental = rent + 50
                     self.refresh_trash(true);
                     self.shared_noted.clear();
                     self.evaluate();
-                } else if self.store.sync().active_changed {
+                } else if self.store.sync().answers_changed {
                     self.evaluate();
                 }
             }
@@ -4427,7 +4467,7 @@ rental = rent + 50
         if changed {
             self.store.current().mark_dirty();
             self.edited_at = Instant::now();
-            self.evaluate();
+            self.evaluate_edit();
             self.touched();
             let after_edit = self.store.current().text.clone();
             self.note_definition_edit(&before_edit, &after_edit);
@@ -4639,7 +4679,6 @@ rental = rent + 50
             result.display.clone()
         };
 
-        // Stale: from before an edit above it, until its new answer arrives.
         let color = if copied || result.stale {
             theme.dim
         } else {
@@ -4662,19 +4701,19 @@ rental = rent + 50
         };
         let rect = Rect::from_min_size(pos2(content_left, y), vec2(size.x + extra, h))
             .expand2(vec2(6.0, 1.0));
-        let response = ui.interact(rect, ui.scope_id().with(("result", line)), Sense::click());
-
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(4), theme.hover);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            let display = result.display.clone();
-            ui.ctx().copy_text(display.clone());
-            self.copied = Some((line, Instant::now()));
-            self.toast = Some(Toast::info(format!("Copied {display}")));
-            ui.ctx().request_repaint_after(COPIED_FOR);
+        if let Some((_, display)) = answer_to_copy(&self.results, self.results_exact, Some(line)) {
+            let response = ui.interact(rect, ui.scope_id().with(("result", line)), Sense::click());
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(4), theme.hover);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                ui.ctx().copy_text(display.to_string());
+                self.copied = Some((line, Instant::now()));
+                self.toast = Some(Toast::info(format!("Copied {display}")));
+                ui.ctx().request_repaint_after(COPIED_FOR);
+            }
         }
         if let Some([r, g, b]) = swatch {
             let side = font.size * 0.8;
@@ -5652,7 +5691,8 @@ rental = rent + 50
         };
         let title = crate::sheets::heading_of(&text);
         let column = !self.settings.hide_answers;
-        if let Some(action) = preview::show(ui, &theme, &text, &results, column) {
+        let ready = self.preview.is_some() || self.results_exact;
+        if let Some(action) = preview::show(ui, &theme, &text, &results, column, ready) {
             match action {
                 preview::Action::Close => {
                     self.page_preview = false;
@@ -5974,14 +6014,9 @@ rental = rent + 50
         if keep || other {
             let page = conflict.page_id.clone();
             let line = conflict.line_id.clone();
-            let active = self
-                .store
-                .sheets
-                .get(self.store.active)
-                .map(|s| s.id.clone());
             if self.store.pick_line(&page, &line, other && !keep) {
                 self.save();
-                if active.as_deref() == Some(page.as_str()) {
+                if self.store.affects_answers(&[page]) {
                     self.evaluate();
                 }
             }
@@ -7999,6 +8034,21 @@ fn line_at(text: &str, cursor: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dimmed_row_and_a_partial_last_answer_cannot_be_copied() {
+        use super::answer_to_copy;
+        let engine = omacus_engine::Engine::new(Default::default());
+        let old = "1 + 1\namount = 2\namount * 3";
+        let new = "1 + 1\namount = 21\namount * 3";
+        let pending = omacus_engine::realign(old, &engine.eval_document(old), new);
+        assert_eq!(answer_to_copy(&pending, false, Some(0)), Some((0, "2")));
+        assert_eq!(answer_to_copy(&pending, false, Some(2)), None);
+        assert_eq!(answer_to_copy(&pending, false, None), None);
+        let fresh = engine.eval_document(new);
+        assert_eq!(answer_to_copy(&fresh[..2], false, None), None);
+        assert_eq!(answer_to_copy(&fresh, true, None), Some((2, "63")));
+    }
+
     #[test]
     fn find_page_shortcut_owns_repeats_without_reopening() {
         assert_eq!(

@@ -152,6 +152,13 @@ impl Cache {
     }
 }
 
+pub fn referenced_handles(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split('\n')
+        .filter(|line| line.contains('@'))
+        .flat_map(|line| page_refs(&crate::normalize_typing(line)))
+        .map(|link| link.handle)
+}
+
 fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
     let mut by_handle: HashMap<_, Vec<_>> = HashMap::new();
     for (i, page) in pages.iter().enumerate() {
@@ -163,15 +170,13 @@ fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
     let mut needed = vec![false; pages.len()];
     let mut pending = vec![text];
     while let Some(text) = pending.pop() {
-        for line in text.split('\n').filter(|line| line.contains('@')) {
-            for link in page_refs(&crate::normalize_typing(line)) {
-                if let Some(indices) = by_handle.remove(&link.handle) {
-                    for i in indices {
-                        needed[i] = true;
-                        let page = &pages[i];
-                        if !page.locked && !page.deleted {
-                            pending.push(&page.text);
-                        }
+        for handle in referenced_handles(text) {
+            if let Some(indices) = by_handle.remove(&handle) {
+                for i in indices {
+                    needed[i] = true;
+                    let page = &pages[i];
+                    if !page.locked && !page.deleted {
+                        pending.push(&page.text);
                     }
                 }
             }
