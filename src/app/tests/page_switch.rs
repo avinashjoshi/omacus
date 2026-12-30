@@ -1,4 +1,4 @@
-use super::super::OmacusApp;
+use super::super::{OmacusApp, SheetAction};
 use super::{Event, ImeEvent, Key, Modifiers as Mods, press, release, vec2};
 use Key::*;
 use eframe::{App, CreationContext, Frame, egui};
@@ -197,5 +197,98 @@ fn failed_switcher_confirmation_does_not_edit_the_page() {
         assert!(app.switcher.is_some());
         assert_eq!(app.store.sheets[0].text, "# Park\n6");
         assert_eq!(app.store.sheets[1].text, "# Café\n3 + 5");
+    });
+}
+
+fn open_park_dialog(app: &mut OmacusApp, action: SheetAction) {
+    app.apply(SheetAction::Select(1));
+    assert_eq!(app.store.current().id, "cafe");
+    assert_eq!(app.store.sheets[0].id, "park");
+    app.apply(action);
+    frame(app, []);
+    if app.handle_edit.is_some() {
+        frame(app, [text("garden")]);
+    }
+}
+
+fn confirm_dialog(app: &mut OmacusApp) {
+    frame(app, [press(Enter, Mods::NONE, false), release(Enter)]);
+}
+
+const REORDER: &str = r#"{"sidebar":[{"type":"page","id":"cafe"},{"type":"page","id":"park"}]}"#;
+const TRASH_PARK: &str = r#"{"trash":[{"id":"park"}]}"#;
+
+#[test]
+fn delete_dialog_follows_the_page_after_sync() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Delete(0));
+        app.store.apply_shared(REORDER);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+        confirm_dialog(app);
+        assert_eq!(app.store.sheets.len(), 1);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+    });
+}
+
+#[test]
+fn handle_dialog_follows_the_page_after_sync() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Handle(0));
+        let cafe = app.store.current().handle.clone();
+        app.store.apply_shared(REORDER);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+        confirm_dialog(app);
+        assert_eq!(app.store.sheets[0].handle, cafe);
+        assert_eq!(app.store.sheets[1].handle, "garden");
+    });
+}
+
+#[test]
+fn delete_dialog_ignores_confirmation_if_sync_removed_the_page() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Delete(0));
+        app.store.apply_shared(TRASH_PARK);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+        confirm_dialog(app);
+        assert!(app.pending_delete.is_none());
+        assert_eq!(app.store.sheets[0].id, "cafe");
+    });
+}
+
+#[test]
+fn handle_dialog_ignores_confirmation_if_sync_removed_the_page() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Handle(0));
+        let cafe = app.store.current().handle.clone();
+        app.store.apply_shared(TRASH_PARK);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+        confirm_dialog(app);
+        assert_eq!(app.store.sheets[0].handle, cafe);
+        assert!(app.handle_edit.is_none());
+        assert!(!app.handle_commit);
+    });
+}
+
+#[test]
+fn delete_dialog_closes_when_sync_removes_the_page_before_confirmation() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Delete(0));
+        app.store.apply_shared(TRASH_PARK);
+        frame(app, []);
+        assert!(app.pending_delete.is_none());
+        assert_eq!(app.store.current().id, "cafe");
+    });
+}
+
+#[test]
+fn page_dialogs_still_confirm_without_sync() {
+    run_in_profile(|app| {
+        open_park_dialog(app, SheetAction::Handle(0));
+        confirm_dialog(app);
+        assert_eq!(app.store.sheets[0].handle, "garden");
+        open_park_dialog(app, SheetAction::Delete(0));
+        confirm_dialog(app);
+        assert_eq!(app.store.sheets.len(), 1);
+        assert_eq!(app.store.sheets[0].id, "cafe");
     });
 }

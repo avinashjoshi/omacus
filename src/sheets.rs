@@ -1951,7 +1951,7 @@ impl Store {
         }
     }
 
-    fn idx(&self, id: &str) -> Option<usize> {
+    pub(crate) fn idx(&self, id: &str) -> Option<usize> {
         self.sheets.iter().position(|s| s.id == id)
     }
 

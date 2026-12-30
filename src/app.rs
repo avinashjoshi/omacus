@@ -158,7 +158,7 @@ struct CrossUndo {
 
 /// The Handle… field for the page's short name.
 struct HandleEdit {
-    index: usize,
+    id: String,
     buffer: String,
     error: Option<String>,
     focus: bool,
@@ -262,9 +262,8 @@ struct FolderRename {
     select_all: bool,
 }
 
-#[derive(Clone)]
 enum PendingDelete {
-    Page(usize),
+    Page(String),
     Folder(String),
 }
 
@@ -1093,8 +1092,8 @@ rental = rent + 50
                 }
             }
             SheetAction::Delete(i) => {
-                if i < self.store.sheets.len() {
-                    self.pending_delete = Some(PendingDelete::Page(i));
+                if let Some(sheet) = self.store.sheets.get(i) {
+                    self.pending_delete = Some(PendingDelete::Page(sheet.id.clone()));
                     self.switcher = None;
                     self.popup = None;
                 }
@@ -1199,10 +1198,10 @@ rental = rent + 50
                 return;
             }
             SheetAction::Handle(i) => {
-                if i < self.store.sheets.len() {
+                if let Some(sheet) = self.store.sheets.get(i) {
                     self.handle_edit = Some(HandleEdit {
-                        index: i,
-                        buffer: self.store.sheets[i].handle.clone(),
+                        id: sheet.id.clone(),
+                        buffer: sheet.handle.clone(),
                         error: None,
                         focus: true,
                     });
@@ -1937,11 +1936,11 @@ rental = rent + 50
 
     fn commit_delete(&mut self) {
         match self.pending_delete.take() {
-            Some(PendingDelete::Page(i)) => {
-                if i >= self.store.sheets.len() {
+            Some(PendingDelete::Page(id)) => {
+                let Some(i) = self.store.idx(&id) else {
+                    self.focus_editor = true;
                     return;
-                }
-                let id = self.store.sheets[i].id.clone();
+                };
                 let title = self.store.sheets[i].title();
                 self.store.delete(i);
                 self.sync.delete_page(&id);
@@ -5550,11 +5549,12 @@ rental = rent + 50
         let Some(edit) = &self.handle_edit else {
             return;
         };
-        let index = edit.index;
-        if index >= self.store.sheets.len() {
+        let Some(index) = self.store.idx(&edit.id) else {
             self.handle_edit = None;
+            self.handle_commit = false;
+            self.focus_editor = true;
             return;
-        }
+        };
         let theme = self.theme.clone();
         let mut buffer = edit.buffer.clone();
         let error = edit.error.clone();
@@ -5630,22 +5630,15 @@ rental = rent + 50
             self.handle_commit = false;
             self.focus_editor = true;
         } else if commit {
-            self.commit_handle(ctx);
+            self.commit_handle(ctx, &pages, index);
         }
     }
 
-    fn commit_handle(&mut self, ctx: &egui::Context) {
+    fn commit_handle(&mut self, ctx: &egui::Context, pages: &[engine::xref::Page], index: usize) {
         let Some(edit) = self.handle_edit.as_ref() else {
             return;
         };
-        let index = edit.index;
-        let buffer = edit.buffer.clone();
-        if index >= self.store.sheets.len() {
-            self.handle_edit = None;
-            return;
-        }
-        let pages = self.page_catalog(true);
-        match engine::xref::propagate_handle(&pages, index, &buffer) {
+        match engine::xref::propagate_handle(pages, index, &edit.buffer) {
             Ok(done) => {
                 self.apply_propagation(ctx, &done);
                 self.handle_edit = None;
@@ -5974,17 +5967,18 @@ rental = rent + 50
     }
 
     fn show_delete(&mut self, ctx: &egui::Context) {
-        let Some(pending) = self.pending_delete.clone() else {
+        let Some(pending) = &self.pending_delete else {
             return;
         };
-        let (title, detail) = match &pending {
-            PendingDelete::Page(i) => {
-                if *i >= self.store.sheets.len() {
+        let (title, detail) = match pending {
+            PendingDelete::Page(id) => {
+                let Some(i) = self.store.idx(id) else {
                     self.pending_delete = None;
+                    self.focus_editor = true;
                     return;
-                }
+                };
                 (
-                    self.store.sheets[*i].title(),
+                    self.store.sheets[i].title(),
                     "It's moved to Recently deleted, in the sidebar and the page switcher.",
                 )
             }
