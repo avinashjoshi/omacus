@@ -1525,7 +1525,7 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
         return Vec::new();
     }
     if n.saturating_mul(m) > 250_000 {
-        return greedy_match(a, b);
+        return sparse_matches(a, b).unwrap_or_else(|| indexed_matches(a, b));
     }
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -1537,15 +1537,25 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
             };
         }
     }
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut j = 0;
-    while i < n && j < m {
+    trace_matches(a, b, dp[0][0] as usize, |i, j, _| {
+        dp[i + 1][j] >= dp[i][j + 1]
+    })
+}
+
+fn trace_matches(
+    a: &[String],
+    b: &[String],
+    count: usize,
+    can_delete: impl Fn(usize, usize, usize) -> bool,
+) -> Vec<(usize, usize)> {
+    let mut out = Vec::with_capacity(count);
+    let (mut i, mut j) = (0, 0);
+    while out.len() < count {
         if a[i] == b[j] {
             out.push((i, j));
             i += 1;
             j += 1;
-        } else if dp[i + 1][j] >= dp[i][j + 1] {
+        } else if can_delete(i, j, count - out.len()) {
             i += 1;
         } else {
             j += 1;
@@ -1554,19 +1564,109 @@ fn lcs(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     out
 }
 
-fn greedy_match(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut j = 0;
-    for (i, line) in a.iter().enumerate() {
-        while j < b.len() && &b[j] != line {
-            j += 1;
+fn sparse_matches(a: &[String], b: &[String]) -> Option<Vec<(usize, usize)>> {
+    const MAX_EDITS: usize = 64;
+    let (n, m) = (a.len(), b.len());
+    if n.abs_diff(m) > MAX_EDITS {
+        return None;
+    }
+    let mut suffixes: Vec<Vec<usize>> = Vec::new();
+    for edits in 0..=MAX_EDITS {
+        let mut layer = Vec::with_capacity(edits + 1);
+        for deleted in 0..=edits {
+            let inserted = edits - deleted;
+            let mut matched = 0;
+            if deleted > 0 {
+                matched = suffixes[edits - 1][deleted - 1];
+            }
+            if inserted > 0 {
+                matched = matched.max(suffixes[edits - 1][deleted]);
+            }
+            while deleted + matched < n
+                && inserted + matched < m
+                && a[n - deleted - matched - 1] == b[m - inserted - matched - 1]
+            {
+                matched += 1;
+            }
+            if deleted + matched == n && inserted + matched == m {
+                return Some(trace_matches(a, b, matched, |i, j, remaining| {
+                    let deletes = n - i - remaining;
+                    let inserts = m - j - remaining;
+                    deletes > 0 && suffixes[deletes + inserts - 1][deletes - 1] >= remaining
+                }));
+            }
+            layer.push(matched);
         }
-        if j < b.len() {
-            out.push((i, j));
-            j += 1;
+        suffixes.push(layer);
+    }
+    None
+}
+
+fn indexed_matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+    fn index(lines: &[String]) -> HashMap<&str, Vec<usize>> {
+        let mut positions = HashMap::<_, Vec<usize>>::new();
+        for (i, line) in lines.iter().enumerate() {
+            positions.entry(line.as_str()).or_default().push(i);
+        }
+        positions
+    }
+
+    fn rank(rows: &[usize], start: usize) -> (usize, usize) {
+        let remaining = &rows[rows.partition_point(|&p| p < start)..];
+        match remaining.first() {
+            Some(&row) => (remaining.len(), row - start),
+            None => (usize::MAX, usize::MAX),
         }
     }
+
+    let left = index(a);
+    let right = index(b);
+    let mut from_a = a
+        .iter()
+        .enumerate()
+        .map(|(i, line)| (i, right.get(line.as_str()).map_or(&[][..], Vec::as_slice)))
+        .peekable();
+    let mut from_b = b
+        .iter()
+        .enumerate()
+        .map(|(j, line)| (j, left.get(line.as_str()).map_or(&[][..], Vec::as_slice)))
+        .peekable();
+    let mut out = Vec::new();
+    while let (Some(&(i, in_b)), Some(&(j, in_a))) = (from_a.peek(), from_b.peek()) {
+        if a[i] == b[j] {
+            out.push((i, j));
+            from_a.next();
+            from_b.next();
+        } else if rank(in_a, i) <= rank(in_b, j) {
+            from_a.next();
+        } else {
+            from_b.next();
+        }
+    }
+    align_repeated_lines(a, b, &mut out);
     out
+}
+
+fn align_repeated_lines(a: &[String], b: &[String], matches: &mut [(usize, usize)]) {
+    let mut end = a.len();
+    for (i, j) in matches.iter_mut().rev() {
+        end -= 1;
+        while a[end] != b[*j] {
+            end -= 1;
+        }
+        *i = end;
+    }
+    let (mut start, mut next) = (0, 0);
+    for (i, j) in matches {
+        if *j == next {
+            while a[start] != b[*j] {
+                start += 1;
+            }
+            *i = start;
+        }
+        start = *i + 1;
+        next = *j + 1;
+    }
 }
 
 fn bool_at_heads(
@@ -1597,6 +1697,8 @@ fn object_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod line_alignment;
 
     #[test]
     fn migrating_pages_round_trips_and_names_the_vault() {
