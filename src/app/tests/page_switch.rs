@@ -1,0 +1,201 @@
+use super::super::OmacusApp;
+use super::{Event, ImeEvent, Key, Modifiers as Mods, press, release, vec2};
+use Key::*;
+use eframe::{App, CreationContext, Frame, egui};
+use std::{env, fs, process::Command};
+
+fn run_in_profile(test: impl FnOnce(&mut OmacusApp)) {
+    if env::var_os("OMACUS_TEST_PROFILE").is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join(".cache/omacus")).unwrap();
+        fs::write(
+            root.join(".cache/omacus/rates.json"),
+            r#"{"fetched_at":18446744073709551615,"rates":{}}"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("pages")).unwrap();
+        fs::write(root.join("pages/park.txt"), "# Park\n6").unwrap();
+        fs::write(root.join("pages/cafe.txt"), "# Café\n3 + 5").unwrap();
+        fs::write(
+            root.join("state.json"),
+            r#"{"seeded":true,"order":["park","cafe"],"active":"park","cursors":{"park":8,"cafe":8}}"#,
+        )
+        .unwrap();
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("HOME", root)
+            .env("OMACUS_DATA_DIR", root)
+            .env("OMACUS_NO_UPDATE_CHECK", "1")
+            .env("OMACUS_TEST_PROFILE", root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let profile = env::var_os("OMACUS_TEST_PROFILE").unwrap();
+    assert_eq!(env::var_os("HOME").unwrap(), profile);
+    assert_eq!(env::var_os("OMACUS_DATA_DIR").unwrap(), profile);
+    let cc = CreationContext::_new_kittest(egui::Context::default());
+    let mut app = OmacusApp::new(&cc, Default::default());
+    frame(&mut app, []);
+    test(&mut app);
+}
+
+fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(980.0, 600.0),
+        )),
+        events: events.into(),
+        ..Default::default()
+    };
+    let ctx = app.ctx.clone();
+    app.raw_input_hook(&ctx, &mut input);
+    ctx.run_ui(input, |ui| app.ui(ui, &mut Frame::_new_kittest()))
+        .textures_delta
+        .clear();
+}
+
+fn command(key: Key) -> Event {
+    press(key, Mods::CTRL | Mods::COMMAND, false)
+}
+
+fn text(value: &str) -> Event {
+    Event::Text(value.into())
+}
+
+fn switch_and_type(app: &mut OmacusApp, key: Event, up: Event) {
+    frame(
+        app,
+        [
+            key,
+            up,
+            press(Num7, Mods::NONE, false),
+            text("7"),
+            release(Num7),
+        ],
+    );
+    assert_eq!(app.store.active, 1);
+    assert_eq!(app.store.sheets[1].text, "# Café\n37 + 5");
+    assert!(app.ctx.memory(|m| m.has_focus(app.editor_id.unwrap())));
+    frame(app, [text("8")]);
+    assert_eq!(app.store.sheets[0].text, "# Park\n6");
+    assert_eq!(app.store.sheets[1].text, "# Café\n378 + 5");
+    assert_eq!(app.store.sheets[1].cursor, 10);
+}
+
+#[test]
+fn number_shortcut_and_typing_in_one_frame() {
+    run_in_profile(|app| {
+        switch_and_type(app, command(Num2), release(Num2));
+    });
+}
+
+#[test]
+fn switcher_confirmation_and_typing_in_one_frame() {
+    run_in_profile(|app| {
+        frame(app, [command(J), release(J)]);
+        frame(app, [text("caf")]);
+        switch_and_type(app, press(Enter, Mods::NONE, false), release(Enter));
+    });
+}
+
+#[test]
+fn each_keystroke_stays_on_its_side_of_the_shortcut() {
+    run_in_profile(|app| {
+        for _ in 0..4 {
+            frame(app, [text("4"), command(Num2), release(Num2), text("7")]);
+            frame(app, [text("8"), command(Num1), release(Num1)]);
+        }
+        assert_eq!(app.store.sheets[0].text, "# Park\n64444");
+        assert_eq!(app.store.sheets[1].text, "# Café\n378787878 + 5");
+    });
+}
+
+#[test]
+fn a_quit_in_the_same_batch_saves_the_new_page() {
+    run_in_profile(|app| {
+        frame(app, [command(Num2), release(Num2), text("78"), command(Q)]);
+        let saved = crate::sheets::Store::open_library();
+        assert_eq!(saved.active, 1);
+        assert_eq!(saved.sheets[0].text, "# Park\n6");
+        assert_eq!(saved.sheets[1].text, "# Café\n378 + 5");
+        assert_eq!(saved.sheets[1].cursor, 10);
+    });
+}
+
+#[test]
+fn find_cannot_take_input_after_page_navigation() {
+    run_in_profile(|app| {
+        frame(app, [command(F), release(F)]);
+        frame(
+            app,
+            [command(Num2), release(Num2), Event::Paste("7\n8".into())],
+        );
+        assert_eq!(app.page_find.query, "");
+        assert_eq!(app.store.sheets[1].text, "# Café\n37\n8 + 5");
+        app.ctx
+            .memory_mut(|m| m.request_focus(egui::Id::unique("side-page-search")));
+        frame(app, [command(Num1), release(Num1), text("2")]);
+        assert_eq!(app.side_query, "");
+        assert_eq!(app.store.sheets[0].text, "# Park\n62");
+    });
+}
+
+#[test]
+fn switcher_query_and_editor_keep_their_own_composed_input() {
+    run_in_profile(|app| {
+        frame(
+            app,
+            [
+                command(J),
+                release(J),
+                Event::Ime(ImeEvent::Commit("Caf".into())),
+                press(Enter, Mods::NONE, false),
+                release(Enter),
+                text("é"),
+                Event::Paste("7\n8".into()),
+            ],
+        );
+        assert_eq!(app.store.sheets[0].text, "# Park\n6");
+        assert_eq!(app.store.sheets[1].text, "# Café\n3é7\n8 + 5");
+        frame(
+            app,
+            [
+                command(Num1),
+                release(Num1),
+                Event::Ime(ImeEvent::Preedit {
+                    text: "a".into(),
+                    active_range_chars: None,
+                }),
+                Event::Ime(ImeEvent::Commit("あ".into())),
+            ],
+        );
+        assert_eq!(app.store.sheets[0].text, "# Park\n6あ");
+    });
+}
+
+#[test]
+fn failed_switcher_confirmation_does_not_edit_the_page() {
+    run_in_profile(|app| {
+        frame(app, [command(J), release(J), text("no match")]);
+        frame(
+            app,
+            [press(Enter, Mods::NONE, false), release(Enter), text("7")],
+        );
+        assert!(app.switcher.is_some());
+        assert_eq!(app.store.sheets[0].text, "# Park\n6");
+        assert_eq!(app.store.sheets[1].text, "# Café\n3 + 5");
+    });
+}
