@@ -51,7 +51,7 @@ fn run_in_profile(test: impl FnOnce(&mut OmacusApp)) {
     test(&mut app);
 }
 
-fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
+fn paint(app: &mut OmacusApp, events: impl Into<Vec<Event>>) -> egui::FullOutput {
     let mut input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -62,9 +62,116 @@ fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
     };
     let ctx = app.ctx.clone();
     app.raw_input_hook(&ctx, &mut input);
-    ctx.run_ui(input, |ui| app.ui(ui, &mut Frame::_new_kittest()))
-        .textures_delta
-        .clear();
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut Frame::_new_kittest()));
+    output.textures_delta.clear();
+    output
+}
+
+fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
+    paint(app, events);
+}
+
+fn sidebar_label(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == label
+                && text.pos.x < 200.0
+                && shape.clip_rect.contains(text.pos)
+            {
+                return Some(text.pos);
+            }
+            None
+        })
+        .unwrap_or_else(|| panic!("missing sidebar row {label}"))
+}
+
+fn incoming(app: &mut OmacusApp, ids: &[String]) {
+    let sidebar: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({"type":"page","id":id}))
+        .collect();
+    let shell = app.sync.display_shell(&crate::sync::Work::Poll);
+    let mut worker = std::mem::replace(&mut app.sync, shell);
+    worker.testing_present(serde_json::json!({"sidebar":sidebar}).to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(worker).unwrap();
+    app.sync_job = Some(rx);
+}
+
+fn wheel(points: f32) -> [Event; 2] {
+    [
+        Event::PointerMoved(egui::pos2(90.0, 300.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, points),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Mods::NONE,
+        },
+    ]
+}
+
+#[test]
+fn incoming_rows_keep_the_scrolled_sidebar_steady_on_the_first_frame() {
+    run_in_profile(|app| {
+        let pages = std::path::PathBuf::from(env::var_os("HOME").unwrap()).join("pages");
+        let mut ids = vec![];
+        for i in 0..36 {
+            let id = format!("ledger{i}");
+            fs::write(pages.join(format!("{id}.txt")), format!("# Ledger {i}\n3")).unwrap();
+            ids.push(id);
+        }
+        ids.extend(["park".into(), "cafe".into()]);
+        incoming(app, &ids);
+        let first = paint(app, []);
+        sidebar_label(&first, "Ledger 0");
+        frame(app, wheel(-252.0));
+        for _ in 0..30 {
+            frame(app, []);
+        }
+        let before = sidebar_label(&paint(app, []), "Ledger 14");
+        fs::write(pages.join("new.txt"), "# New\n9").unwrap();
+        ids.insert(0, "new".into());
+        incoming(app, &ids);
+        assert_eq!(sidebar_label(&paint(app, []), "Ledger 14"), before);
+        assert_eq!(app.store.sheets[0].id, "new");
+        let last = ids.pop().unwrap();
+        ids.insert(0, last);
+        incoming(app, &ids);
+        assert_eq!(sidebar_label(&paint(app, []), "Ledger 14"), before);
+        assert_eq!(app.store.sheets[0].id, "cafe");
+        assert_eq!(app.store.current().id, "park");
+        assert_eq!(app.store.current().cursor, 8);
+        frame(app, wheel(84.0));
+        assert!(sidebar_label(&paint(app, []), "Ledger 14").y > before.y);
+    });
+}
+
+#[test]
+fn incoming_reorder_does_not_redirect_a_sidebar_click() {
+    run_in_profile(|app| {
+        let pos = sidebar_label(&paint(app, []), "Café") + vec2(6.0, 6.0);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Mods::NONE,
+        };
+        frame(app, [Event::PointerMoved(pos), button(true)]);
+        fs::write(
+            std::path::PathBuf::from(env::var_os("HOME").unwrap()).join("pages/new.txt"),
+            "# New\n9",
+        )
+        .unwrap();
+        incoming(app, &["cafe".into(), "new".into(), "park".into()]);
+        let changed = paint(app, []);
+        assert!(sidebar_label(&changed, "Café").y < pos.y - 10.0);
+        frame(app, [button(false)]);
+        assert_ne!(app.store.current().id, "new");
+    });
 }
 
 fn command(key: Key) -> Event {

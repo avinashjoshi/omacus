@@ -4096,6 +4096,11 @@ impl Session {
         self.screen = Screen::Closed;
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn testing_present(&mut self, present: String) {
+        self.pending_present = Some(present);
+    }
+
     /// Chip timing, without waiting. `ago` is how long the save has already been running.
     #[cfg(test)]
     pub fn testing_busy(&mut self, ago: Duration) {
