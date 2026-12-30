@@ -672,16 +672,19 @@ impl Library {
         let Some(pages) = self.child(&ROOT, "pages") else {
             return Vec::new();
         };
-        let mut first_by_id = HashMap::new();
-        self.doc
-            .list_range(pages, ..)
-            .filter_map(|item| {
-                let page = item.id();
-                let id = self.str_at(&page, "id")?;
+        let n = self.doc.length(&pages);
+        let mut first_by_id = HashMap::with_capacity(n);
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let Some((_, page)) = self.doc.get(&pages, i).ok().flatten() else {
+                break;
+            };
+            if let Some(id) = self.str_at(&page, "id") {
                 let first = first_by_id.entry(id.clone()).or_insert(page);
-                Some((id, first.clone()))
-            })
-            .collect()
+                out.push((id, first.clone()));
+            }
+        }
+        out
     }
 
     fn harvest_conflicts(&mut self) {
@@ -1832,6 +1835,20 @@ mod tests {
         ID_READS.set(0);
         let lib = lib.union(other);
         assert_eq!(ID_READS.get(), 16);
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_listing_skips_pages_that_cannot_be_picked_from_a_map() {
+        let mut lib = Library::new();
+        let pages = lib.doc.put_object(ROOT, "pages", ObjType::Map).unwrap();
+        let page = lib.doc.put_object(&pages, "first", ObjType::Map).unwrap();
+        lib.doc.put(&page, "id", "trip").unwrap();
+        lib.write_conflicts(&page, &[("l1".into(), "10".into(), "20".into())]);
+        let mut lib = Library::load(&lib.save()).unwrap();
+        assert!(lib.page_ids().is_empty());
+        assert!(lib.snapshot("trip").is_none());
+        assert!(!lib.pick("trip", "l1", true));
         assert!(lib.conflicts().is_empty());
     }
 
