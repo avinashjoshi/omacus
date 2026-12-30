@@ -206,6 +206,25 @@ impl Library {
         self.str_at(&page, "written")
     }
 
+    pub fn written_hashes(&self) -> HashMap<String, Option<String>> {
+        let Some(pages) = self.child(&ROOT, "pages") else {
+            return HashMap::new();
+        };
+        let n = self.doc.length(&pages);
+        let mut hashes = HashMap::with_capacity(n);
+        for i in 0..n {
+            let Some((_, page)) = self.doc.get(&pages, i).ok().flatten() else {
+                break;
+            };
+            if let Some(id) = self.str_at(&page, "id") {
+                hashes
+                    .entry(id)
+                    .or_insert_with(|| self.str_at(&page, "written"));
+            }
+        }
+        hashes
+    }
+
     pub fn note_written(&mut self, page_id: &str, body: &str) {
         self.doc.commit();
         let Some((_, page)) = self.find_page(page_id) else {
@@ -1782,6 +1801,36 @@ mod tests {
             Some("# Trip Budget\nferry = 40\n")
         );
         assert_eq!(loaded.folders()[0].name, "Trips");
+    }
+
+    #[test]
+    fn written_hashes_use_the_first_page_even_when_it_has_no_hash() {
+        let mut lib = Library::new();
+        lib.reconcile("fare", "40", None);
+        lib.note_written("fare", "40");
+        lib.reconcile("meal", "20", None);
+        for id in ["fare", "meal"] {
+            let duplicate = lib.ensure_page("another");
+            lib.note_written("another", "60");
+            lib.doc.put(&duplicate, "id", id).unwrap();
+        }
+        let lib = Library::load(&lib.save()).unwrap();
+        let hashes = lib.written_hashes();
+        assert_eq!(hashes.len(), 2);
+        assert_eq!(hashes["fare"], lib.written_hash("fare"));
+        assert_eq!(hashes["meal"], None);
+    }
+
+    #[test]
+    fn written_hashes_ignore_a_map_in_place_of_the_page_list() {
+        let mut lib = Library::new();
+        let pages = lib.doc.put_object(ROOT, "pages", ObjType::Map).unwrap();
+        let page = lib.doc.put_object(&pages, "first", ObjType::Map).unwrap();
+        lib.doc.put(&page, "id", "fare").unwrap();
+        lib.doc.put(&page, "written", content_hash("40")).unwrap();
+        let lib = Library::load(&lib.save()).unwrap();
+        assert_eq!(lib.written_hash("fare"), None);
+        assert!(lib.written_hashes().is_empty());
     }
 
     #[test]
