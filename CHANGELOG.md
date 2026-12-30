@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.24
+
+**Keep your place in the sidebar**
+
+On desktop and on the web, including on your phone, the pages in view stay put when sync adds or moves pages above them.
+
+**Stay on the page you chose**
+
+On desktop, clicks, menu actions and open Delete and Handle dialogs still target the page you chose if sync changes the order. If that page disappears, the dialog closes without making a change.
+
 ## 1.0.23
 
 **Pick up where you left off on long pages**
