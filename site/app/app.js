@@ -2009,9 +2009,11 @@ function onStoreWrite(key, value) {
   reconcileUnlocks();
   // Each tab keeps its own open sheet.
   if (mine === "shared" || state.order.includes(mine)) state.active = mine;
+  if (currentText() === before && (key === "index" || key === TRASH_KEY || key.startsWith("page:"))) {
+    refreshLinkedAnswers();
+  }
   renderSidebar();
   if (!typing && currentText() !== before) showSheet();
-  else if (key === "index" || key === TRASH_KEY || key.startsWith("page:")) refreshLinkedAnswers();
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
@@ -3783,7 +3785,8 @@ function linksChanged({ pages, handle, text }) {
   const needed = new Set(referencedHandles(text));
   for (const key of needed) {
     for (const source of sources.get(key) || []) {
-      if (source.includes("@")) for (const link of referencedHandles(source)) needed.add(link);
+      if (!source.includes("@")) continue;
+      for (const link of referencedHandles(source)) needed.add(link);
     }
   }
   const linked = page => needed.has(page.handle.toLowerCase());
