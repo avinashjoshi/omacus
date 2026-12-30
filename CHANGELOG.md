@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.23
+
+**Pick up where you left off on long pages**
+
+On desktop, a page reopens with your cursor in view, and Find takes you straight to a match. If you switch pages with a keyboard shortcut, the next keystroke goes to the new page.
+
+**Less waiting as you type**
+
+On desktop, letters and answers appear sooner when you have hundreds of pages. On the web, you can start typing while your pages sync, and on a phone you can tap the first line as soon as you choose a page.
+
+**Copy the latest answer**
+
+When you change a value on one page, answers that use it on another page update too. If an answer is dimmed, wait for it to finish calculating before you copy or print it.
+
+**Compare more values with min and max**
+
+Longer lists no longer stop the calculator, and percentages work inside each calculation. For example, `min(50 + 20%, 20 + 10%)` returns 22.
+
+**Keep separate edits when you sync**
+
+Deleting a line near the top of a long page no longer makes a change farther down look like a conflict. If two devices change the same line, you can keep editing other lines without losing the choice of which version to keep.
+
+**Keep working offline on the web**
+
+If an update stops halfway, you can still open the last complete version offline. The web app also keeps unsaved edits with the page you typed them on when you switch pages in another tab.
+
+**Scan a code to set up sync on the web**
+
+The Scan button works again in the web app. You can also enter the code by hand.
+
 ## 1.0.22
 
 **Keep typing on the page you opened**
