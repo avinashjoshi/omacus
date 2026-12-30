@@ -231,6 +231,11 @@ impl Calc {
     }
 }
 
+#[wasm_bindgen(js_name = referencedHandles)]
+pub fn referenced_handles(text: &str) -> Vec<String> {
+    xref::referenced_handles(text).collect()
+}
+
 /// Where each line of `new` was in `old` (the engine's `realign_map`), for moving
 /// answers along with their lines: the old line's index, -1 for a changed line, or
 /// -2 - index for a line below the edit, whose answer may be out of date.

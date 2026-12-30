@@ -156,7 +156,7 @@ fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
     reachable_pages(pages, referenced_handles(text))
 }
 
-fn referenced_handles(text: &str) -> impl Iterator<Item = String> {
+pub fn referenced_handles(text: &str) -> impl Iterator<Item = String> {
     text.split('\n')
         .filter(|line| line.contains('@'))
         .flat_map(|line| page_refs(&crate::normalize_typing(line)))

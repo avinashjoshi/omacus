@@ -1346,8 +1346,8 @@ pub struct Hover {
 
 /// Where each line of `new` text was in `old`, for moving answers along with their
 /// lines: lines unchanged from the top and from the bottom are found, the lines
-/// that changed (`None`) aren't. The flag is whether the line is below the edit,
-/// where its old answer may be out of date.
+/// that changed (`None`) aren't. The flag marks answers that may be out of date,
+/// including links above an edit that can read a later assignment.
 pub fn realign_map(old: &str, new: &str) -> Vec<(Option<usize>, bool)> {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split('\n').collect(), new.split('\n').collect());
     let top = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -1358,10 +1358,14 @@ pub fn realign_map(old: &str, new: &str) -> Vec<(Option<usize>, bool)> {
         .take_while(|(x, y)| x == y)
         .count();
     let same = a.len() == b.len() && top == a.len();
+    let mut linked = false;
     (0..b.len())
         .map(|i| {
             if i < top {
-                (Some(i), false)
+                if !same && !linked && b[i].contains('@') {
+                    linked = xref::referenced_handles(b[i]).next().is_some();
+                }
+                (Some(i), linked)
             } else if i >= b.len() - bottom {
                 (Some(i + a.len() - b.len()), !same)
             } else {

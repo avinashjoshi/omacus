@@ -985,9 +985,9 @@ body.answers-inline .res {
   border-radius: 5px;
 }
 
-/* From before an edit above it, until its new answer arrives. */
 .res.stale {
   opacity: 0.45;
+  cursor: default;
 }
 
 .res b {
@@ -1006,7 +1006,7 @@ body.answers-inline .res {
   cursor: default;
 }
 
-.res.note:hover {
+.res.note:hover, .res.stale:hover {
   background: none;
 }
 

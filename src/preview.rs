@@ -25,6 +25,7 @@ pub fn answers(results: &[LineResult]) -> Vec<Option<String>> {
     results
         .iter()
         .map(|r| match r.kind {
+            _ if r.stale => None,
             Kind::Value if !r.display.is_empty() => Some(r.display.clone()),
             Kind::Error if !r.hint => r.note.clone().filter(|n| !n.is_empty()),
             _ => None,
@@ -44,6 +45,7 @@ pub fn show(
     text: &str,
     results: &[LineResult],
     column: bool,
+    ready: bool,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -52,11 +54,11 @@ pub fn show(
             action = Some(Action::Close);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let export = ui.add(bar_button(theme, "Export PDF"));
+            let export = ui.add_enabled(ready, bar_button(theme, "Export PDF"));
             if export.on_hover_text("Save this preview as a PDF").clicked() {
                 action = Some(Action::Export);
             }
-            let print = ui.add(bar_button(theme, "Print"));
+            let print = ui.add_enabled(ready, bar_button(theme, "Print"));
             if print.on_hover_text("Open this preview to print").clicked() {
                 action = Some(Action::Print);
             }
@@ -309,5 +311,21 @@ fn inlines_ui(ui: &mut egui::Ui, theme: &Theme, inlines: &[Inline], size: f32, s
                 .background_color(theme.hover);
         }
         ui.label(rich);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn preview_only_offers_current_answers() {
+        let engine = omacus_engine::Engine::new(Default::default());
+        let old = "1+1\namount = 2\namount * 3";
+        let new = "1+1\namount = 7\namount * 3";
+        let pending = omacus_engine::realign(old, &engine.eval_document(old), new);
+        assert_eq!(super::answers(&pending), [Some("2".into()), None, None]);
+        assert_eq!(
+            super::answers(&engine.eval_document(new))[2].as_deref(),
+            Some("21")
+        );
     }
 }

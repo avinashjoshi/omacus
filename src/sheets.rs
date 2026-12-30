@@ -51,6 +51,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 pub struct Synced {
     /// The open sheet's text changed (or another sheet is open now).
     pub active_changed: bool,
+    pub answers_changed: bool,
     pub changed: bool,
 }
 
@@ -975,6 +976,7 @@ impl Store {
     /// edits here, which `save` sorts out), drop ones it deleted, and add new ones.
     pub fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
+        let mut changed_pages = Vec::new();
         let Some(dir) = self.dir.clone() else {
             return synced;
         };
@@ -1003,15 +1005,15 @@ impl Store {
             }
             synced.changed = true;
             match now.and_then(|_| read_sheet(&dir, &id)) {
-                Some(fresh) => {
+                Some(mut fresh) => {
                     let old = self.sheets[i].stored().to_string();
                     let changed = fresh.sealed != self.sheets[i].sealed
                         || (fresh.sealed.is_none() && fresh.text != self.sheets[i].text);
                     if changed {
                         synced.active_changed |= id == active;
-                        let cursor = self.sheets[i].cursor;
+                        fresh.cursor = self.sheets[i].cursor;
+                        fresh.handle = std::mem::take(&mut self.sheets[i].handle);
                         self.sheets[i] = fresh;
-                        self.sheets[i].cursor = cursor;
                     }
                     let disk = self.sheets[i].stored().to_string();
                     if let Some(merged) = self.fold_page(&id, &old, Some(&disk))
@@ -1025,8 +1027,10 @@ impl Store {
                         synced.changed = true;
                     }
                     self.sheets[i].stamp = stamp(&path);
-                    let written = self.sheets[i].stored().to_string();
-                    self.note_written(&id, &written);
+                    self.note_written(&id, &body);
+                    if body != old {
+                        changed_pages.push(id);
+                    }
                     i += 1;
                 }
                 // Deleted in the other window.
@@ -1035,6 +1039,7 @@ impl Store {
                     self.drop_doc_page(&id);
                     self.sheets.remove(i);
                     let _ = take_node(&mut self.tree, &id);
+                    changed_pages.push(id);
                     synced.active_changed |= self.sheets.iter().all(|s| s.id != active);
                 }
             }
@@ -1081,6 +1086,7 @@ impl Store {
             for (id, body) in arrived {
                 let _ = self.fold_page(&id, &body, Some(&body));
                 self.note_written(&id, &body);
+                changed_pages.push(id);
             }
         }
         if self.sheets.is_empty() {
@@ -1088,10 +1094,50 @@ impl Store {
         }
         self.active = self.sheets.iter().position(|s| s.id == active).unwrap_or(0);
         self.reveal_all();
+        synced.answers_changed = synced.active_changed || self.affects_answers(&changed_pages);
         if synced.changed {
             self.persist_library();
         }
         synced
+    }
+
+    pub fn affects_answers(&self, changed_pages: &[String]) -> bool {
+        if changed_pages.is_empty() {
+            return false;
+        }
+        let active = &self.sheets[self.active];
+        if changed_pages.contains(&active.id) {
+            return true;
+        }
+        if !active.text.contains('@') {
+            return false;
+        }
+        let changed: HashSet<_> = changed_pages
+            .iter()
+            .filter_map(|id| self.handles.get(id))
+            .map(|handle| handle.to_ascii_lowercase())
+            .collect();
+        let mut sources: HashMap<String, Vec<&str>> = HashMap::new();
+        for page in &self.sheets {
+            if page.revealed() {
+                sources
+                    .entry(page.handle.to_ascii_lowercase())
+                    .or_default()
+                    .push(&page.text);
+            }
+        }
+        let mut pending = vec![active.text.as_str()];
+        while let Some(text) = pending.pop() {
+            for handle in xref::referenced_handles(text) {
+                if changed.contains(&handle) {
+                    return true;
+                }
+                if let Some(more) = sources.remove(&handle) {
+                    pending.extend(more);
+                }
+            }
+        }
+        false
     }
 
     fn trash_dir(&self) -> Option<PathBuf> {
@@ -1280,6 +1326,13 @@ impl Store {
                     self.handles.remove(id);
                 } else {
                     self.handles.insert(id.to_string(), handle.to_string());
+                }
+            }
+            for sheet in &mut self.sheets {
+                if let Some(handle) = self.handles.get(&sheet.id) {
+                    sheet.handle.clone_from(handle);
+                } else {
+                    sheet.handle.clear();
                 }
             }
         }
@@ -3589,6 +3642,55 @@ mod tests {
         assert_eq!(conflicts[0].page_id, "meal");
         assert_eq!(conflicts[0].ours, "meal = 3");
         assert_eq!(conflicts[0].theirs, "meal = 4");
+    }
+
+    #[test]
+    fn reloading_a_linked_page_preserves_its_handle() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "# Prices\namount = 2");
+        let id = store.current().id.clone();
+        store.remember_handle(&id, "basis");
+        store.new_sheet("# Plan\n@basis.amount * 3");
+        store.save().unwrap();
+
+        let path = root.path().join("pages").join(format!("{id}.txt"));
+        std::fs::write(path, "# New prices\namount = 7").unwrap();
+        let synced = store.sync();
+        assert!(synced.changed && synced.answers_changed && !synced.active_changed);
+        let source = store.sheets.iter().find(|sheet| sheet.id == id).unwrap();
+        assert_eq!(source.text, "# New prices\namount = 7");
+        assert_eq!(source.handle, "basis");
+    }
+
+    #[test]
+    fn a_shared_handle_is_visible_to_the_calculator_without_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "# Prices\namount = 7");
+        let id = store.current().id.clone();
+        let shared = serde_json::json!({ "handles": [{ "id": id, "handle": "basis" }] });
+        store.apply_shared(&shared.to_string());
+        let page = store.as_reference(&store.sheets[0], false, false);
+        assert_eq!(page.handle, "basis");
+    }
+
+    #[test]
+    fn only_reachable_page_changes_invalidate_a_linked_calculation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "# Units\ncount = 3");
+        let units = store.current().id.clone();
+        store.new_sheet("# Stock\nitems = @units.count");
+        store.new_sheet("# Other\namount = 7");
+        let other = store.current().id.clone();
+        store.new_sheet("# Plan\n@stock.items * 3\n// @other.amount");
+        store.save().unwrap();
+        let write = |id, text| {
+            std::fs::write(root.path().join("pages").join(format!("{id}.txt")), text).unwrap();
+        };
+        write(other, "# Other\namount = 12");
+        assert!(!store.sync().answers_changed);
+        write(units, "# Units\ncount = 15");
+        assert!(store.sync().answers_changed);
+        assert!(!store.sync().answers_changed);
     }
 
     #[test]
