@@ -12,6 +12,22 @@ use super::session::{
     CLIPBOARD_SECS, Chip, LocalPages, PARITY_ROWS, Screen, Session, should_clear,
 };
 
+const HARBOR_ID: &str = "p3";
+const PARITY_PAGES: &[(&str, &str)] = &[
+    ("trip", "Trip Budget\ndock fee 18\nmilk"),
+    ("groceries", "Groceries\napples 4"),
+    (HARBOR_ID, "Harbor notes\npier 12"),
+];
+
+#[test]
+fn parity_page_ids_do_not_contain_recovery_words() {
+    for &(id, _) in PARITY_PAGES {
+        for &word in omacus_engine::sync_keys::recovery_words() {
+            assert!(!id.contains(word), "page ID {id:?} contains {word:?}");
+        }
+    }
+}
+
 #[test]
 fn parity_matrix_runs_end_to_end() {
     let mut covered = Vec::new();
@@ -93,15 +109,11 @@ fn parity_matrix_runs_end_to_end() {
     }
     covered.push("check");
 
-    let (doc, pages) = library(&[
-        ("trip", "Trip Budget\ndock fee 18\nmilk"),
-        ("groceries", "Groceries\napples 4"),
-        ("harbor", "Harbor notes\npier 12"),
-    ]);
+    let (doc, pages) = library(PARITY_PAGES);
     a.adopt(LocalPages {
         doc,
         pages,
-        locked: vec!["harbor".into()],
+        locked: vec![HARBOR_ID.into()],
     });
     a.confirm().unwrap();
     assert_eq!(a.screen, Screen::PagesHere);
@@ -214,7 +226,7 @@ fn parity_matrix_runs_end_to_end() {
     assert_eq!(b.screen, Screen::Match);
     b.accept_match().unwrap();
     assert!(b.page_text("trip").unwrap().contains("dock fee 18"));
-    assert!(b.page_text("harbor").is_none());
+    assert!(b.page_text(HARBOR_ID).is_none());
     covered.push("approve");
     covered.push("waiting");
 
@@ -271,10 +283,10 @@ fn parity_matrix_runs_end_to_end() {
     assert_eq!(b.place_of("trip").as_deref(), Some("trips"), "b");
     covered.push("folders");
 
-    a.unlock_page("harbor");
+    a.unlock_page(HARBOR_ID);
     a.sync_now().unwrap();
     b.sync_now().unwrap();
-    assert!(b.page_text("harbor").unwrap().contains("pier 12"));
+    assert!(b.page_text(HARBOR_ID).unwrap().contains("pier 12"));
     assert_rule(&a, &words);
     assert_rule(&b, &words);
 
@@ -1027,4 +1039,7 @@ fn a_field_name_is_not_a_recovery_word_leaving() {
     let packed = base64::engine::general_purpose::STANDARD.encode(&hidden);
     let leaked = format!(r#"{{"record":"{packed}"}}"#);
     assert_eq!(word_leak(&leaked, &words).as_deref(), Some(phrase.as_str()));
+    words[4] = "harbor".into();
+    let member = r#"{"membership":[{"id":"harbor"}]}"#;
+    assert_eq!(word_leak(member, &words).as_deref(), Some("harbor"));
 }
