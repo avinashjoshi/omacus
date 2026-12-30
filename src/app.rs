@@ -535,6 +535,7 @@ pub struct OmacusApp {
     pending_cursor: Option<usize>,
     /// Sheets whose saved cursor has been put back this session.
     restored: HashSet<String>,
+    reveal_while_calculating: Option<egui::Id>,
     focus_editor: bool,
     title: String,
     help: Option<help::Tab>,
@@ -701,6 +702,7 @@ impl OmacusApp {
             demo_rename: false,
             pending_cursor: None,
             restored: HashSet::new(),
+            reveal_while_calculating: None,
             focus_editor: true,
             title: String::new(),
             updates,
@@ -4251,6 +4253,29 @@ rental = rent + 50
         painter.galley(rect.min + vec2(8.0, 4.0), galley, theme.foreground);
     }
 
+    fn scroll_sheet(&mut self, ui: &mut egui::Ui) {
+        let page = &self.store.sheets[self.store.active];
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt(("scroll", &page.id))
+            .animated(false)
+            .auto_shrink([false, false]);
+        if page.cursor != 0 && !self.restored.contains(&page.id) {
+            let mut job = highlight::layout(
+                &page.text,
+                &self.vars,
+                &self.theme,
+                FontId::monospace(FONT_SIZE),
+            );
+            job.wrap.max_width = editor_width(ui);
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            let row = galley.pos_from_cursor(CCursor::new(page.cursor));
+            let bottom = (row.bottom() + ui.spacing().item_spacing.y).min(galley.size().y);
+            area = area.vertical_scroll_offset((bottom - ui.available_height()).max(0.0));
+            self.highlighted = Some(Arc::clone(&galley.job));
+        }
+        area.show(ui, |ui| self.sheet(ui));
+    }
+
     fn sheet(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
         let font = FontId::monospace(FONT_SIZE);
@@ -4290,7 +4315,7 @@ rental = rent + 50
 
         // Lines use the full width. An answer sits at the end of its line's last row,
         // or, when that row leaves no room, on a row of its own just below.
-        let editor_width = (ui.available_width() - SCROLLBAR_ROOM).max(120.0);
+        let editor_width = editor_width(ui);
         let min_rows = (ui.available_height() / row_height).floor().max(1.0) as usize;
 
         let sheet_id = self.store.current().id.clone();
@@ -4351,10 +4376,23 @@ rental = rent + 50
                 self.toast = Some(Toast::info("Put the cursor on a variable name."));
             }
         }
-        if self.restored.insert(sheet_id) {
+        let follow = self.reveal_while_calculating.take() == Some(response.id)
+            && self.pending_cursor.is_none()
+            && !ui.input(|i| {
+                i.pointer.any_pressed()
+                    || i.pointer.any_down()
+                    || i.smooth_scroll_delta() != Vec2::ZERO
+            });
+        let restoring = self.restored.insert(sheet_id);
+        if restoring {
             self.pending_cursor
                 .get_or_insert(self.store.current().cursor);
         }
+        let match_start = |index: usize| CCursor {
+            prefer_next_row: true,
+            ..CCursor::new(index)
+        };
+        let mut reveal = None;
         if let Some(range) = self.page_find.selection.take() {
             self.pending_cursor = None;
             let mut state = output.state.clone();
@@ -4363,11 +4401,7 @@ rental = rent + 50
                 CCursor::new(range.end),
             )));
             state.store(ui.ctx(), response.id);
-            let rect = output
-                .galley
-                .pos_from_cursor(CCursor::new(range.start))
-                .translate(output.galley_pos.to_vec2());
-            ui.scroll_to_rect(rect, None);
+            reveal = Some((match_start(range.start), None));
             ui.ctx().request_repaint();
         } else if let Some(pos) = self.pending_cursor.take() {
             let mut state = output.state.clone();
@@ -4375,7 +4409,9 @@ rental = rent + 50
                 .cursor
                 .set_char_range(Some(CCursorRange::one(CCursor::new(pos))));
             state.store(ui.ctx(), response.id);
-            response.scroll_to_me(None);
+            if restoring {
+                reveal = Some((CCursor::new(pos), None));
+            }
             ui.ctx().request_repaint();
         }
         if self.switcher.is_some() {
@@ -4412,14 +4448,29 @@ rental = rent + 50
                 },
             );
             ui.painter().set(layer, egui::Shape::Vec(shapes));
-            if std::mem::take(&mut self.page_find.reveal)
+            let jump = std::mem::take(&mut self.page_find.reveal);
+            if (jump || follow)
                 && let Some(range) = self.page_find.ranges.get(self.page_find.index)
             {
-                let rect = output
-                    .galley
-                    .pos_from_cursor(CCursor::new(range.start))
-                    .translate(output.galley_pos.to_vec2());
-                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                reveal = Some((
+                    match_start(range.start),
+                    jump.then_some(egui::Align::Center),
+                ));
+            }
+        } else if follow && let Some(range) = output.cursor_range {
+            reveal.get_or_insert((range.primary, None));
+        }
+        if let Some((cursor, align)) = reveal {
+            if !self.results_exact {
+                self.reveal_while_calculating = Some(response.id);
+            }
+            let rect = output
+                .galley
+                .pos_from_cursor(cursor)
+                .translate(output.galley_pos.to_vec2());
+            ui.scroll_to_rect(rect, align);
+            if !ui.clip_rect().contains_rect(rect) {
+                ui.request_discard("Show the requested editor row on the first paint");
             }
         }
 
@@ -6458,10 +6509,7 @@ impl eframe::App for OmacusApp {
                     self.sync_title(ui);
                 }
                 self.sheet_bar(ui);
-                egui::ScrollArea::vertical()
-                    .id_salt(("scroll", &self.store.sheets[self.store.active].id))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.sheet(ui));
+                self.scroll_sheet(ui);
             }
         });
 
@@ -7993,6 +8041,10 @@ fn trash_menu(ui: &mut egui::Ui, action: &mut Option<TrashChoice>) {
     }
 }
 
+fn editor_width(ui: &egui::Ui) -> f32 {
+    (ui.available_width() - SCROLLBAR_ROOM).max(120.0)
+}
+
 fn line_at(text: &str, cursor: usize) -> usize {
     text.chars().take(cursor).filter(|c| *c == '\n').count()
 }
@@ -8081,6 +8133,9 @@ mod tests {
         assert_eq!(find.selection, Some(2..6));
         assert!(!find.open);
     }
+
+    #[cfg(target_os = "linux")]
+    mod editor_reveal;
 
     #[test]
     fn find_actions_stay_on_whole_rows_in_a_narrow_window() {
