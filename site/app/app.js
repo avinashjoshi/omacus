@@ -4403,6 +4403,7 @@ function commitDeleteFolder(id) {
 }
 
 function setDrawer(open) {
+  if (open) el.page.classList.remove("instant-side-close");
   el.page.classList.toggle("drawer", open);
   $(".sheets-toggle")?.setAttribute("aria-expanded", String(open));
 }
@@ -4961,6 +4962,7 @@ function onSideClick(e) {
     renderSidebar();
     return;
   }
+  if (el.page.classList.contains("drawer")) el.page.classList.add("instant-side-close");
   select(row.dataset.id);
 }
 
