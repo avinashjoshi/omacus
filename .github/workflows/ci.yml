@@ -187,6 +187,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - run: cargo clippy -p omacus-engine -p omacus-web -p omacus-sync-web --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: .github/scripts/install-wasm-bindgen.sh
+      - run: .github/scripts/build-web.sh --into site
       - name: Web app mobile layout
         run: |
           node tests/folders.mjs
@@ -204,18 +206,16 @@ jobs:
           node tests/preview-server.mjs
           node tests/web-mobile.mjs
           node tests/word-check.mjs
-          node --import ./relay/worker/register-cf.mjs relay/worker/live.test.mjs
-          node --import ./relay/worker/register-cf.mjs relay/worker/link-limits.test.mjs
-          node --import ./relay/worker/register-cf.mjs relay/worker/leave.test.mjs
-          node --import ./relay/worker/register-cf.mjs relay/worker/routing.test.mjs
-          node --import ./relay/worker/register-cf.mjs relay/worker/admin.test.mjs
-      - run: .github/scripts/install-wasm-bindgen.sh
+      - name: Sync Worker
+        run: |
+          ./relay/worker/build.sh site/app/pkg
+          shopt -s failglob
+          node --import ./relay/worker/register-cf.mjs --test --test-concurrency=1 relay/worker/*.test.mjs
       # Chromium and WebKit are already in the Playwright image that matches
       # @playwright/test. Installing them here with --with-deps apt-gets
       # gstreamer from the Ubuntu mirror, which has held this step for an hour.
       - name: Web app offline
         run: |
-          .github/scripts/build-web.sh --into site
           docker run --rm --init --ipc=host \
             -e CI=true \
             -e HOME=/tmp \
@@ -226,8 +226,8 @@ jobs:
             mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 \
             bash -c 'npm ci && npx playwright test'
           sudo chown -R "$(id -u):$(id -g)" node_modules
-      - name: Prepare the web release
-        if: inputs.prepare_web_release
+      - name: Check the production web bundle
+        if: github.event_name == 'pull_request' || inputs.prepare_web_release
         run: .github/scripts/build-web.sh --dist dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.prepare_web_release
