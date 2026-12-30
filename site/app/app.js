@@ -3957,7 +3957,7 @@ async function openShared() {
     select(same);
     return toast("This page is already in your pages.");
   }
-  state.shared = { text, link: hash };
+  state.shared = { text, original: text };
   state.active = "shared";
   showSheet();
 }
@@ -3980,14 +3980,20 @@ function openInApp() {
   }, 1600);
 }
 
-function saveShared() {
+const unsavedCopies = new Set();
+
+async function saveShared() {
   if (!state.shared) return;
-  const id = addSheet(state.shared.text, { select: false });
+  const id = addSheet(state.shared.text);
+  if (!id) return;
   state.shared = null;
-  state.active = id;
-  saveIndex();
   showSheet();
-  toast("Saved to your pages.");
+  try {
+    await storeDrained();
+    toast("Saved to your pages.");
+  } catch {
+    unsavedCopies.add(id);
+  }
 }
 
 addEventListener("hashchange", openShared);
@@ -5444,7 +5450,13 @@ $("[data-handle-cancel]")?.addEventListener("click", closeHandleDialog);
 $("[data-sync-move-yes]")?.addEventListener("click", commitSyncMove);
 $("[data-sync-move-no]")?.addEventListener("click", closeSyncMove);
 $("[data-sync-dest-cancel]")?.addEventListener("click", closeSyncDest);
-$("[data-confirm-yes]")?.addEventListener("click", commitDelete);
+$("[data-confirm-yes]")?.addEventListener("click", () => {
+  if (el.confirm.dataset.mode !== "update") return commitDelete();
+  el.confirm.hidden = true;
+  if (state.active !== "shared" || !state.shared) return;
+  saveShared();
+  applyUpdate();
+});
 $("[data-confirm-no]")?.addEventListener("click", () => {
   if (el.confirm) el.confirm.hidden = true;
 });
@@ -5752,72 +5764,86 @@ if (window.visualViewport) {
 addEventListener("resize", noteIsland);
 noteIsland();
 
-let applyingUpdate = false;
-let waitingUpdate = null;
 let settleSync = async () => {};
 
-function offerUpdate(reg, mismatch) {
+function offerUpdate() {
   if (!navigator.serviceWorker.controller) return;
-  // The first install activates on its own. A banner is for a version that is
-  // waiting, or for a shell the network has that this page is not running.
-  if (!mismatch && !reg?.waiting) return;
-  if (reg) waitingUpdate = reg;
   const banner = $("[data-update-banner]");
   if (banner) banner.hidden = false;
 }
 
 function watchUpdate(reg) {
+  let controller = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (controller) offerUpdate();
+    controller = navigator.serviceWorker.controller;
+  });
   const installed = (worker) => {
     worker?.addEventListener("statechange", () => {
-      if (worker.state === "installed") offerUpdate(reg);
+      if (worker.state === "installed" && reg.waiting) offerUpdate();
     });
   };
   reg.addEventListener("updatefound", () => installed(reg.installing));
-  if (reg.waiting) offerUpdate(reg);
+  installed(reg.installing);
+  if (reg.waiting) offerUpdate();
 }
 
-function waitForWorker(worker) {
-  if (!worker || worker.state === "installed" || worker.state === "activated") return Promise.resolve();
+function activateUpdate(waiting) {
   return new Promise((resolve) => {
-    const done = () => resolve();
-    worker.addEventListener("statechange", () => {
-      if (worker.state === "installed" || worker.state === "activated" || worker.state === "redundant") done();
-    });
-    setTimeout(done, 8000);
+    const done = () => {
+      clearTimeout(timer);
+      waiting.removeEventListener("statechange", changed);
+      resolve(waiting.state === "activated");
+    };
+    const changed = () => {
+      if (waiting.state === "activated" || waiting.state === "redundant") done();
+    };
+    const timer = setTimeout(done, 8000);
+    waiting.addEventListener("statechange", changed);
+    waiting.postMessage({ type: "skip-waiting" });
   });
 }
 
 async function applyUpdate() {
-  applyingUpdate = true;
-  const button = $('[data-action="apply-update"]');
-  if (button) button.disabled = true;
-  await flushSave();
-  await storeDrained();
-  try {
-    await settleSync();
-  } catch {
-    // Pages stay in this browser. Reloading does not remove them.
-  }
-  const reg = waitingUpdate || (await navigator.serviceWorker.getRegistration());
-  try {
-    await reg?.update();
-  } catch {
-    // The reload still asks the network for the shell.
-  }
-  const current = await navigator.serviceWorker.getRegistration();
-  await waitForWorker(current?.installing);
-  const waiting = (await navigator.serviceWorker.getRegistration())?.waiting;
-  if (!waiting) {
-    location.reload();
+  if (state.shared && state.shared.text !== state.shared.original) {
+    if (state.active !== "shared") select("shared");
+    el.confirmText.textContent = "Save a copy of this shared page before reloading?";
+    el.confirm.dataset.mode = "update";
+    confirmButton("Save and reload", false);
+    el.confirm.hidden = false;
+    $("[data-confirm-no]").focus();
     return;
   }
-  waiting.postMessage({ type: "skip-waiting" });
-  await new Promise((resolve) => {
-    const done = () => resolve();
-    navigator.serviceWorker.addEventListener("controllerchange", done, { once: true });
-    setTimeout(done, 1500);
-  });
-  location.reload();
+  const button = $('[data-action="apply-update"]');
+  button.disabled = true;
+  const doc = view.state.doc;
+  const shared = state.shared?.text;
+  try {
+    if (pendingSave && !await flushSave()) return;
+    await storeDrained();
+    for (const id of unsavedCopies) {
+      if (state.texts.has(id)) {
+        saveIndex();
+        const saved = saveSheet(id);
+        await storeDrained();
+        if (!await saved) return;
+      }
+      unsavedCopies.delete(id);
+    }
+    try {
+      await settleSync();
+    } catch {
+      // Pages stay in this browser. Reloading does not remove them.
+    }
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg?.waiting && !await activateUpdate(reg.waiting)) return;
+    if (view.state.doc !== doc || state.shared?.text !== shared) return;
+    location.reload();
+  } catch {
+    toast("Couldn't reload. Your page is still open.");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 const UPDATE_CHECK_MS = 30000;
@@ -5825,17 +5851,16 @@ const UPDATE_CHECK_MS = 30000;
 async function lookForUpdate() {
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) return;
-  try { await reg.update(); } catch { /* Offline. The next open tries again. */ }
-  let remote = "";
+  if (!reg || reg.installing) return;
+  if (reg.waiting) return offerUpdate();
   try {
     const res = await fetch(new URL("version.json", document.baseURI), { cache: "no-store" });
-    if (res.ok) remote = String((await res.json())?.version || "");
+    if (res.ok && (await res.json())?.version === APP_VERSION) return;
   } catch {
-    // The worker check above is the other way an open copy notices.
+    // The worker check is the other way an open copy notices.
   }
-  if (reg.waiting) offerUpdate(reg);
-  else if (remote && remote !== APP_VERSION) offerUpdate(reg, true);
+  try { await reg.update(); } catch { /* Offline. The next open tries again. */ }
+  if (reg.waiting) offerUpdate();
 }
 
 async function goOffline() {
@@ -5851,9 +5876,6 @@ async function goOffline() {
   }
   try {
     const reg = await navigator.serviceWorker.register(scriptURL(new URL("sw.js", document.baseURI).href), { scope: "./" });
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (applyingUpdate) location.reload();
-    });
     // The first install takes over so this visit is enough for a later offline reload.
     // An update waits and offers Reload, after the open page has been saved.
     if (!navigator.serviceWorker.controller) {
@@ -5868,18 +5890,6 @@ async function goOffline() {
     window.addEventListener("pageshow", () => lookForUpdate());
     setInterval(() => lookForUpdate(), UPDATE_CHECK_MS);
     lookForUpdate();
-    const base = new URL("./", import.meta.url).href;
-    const urls = [
-      ...new Set([
-        base,
-        WORKER,
-        ...performance
-          .getEntriesByType("resource")
-          .map((r) => r.name)
-          .filter((u) => u.startsWith(location.origin)),
-      ]),
-    ];
-    (reg.active ?? navigator.serviceWorker.controller)?.postMessage({ type: "cache", urls });
   } catch {
     // No offline support here (a private window, say); the app still works online.
   }
