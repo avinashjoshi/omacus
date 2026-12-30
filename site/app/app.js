@@ -1147,8 +1147,12 @@ function renderCreateChoices() {
     createMenu.append(folder);
   }
 }
+let shownVault;
 function renderVaultChoices() {
   const name = syncPlaces?.vaultName || "My pages";
+  const key = JSON.stringify([!!syncPlaces, sideScope, name]);
+  if (shownVault === key) return;
+  shownVault = key;
   const choices = syncPlaces
     ? [["all", "All pages", "Across your vaults"], ["vault", name, "Synced across devices"], ["local", "On this device", "Local only"]]
     : [["local", "On this device", "Local only"]];
@@ -1218,7 +1222,7 @@ function scopedTrash() {
 function setSyncPlaces(places) {
   syncPlaces = places || null;
   if (!syncPlaces) sidePick.clear();
-  renderSidebar();
+  renderSidebar({ keepPlace: true });
 }
 
 if (document.documentElement.dataset.syncTest === "1") {
@@ -2025,8 +2029,8 @@ function onStoreWrite(key, value) {
   if (currentText() === before && (key === "index" || key === TRASH_KEY || key.startsWith("page:"))) {
     refreshLinkedAnswers();
   }
-  renderSidebar();
-  if (state.active !== mine || currentText() !== before) showSheet();
+  renderSidebar({ keepPlace: true });
+  if (state.active !== mine || currentText() !== before) showSheet({ keepPlace: true });
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
@@ -2136,7 +2140,7 @@ function onRemoteInput() {
   const text = view.state.doc.toString();
   if (keyFor(state.active)) plains.set(state.active, text);
   evaluate();
-  renderSidebar();
+  renderSidebar({ keepPlace: true });
   syncEmpty();
 }
 
@@ -2168,7 +2172,7 @@ function rememberOpenEditor() {
   saveSheet(shownId);
 }
 
-function showSheet() {
+function showSheet(sidebarOptions) {
   switchingPage = true;
   closeRename();
   closeFolderRename();
@@ -2191,7 +2195,7 @@ function showSheet() {
     switchingPage = false;
     showGate();
     if (el.shared) el.shared.hidden = true;
-    renderSidebar();
+    renderSidebar(sidebarOptions);
     syncEmpty();
     return;
   }
@@ -2209,7 +2213,7 @@ function showSheet() {
   el.shared.hidden = EMBED || state.active !== "shared";
   showInstall();
   refreshAnswers();
-  renderSidebar();
+  renderSidebar(sidebarOptions);
   syncEmpty();
 }
 
@@ -2246,7 +2250,53 @@ addEventListener("pagehide", () => {
 });
 
 
-function renderSidebar() {
+function syncSidebarRows(rows) {
+  const list = el.sheets;
+  const key = row => row.dataset.kind ? `${row.dataset.kind}:${row.dataset.id}`
+    : row.dataset.syncSection || row.className;
+  const old = [...list.children];
+  const previous = new Map(old.map(row => [key(row), row]));
+  const next = rows.map(row => {
+    const same = previous.get(key(row));
+    return same?.isEqualNode(row) ? same : row;
+  });
+  if (old.length === next.length && next.every((row, i) => row === old[i])) return;
+
+  const focused = document.activeElement;
+  const anchors = [];
+  const bounds = list.scrollTop > 0 && list.getBoundingClientRect();
+  let restore;
+  for (const row of next) {
+    const before = previous.get(key(row));
+    if (!before) continue;
+    if (before.contains(focused)) {
+      restore = [...row.children].find(button => button.className === focused.className);
+    }
+    if (!bounds || !row.dataset.kind) continue;
+    const { top, bottom } = before.getBoundingClientRect();
+    if (bottom > bounds.top && top < bounds.bottom) anchors.push({ row, top });
+  }
+
+  const kept = new Set(next);
+  for (const row of old) if (!kept.has(row)) row.remove();
+  let at = list.firstElementChild;
+  for (const row of next) {
+    if (at?.nextElementSibling === row) {
+      at.remove();
+      at = row;
+    }
+    if (row === at) at = at.nextElementSibling;
+    else list.insertBefore(row, at);
+  }
+  if (restore && document.activeElement !== restore) restore.focus({ preventScroll: true });
+  const shifts = anchors.map(({ row, top }) => row.getBoundingClientRect().top - top);
+  shifts.sort((a, b) => a - b);
+  const shift = shifts[Math.floor(shifts.length / 2)];
+  if (shift) list.scrollTop += shift;
+  if (drag?.active) paintDrop();
+}
+
+function renderSidebar({ keepPlace = false } = {}) {
   renderVaultChoices();
   const rows = [];
   const query = sideSearch.value.trim().toLocaleLowerCase();
@@ -2298,12 +2348,15 @@ function renderSidebar() {
     hint.textContent = query ? "No matching pages." : "No pages in this vault.";
     matching.push(hint);
   }
-  el.sheets.replaceChildren(...matching, fill);
-  paintDrop();
+  if (keepPlace) syncSidebarRows([...matching, fill]);
+  else {
+    el.sheets.replaceChildren(...matching, fill);
+    paintDrop();
+  }
   if (!preview) {
     const name = state.active === "shared" ? title(state.shared?.text ?? "") : pageConcealed(state.active) ? LOCKED_PAGE : title(shownPlain(state.active));
-    el.title.textContent = name;
-    document.title = `${name} · Omacus`;
+    if (el.title.textContent !== name) el.title.textContent = name;
+    if (document.title !== `${name} · Omacus`) document.title = `${name} · Omacus`;
   }
   renderDeleted();
 }
@@ -2489,13 +2542,18 @@ function foreverNote() {
 // Recently deleted is one row until it is opened, so it never crowds the pages
 // out of the sidebar. The rows scroll inside their own box.
 const TRASH_OPEN = "trash-open";
+let shownTrash;
 
 function renderDeleted() {
   if (!el.deleted) return;
   const items = scopedTrash();
+  const open = store.get(TRASH_OPEN) === "1" || items.some((item) => preview?.id === item.id);
+  const key = JSON.stringify([open, preview?.id, items.map(item => item.id)]);
+  const trash = store.get(TRASH_KEY);
+  if (shownTrash?.key === key && shownTrash.trash === trash) return;
+  shownTrash = { key, trash };
   el.deleted.hidden = false;
   el.deleted.replaceChildren();
-  const open = store.get(TRASH_OPEN) === "1" || items.some((item) => preview?.id === item.id);
   const head = document.createElement("button");
   head.type = "button";
   head.className = "side-section deleted-head";
@@ -6096,8 +6154,8 @@ function forgetRemotePage(id) {
     if (!state.active) addSheet("");
   }
   saveIndex();
-  renderSidebar();
-  if (state.active) showSheet();
+  renderSidebar({ keepPlace: true });
+  if (state.active) showSheet({ keepPlace: true });
 }
 
 // Text typed after sync read a page is in neither copy sync merged. Fold it
@@ -6117,7 +6175,7 @@ function foldTyped(batch, id, before, mine, theirs) {
 let remoteEdit = false;
 
 function refreshOpenEditor() {
-  if (!patchOpenEditor()) showSheet();
+  if (!patchOpenEditor()) showSheet({ keepPlace: true });
 }
 
 // False when the open page cannot be patched in place and has to be shown again.
@@ -6244,7 +6302,7 @@ async function applyRemoteLibrary(nextDoc, pages, basePages, localIds, removed) 
     saveIndex();
     refreshLinkedAnswers();
     await storeDrained();
-    renderSidebar();
+    renderSidebar({ keepPlace: true });
     const activeAfter = state.active && state.active !== "shared" ? (state.texts.get(state.active) ?? "") : null;
     if (activeBefore !== activeAfter && state.active && state.active !== "shared") refreshOpenEditor();
     showDocConflicts();
