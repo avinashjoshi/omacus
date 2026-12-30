@@ -4096,7 +4096,7 @@ impl Session {
         self.screen = Screen::Closed;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn testing_present(&mut self, present: String) {
         self.pending_present = Some(present);
     }
