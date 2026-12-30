@@ -17,6 +17,7 @@ const STORE = "kv";
 export const PREFIX = syncTest() ? "omacus-sync-test:" : "omacus:";
 export const CHANNEL = syncTest() ? "omacus-sync-test" : "omacus";
 export const RESET_NOTICE = `${CHANNEL}-reset`;
+const PENDING = `${CHANNEL}-pending:`;
 
 const memory = new Map();
 let db = null;
@@ -74,19 +75,20 @@ async function openAndImport() {
     useIdb = false;
     db = null;
   }
-  const imported = readLocal();
+  const { imported, pending } = readLocal();
+  if (pending.size) await restorePending(pending, imported);
   const hadPages = [...memory.keys()].some((key) => key.startsWith("page:"));
   for (const [key, value] of imported) {
     if (key === "index") continue;
     if (!memory.has(key)) {
       memory.set(key, value);
-      if (useIdb && !(await confirmPut(db, key, value))) memory.set(key, value);
+      if (useIdb) await confirmPut(db, key, value);
     }
   }
-  const localIndex = imported.find(([key]) => key === "index");
-  if (localIndex) {
+  const localIndex = imported.get("index");
+  if (localIndex != null) {
     const existing = memory.has("index") ? memory.get("index") : null;
-    const next = existing == null || !hadPages ? localIndex[1] : mergeIndex(existing, localIndex[1]);
+    const next = existing == null || !hadPages ? localIndex : mergeIndex(existing, localIndex);
     if (memory.get("index") !== next) {
       memory.set("index", next);
       if (useIdb) await confirmPut(db, "index", next);
@@ -132,18 +134,35 @@ export async function requestPersist() {
 }
 
 function readLocal() {
-  const out = [];
+  const imported = new Map();
+  const pending = new Map();
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const full = localStorage.key(i);
+      if (full?.startsWith(PENDING)) {
+        pending.set(full.slice(PENDING.length), localStorage.getItem(full));
+        continue;
+      }
       if (!full?.startsWith(PREFIX) || full === PREFIX + "migrated") continue;
       const value = localStorage.getItem(full);
-      if (typeof value === "string") out.push([full.slice(PREFIX.length), value]);
+      if (typeof value === "string") imported.set(full.slice(PREFIX.length), value);
     }
   } catch {
     // Private mode, or storage turned off. IndexedDB may still be available.
   }
-  return out;
+  return { imported, pending };
+}
+
+async function restorePending(pending, imported) {
+  await Promise.all([...pending].map(async ([key, token]) => {
+    const value = token?.startsWith("remove:") ? null : imported.get(key);
+    if (value !== null && (!token?.startsWith("put:") || value === undefined)) return;
+    imported.delete(key);
+    adopt(key, value);
+    if (!useIdb || !canWrite()) return;
+    const ok = value === null ? await idbDelete(db, key) : await confirmPut(db, key, value);
+    if (ok) clearPending(key, token);
+  }));
 }
 
 export function get(key) {
@@ -177,8 +196,23 @@ export function adopt(key, value) {
 
 function track(job) {
   writes.add(job);
-  job.finally(() => writes.delete(job));
+  const done = () => writes.delete(job);
+  job.then(done, done);
   return job;
+}
+
+let sequence = 0;
+function markPending(key, action) {
+  localStorage.setItem(PENDING + key, `${action}:${selfTab}:${++sequence}`);
+}
+
+function pendingToken(key) {
+  try { return localStorage.getItem(PENDING + key); } catch { return null; }
+}
+
+function clearPending(key, token) {
+  if (!token || pendingToken(key) !== token) return;
+  try { localStorage.removeItem(PENDING + key); } catch {}
 }
 
 export function set(key, value) {
@@ -189,24 +223,22 @@ export function set(key, value) {
 }
 
 async function writeThrough(key, value) {
-  let idbOk = false;
-  if (useIdb && db) {
-    try {
-      idbOk = await confirmPut(db, key, value);
-    } catch {
-      idbOk = false;
-    }
-  }
+  const prior = pendingToken(key);
+  const idbOk = useIdb && db && await confirmPut(db, key, value);
   if (!canWrite()) return false;
+  if (idbOk) clearPending(key, prior);
+  if (memory.get(key) !== value) return idbOk;
   let localOk = false;
   if (mirror || !idbOk) {
     try {
       localStorage.setItem(PREFIX + key, value);
+      if (!idbOk) markPending(key, "put");
       localOk = true;
     } catch {
       localOk = false;
     }
-  } else {
+  }
+  if (!localOk && idbOk) {
     try {
       pageChannel()?.postMessage({ key, value, tab: selfTab });
     } catch {
@@ -220,7 +252,7 @@ async function writeThrough(key, value) {
 export function remove(key) {
   if (!canWrite()) return Promise.resolve(false);
   memory.delete(key);
-  const dropped = useIdb && db ? track(idbDelete(db, key)) : Promise.resolve(false);
+  const dropped = track(dropThrough(key));
   try {
     localStorage.removeItem(PREFIX + key);
   } catch {
@@ -232,6 +264,19 @@ export function remove(key) {
     // See writeThrough.
   }
   return dropped;
+}
+
+async function dropThrough(key) {
+  const prior = pendingToken(key);
+  const ok = useIdb && db && await idbDelete(db, key);
+  if (ok) clearPending(key, prior);
+  if (ok || !canWrite() || memory.has(key)) return ok;
+  try {
+    markPending(key, "remove");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function reset() {
@@ -253,7 +298,9 @@ export async function reset() {
         tx.onabort = () => reject(tx.error);
       });
     }
-    for (const [key] of readLocal()) localStorage.removeItem(PREFIX + key);
+    const { imported, pending } = readLocal();
+    for (const key of imported.keys()) localStorage.removeItem(PREFIX + key);
+    for (const key of pending.keys()) localStorage.removeItem(PENDING + key);
     memory.clear();
   } catch (error) {
     resetting = false;
@@ -379,16 +426,17 @@ function openDb() {
 
 function confirmPut(database, key, value) {
   return new Promise((resolve) => {
-    const tx = database.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(value, key);
-    tx.oncomplete = () => {
-      const read = database.transaction(STORE, "readonly");
-      const get = read.objectStore(STORE).get(key);
-      get.onsuccess = () => resolve(get.result === value);
-      get.onerror = () => resolve(false);
-    };
-    tx.onerror = () => resolve(false);
-    tx.onabort = () => resolve(false);
+    try {
+      const tx = database.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      store.put(value, key);
+      const read = store.get(key);
+      tx.oncomplete = () => resolve(read.result === value);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
   });
 }
 
@@ -417,5 +465,6 @@ function idbAll(database) {
       resolve(keys.map((key, i) => [String(key), rows[i]]));
     };
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }

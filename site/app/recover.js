@@ -6,6 +6,7 @@
   const DB_NAME = syncTest ? "omacus-sync-test" : "omacus";
   const STORE = "kv";
   const PREFIX = syncTest ? "omacus-sync-test:" : "omacus:";
+  const PENDING = `${DB_NAME}-pending:`;
   const RELOAD = "omacus-boot-reload";
   let rows = null;
   let showing = false;
@@ -77,7 +78,12 @@
   async function stored() {
     if (rows) return rows;
     const merged = new Map(readLocal());
-    for (const [key, value] of await readDb()) merged.set(key, value);
+    for (const [key, value] of await readDb()) {
+      let token;
+      try { token = localStorage.getItem(PENDING + key); } catch {}
+      if (token?.startsWith("remove:")) merged.delete(key);
+      else if (!token?.startsWith("put:") || !merged.has(key)) merged.set(key, value);
+    }
     rows = [...merged.entries()];
     return rows;
   }

@@ -1435,9 +1435,10 @@ function noteSyncEdit() {
 }
 
 function saveSheet(id) {
-  if (id === "shared" || !id) return Promise.resolve(false);
-  const saved = store.set("page:" + id, state.texts.get(id) ?? "");
-  const noted = noteDocPage(id);
+  if (id === "shared" || !id || !state.texts.has(id)) return Promise.resolve(false);
+  const merged = mergeTabPage(id);
+  const saved = store.set("page:" + id, state.texts.get(id));
+  const noted = noteDocPage(id, merged);
   noteSyncEdit();
   return Promise.all([saved, noted]).then(([ok]) => ok);
 }
@@ -1634,40 +1635,41 @@ function openPick(conflict) {
   el.pick.hidden = false;
 }
 
-async function noteDocPage(id) {
-  if (EMBED || docHeld || !engineReady || !id || id === "shared") return;
+function mergeTabPage(id) {
+  if (!docBytes || docHeld) return;
+  const stored = store.get("library-doc");
+  if (!stored || stored === docSaved) return;
+  const text = state.texts.get(id);
+  try {
+    const ancestor = docSnapshot(docBytes, id);
+    let bytes = docUnion(docBytes, b64ToBytes(stored));
+    const disk = docSnapshot(bytes, id);
+    if (disk === ancestor) return docApply(bytes, id, text);
+    // The lines already stored are the last common copy. Diff against that,
+    // then fold this editor and the other copy.
+    bytes = docApply(bytes, id, ancestor);
+    bytes = docMergeDisk(bytes, id, text, disk);
+    const merged = docSnapshot(bytes, id);
+    if (merged !== text && !isLock(text) && !isLock(disk)) {
+      state.texts.set(id, merged);
+      if (id === state.active) patchOpenEditor();
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function noteDocPage(id, merged) {
+  if (EMBED || docHeld || !engineReady || merged === null) return;
   if (!docBytes) {
     const made = await ensureLibraryDoc();
     if (!made) return;
   }
   const text = state.texts.get(id) ?? "";
-  let bytes = docBytes;
+  let bytes = merged || docBytes;
   try {
-    const stored = store.get("library-doc");
-    if (stored === docSaved && docSnapshot(bytes, id) === text) {
-      bytes = docSetFolders(bytes, JSON.stringify(folderSeeds()));
-      docBytes = bytes;
-      const encoded = bytesToB64(bytes);
-      docSaved = encoded;
-      await store.set("library-doc", encoded);
-      showDocConflicts();
-      return;
-    }
-    if (stored && stored !== docSaved) {
-      const ancestor = docSnapshot(bytes, id);
-      bytes = docUnion(bytes, b64ToBytes(stored));
-      const disk = docSnapshot(bytes, id);
-      if (disk !== ancestor) {
-        // The lines already stored are the last common copy. Diff against that,
-        // then fold this editor and the other copy.
-        bytes = docApply(bytes, id, ancestor);
-        bytes = docMergeDisk(bytes, id, text, disk);
-      } else {
-        bytes = docApply(bytes, id, text);
-      }
-    } else {
-      bytes = docApply(bytes, id, text);
-    }
+    if (!merged && docSnapshot(bytes, id) !== text) bytes = docApply(bytes, id, text);
     bytes = docSetFolders(bytes, JSON.stringify(folderSeeds()));
   } catch {
     return;
@@ -1997,19 +1999,21 @@ function title(text) {
 function onStoreWrite(key, value) {
   if (EMBED || typeof key !== "string") return;
   storeAdopt(key, value);
-  const typing = view.hasFocus && pendingSave;
   const before = currentText();
   const mine = state.active;
   // A save from another tab reloads the library. The page open in this tab
   // stays as typed, and the next save folds the two copies together.
-  const draft = typing && mine && mine !== "shared" ? state.texts.get(mine) : null;
+  const draft = pendingSave && state.texts.get(pendingSave.id);
   load();
-  if (draft != null) state.texts.set(mine, draft);
+  if (pendingSave) {
+    if (draft != null && state.texts.has(pendingSave.id)) state.texts.set(pendingSave.id, draft);
+    else cancelSave();
+  }
   reconcileUnlocks();
   // Each tab keeps its own open sheet.
   if (mine === "shared" || state.order.includes(mine)) state.active = mine;
   renderSidebar();
-  if (!typing && currentText() !== before) showSheet();
+  if (state.active !== mine || currentText() !== before) showSheet();
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
@@ -2097,22 +2101,16 @@ function onInput() {
   const text = view.state.doc.toString();
   if (state.active === "shared") {
     state.shared.text = text;
-  } else if (keyFor(state.active)) {
-    plains.set(state.active, text);
-    const sealed = reseal(state.active, text);
-    if (sealed) state.texts.set(state.active, sealed);
-    clearTimeout(pendingSave);
-    pendingSave = setTimeout(() => {
-      pendingSave = null;
-      saveSheet(state.active);
-    }, 300);
   } else {
-    state.texts.set(state.active, text);
-    clearTimeout(pendingSave);
-    pendingSave = setTimeout(() => {
-      pendingSave = null;
-      saveSheet(state.active);
-    }, 300);
+    if (keyFor(state.active)) {
+      plains.set(state.active, text);
+      const sealed = reseal(state.active, text);
+      if (sealed) state.texts.set(state.active, sealed);
+    } else {
+      state.texts.set(state.active, text);
+    }
+    cancelSave();
+    pendingSave = { id: state.active, timer: setTimeout(flushSave, 300) };
   }
   evaluate();
   if (heading(text) !== heading(previous)) renderSidebar();
@@ -2137,8 +2135,14 @@ let shownId = null;
 // replace the saved text for another page; it must not throw this one away.
 function rememberOpenEditor() {
   if (!view || shownId == null) return;
+  if (shownId !== "shared" && !state.texts.has(shownId)) {
+    if (pendingSave?.id === shownId) cancelSave();
+    editorStates.delete(shownId);
+    return;
+  }
   editorStates.set(shownId, view.state);
   if (applyingRemote || shownId === "shared" || pageConcealed(shownId)) return;
+  if (pendingSave?.id === shownId) return flushSave();
   const live = view.state.doc.toString();
   if (keyFor(shownId)) {
     plains.set(shownId, live);
@@ -2148,8 +2152,6 @@ function rememberOpenEditor() {
   }
   if ((state.texts.get(shownId) ?? "") === live) return;
   state.texts.set(shownId, live);
-  clearTimeout(pendingSave);
-  pendingSave = null;
   saveSheet(shownId);
 }
 
@@ -2208,13 +2210,17 @@ function select(id) {
   setDrawer(false);
 }
 
+function cancelSave() {
+  if (!pendingSave) return;
+  clearTimeout(pendingSave.timer);
+  pendingSave = null;
+}
+
 function flushSave() {
-  if (pendingSave) {
-    clearTimeout(pendingSave);
-    pendingSave = null;
-    return saveSheet(state.active);
-  }
-  return Promise.resolve(false);
+  if (!pendingSave) return Promise.resolve(false);
+  const { id } = pendingSave;
+  cancelSave();
+  return saveSheet(id);
 }
 addEventListener("pagehide", () => {
   flushSave();
@@ -5904,11 +5910,9 @@ async function takeSyncSnapshot() {
   }
   let saving;
   if (pendingSave) {
-    clearTimeout(pendingSave);
-    pendingSave = null;
     applyingRemote = true;
     try {
-      if (state.active && state.active !== "shared") saving = saveSheet(state.active);
+      saving = flushSave();
     } finally {
       applyingRemote = false;
       // This save is the copy being sent. It is not a new edit.
