@@ -153,6 +153,17 @@ impl Cache {
 }
 
 fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
+    reachable_pages(pages, referenced_handles(text))
+}
+
+fn referenced_handles(text: &str) -> impl Iterator<Item = String> {
+    text.split('\n')
+        .filter(|line| line.contains('@'))
+        .flat_map(|line| page_refs(&crate::normalize_typing(line)))
+        .map(|link| link.handle)
+}
+
+fn reachable_pages(pages: &[Page], roots: impl IntoIterator<Item = String>) -> Vec<&Page> {
     let mut by_handle: HashMap<_, Vec<_>> = HashMap::new();
     for (i, page) in pages.iter().enumerate() {
         by_handle
@@ -161,20 +172,13 @@ fn dependencies<'a>(text: &str, pages: &'a [Page]) -> Vec<&'a Page> {
             .push(i);
     }
     let mut needed = vec![false; pages.len()];
-    let mut pending = vec![text];
-    while let Some(text) = pending.pop() {
-        for line in text.split('\n').filter(|line| line.contains('@')) {
-            for link in page_refs(&crate::normalize_typing(line)) {
-                if let Some(indices) = by_handle.remove(&link.handle) {
-                    for i in indices {
-                        needed[i] = true;
-                        let page = &pages[i];
-                        if !page.locked && !page.deleted {
-                            pending.push(&page.text);
-                        }
-                    }
-                }
-            }
+    let mut take_pages = |handle: String| by_handle.remove(&handle).unwrap_or_default();
+    let mut pending: Vec<_> = roots.into_iter().flat_map(&mut take_pages).collect();
+    while let Some(i) = pending.pop() {
+        needed[i] = true;
+        let page = &pages[i];
+        if !page.locked && !page.deleted {
+            pending.extend(referenced_handles(&page.text).flat_map(&mut take_pages));
         }
     }
     pages
@@ -1072,8 +1076,12 @@ pub fn page_variables(
     pages: &[Page],
     handle: &str,
 ) -> Vec<(String, String)> {
-    let book = resolve(engine, pages);
     let handle = handle.to_lowercase();
+    let inputs: Vec<_> = reachable_pages(pages, [handle.clone()])
+        .into_iter()
+        .cloned()
+        .collect();
+    let book = resolve(engine, &inputs);
     let Some(meta) = book.pages.iter().find(|p| p.handle == handle) else {
         return Vec::new();
     };
@@ -1598,6 +1606,68 @@ mod tests {
         assert_eq!(pick.items[0].text, "total");
         assert_eq!(pick.items[0].detail, "$40");
         assert!(pick.items.iter().any(|item| item.text == "seats"));
+    }
+
+    #[test]
+    fn variable_picker_does_no_extra_math_for_unrelated_pages() {
+        thread_local! {
+            static CLOCK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        let engine = engine().with_clock(|| {
+            CLOCK_READS.set(CLOCK_READS.get() + 1);
+            0.0
+        });
+        let text = "@source.";
+        let pages = [
+            page("plan", "Plan", text),
+            page("source", "Fares", "cost = 10"),
+            page("other", "Fares", "cost = 99\ncost * 4"),
+            page("reader", "Reader", "total = @source.cost * 2"),
+        ];
+        let pick = |pages: &[Page]| {
+            let pick = at_picks(&engine, text, text.len(), pages).unwrap();
+            assert_eq!(pick.items[0].detail, "10");
+            CLOCK_READS.replace(0)
+        };
+        let reads = pick(&pages[..2]);
+        assert!(reads > 0);
+        assert_eq!(pick(&pages), reads);
+    }
+
+    #[test]
+    fn variable_picker_keeps_linked_values_hints_and_definition_order() {
+        let text = "seats = 3\n@TRIP.";
+        let mut pages = [
+            page("plan", "Plan", text),
+            page("rail", "Fares", "price = 5"),
+            page(
+                "trip",
+                "Budget",
+                "fare = 1\ncost = @route.fare * @plan.seats\nfare = @trip.cost\n\
+                 cycle = @route.cycle\nfee = @fees.amount\nextra = @old.extra",
+            ),
+            page("route", "Route", "fare = @rail.price\ncycle = @trip.cycle"),
+            page("fees", "Locked page", ""),
+            page("old", "Old", "extra = 9"),
+            page("trip2", "Budget", "cost = 99"),
+        ];
+        pages[4].locked = true;
+        pages[5].deleted = true;
+        let pick = at_picks(&engine(), text, text.len(), &pages).unwrap();
+        assert_eq!(
+            pick.items
+                .iter()
+                .map(|s| (s.text.as_str(), s.detail.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("fare", "15"),
+                ("cost", "15"),
+                ("cycle", "circular reference"),
+                ("fee", "🔒 locked"),
+                ("extra", "page in Recently deleted"),
+            ]
+        );
+        assert!(at_picks(&engine(), "@fees.", 6, &pages).is_none());
     }
 
     #[test]
