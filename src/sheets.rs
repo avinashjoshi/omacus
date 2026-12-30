@@ -2417,18 +2417,15 @@ impl Store {
     /// Merge `local` with the file, using the document's last lines as the base.
     /// A page the document has never seen takes the file as that base first.
     fn fold_page(&mut self, id: &str, local: &str, disk: Option<&str>) -> Option<String> {
-        let missing = self
-            .library
-            .as_ref()
-            .is_none_or(|lib| lib.snapshot(id).is_none());
-        if missing
-            && let Some(disk) = disk
-            && let Some(lib) = self.library.as_mut()
-        {
+        let lib = self.library.as_mut()?;
+        if let Some(snapshot) = lib.snapshot(id) {
+            if snapshot == local && disk.is_none_or(|text| text == local) {
+                return Some(snapshot);
+            }
+        } else if let Some(disk) = disk {
             lib.reconcile(id, disk, None);
             lib.note_written(id, disk);
         }
-        let lib = self.library.as_mut()?;
         lib.reconcile(id, local, disk);
         lib.snapshot(id)
     }
@@ -3674,6 +3671,60 @@ mod tests {
         assert!(store.line_conflicts().is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ferry = 60");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saving_a_pick_keeps_the_other_choices_until_they_are_picked() {
+        for theirs in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let open = || Store::open_at(root.path().to_path_buf());
+            let mut ours = open();
+            ours.new_sheet("# Dock 3\nfare = 4");
+            ours.new_sheet("# Dock 1\nfare = 4\nmeal = 2");
+            ours.save().unwrap();
+            let mut other = open();
+            for (store, fare, meal) in [(&mut other, 7, 6), (&mut ours, 5, 3)] {
+                store.sheets[0].text = format!("# Dock 1\nfare = {fare}\nmeal = {meal}");
+                store.sheets[1].text = format!("# Dock 3\nfare = {fare}");
+                for sheet in &mut store.sheets {
+                    sheet.mark_dirty();
+                }
+                store.save().unwrap();
+            }
+
+            let pending = ours.line_conflicts();
+            assert_eq!(pending.len(), 3);
+            assert_eq!(pending[0].page_id, ours.sheets[0].id);
+            assert_eq!(pending[1].page_id, ours.sheets[0].id);
+            assert_eq!(pending[1].ours, "meal = 3");
+            assert_eq!(pending[1].theirs, "meal = 6");
+            assert_eq!(pending[2].page_id, ours.sheets[1].id);
+            assert!(ours.pick_line(&pending[0].page_id, &pending[0].line_id, theirs));
+            assert_eq!(ours.line_conflicts(), pending[1..]);
+            ours.save().unwrap();
+            assert_eq!(ours.line_conflicts(), pending[1..]);
+
+            let mut reopened = open();
+            let fare = if theirs { 7 } else { 5 };
+            assert_eq!(
+                reopened.current().text,
+                format!("# Dock 1\nfare = {fare}\nmeal = 3")
+            );
+            reopened.current().stamp = Some((UNIX_EPOCH, 0));
+            assert!(reopened.sync().changed);
+            assert_eq!(reopened.line_conflicts(), pending[1..]);
+            assert!(!reopened.sync().changed);
+            assert_eq!(reopened.line_conflicts(), pending[1..]);
+            assert!(reopened.pick_line(&pending[1].page_id, &pending[1].line_id, !theirs));
+            reopened.save().unwrap();
+            let mut final_store = open();
+            let meal = if theirs { 3 } else { 6 };
+            assert_eq!(
+                final_store.current().text,
+                format!("# Dock 1\nfare = {fare}\nmeal = {meal}")
+            );
+            assert_eq!(final_store.line_conflicts(), pending[2..]);
+        }
     }
 
     #[test]
