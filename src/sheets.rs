@@ -978,6 +978,11 @@ impl Store {
         let Some(dir) = self.dir.clone() else {
             return synced;
         };
+        let written = self
+            .library
+            .as_ref()
+            .map(Library::written_hashes)
+            .unwrap_or_default();
         let active = self.sheets[self.active].id.clone();
         let mut i = 0;
         while i < self.sheets.len() {
@@ -987,7 +992,11 @@ impl Store {
             let path = dir.join(format!("{id}.txt"));
             let now = stamp(&path);
             let disk_text = std::fs::read_to_string(&path).ok();
-            let hash_diverged = self.hash_diverged(&id, disk_text.as_deref());
+            let hash_diverged = written
+                .get(&id)
+                .and_then(Option::as_ref)
+                .zip(disk_text.as_deref())
+                .is_some_and(|(hash, disk)| *hash != omacus_doc::content_hash(disk));
             if dirty || seen.is_none() || (now == seen && !hash_diverged) {
                 i += 1;
                 continue;
@@ -2397,6 +2406,8 @@ impl Store {
         let Some(disk) = disk else {
             return false;
         };
+        #[cfg(test)]
+        tests::SINGLE_HASH_LOOKUPS.set(tests::SINGLE_HASH_LOOKUPS.get() + 1);
         let Some(hash) = self.library.as_ref().and_then(|lib| lib.written_hash(id)) else {
             return false;
         };
@@ -3517,6 +3528,70 @@ mod tests {
         std::fs::set_permissions(&pages, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.is_err(), "{result:?}");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    thread_local! {
+        pub(super) static SINGLE_HASH_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_file_check_does_not_look_up_each_written_hash_separately() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(root.path().into());
+        for i in 0..16 {
+            store.new_sheet(&format!("Fare: {i} * 2"));
+        }
+        store.save().unwrap();
+        let mut reopened = Store::open_at(root.path().into());
+        assert_eq!(reopened.sheets.len(), 16);
+        SINGLE_HASH_LOOKUPS.set(0);
+        assert!(!reopened.sync().changed);
+        assert_eq!(SINGLE_HASH_LOOKUPS.get(), 0);
+    }
+
+    #[test]
+    fn a_file_check_keeps_same_stamp_edits_separate_from_dirty_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        for id in ["fare", "meal", "tax"] {
+            std::fs::write(pages.join(format!("{id}.txt")), format!("{id} = 2")).unwrap();
+        }
+        let mut store = Store::open_at(root.path().into());
+        store.select(store.idx("fare").unwrap());
+        let meal = store.idx("meal").unwrap();
+        store.sheets[meal].text = "meal = 3".into();
+        store.sheets[meal].mark_dirty();
+        for id in ["fare", "meal"] {
+            let path = pages.join(format!("{id}.txt"));
+            let seen = stamp(&path).unwrap();
+            std::fs::write(&path, format!("{id} = 4")).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(seen.0)
+                .unwrap();
+            assert_eq!(stamp(&path), Some(seen));
+        }
+        std::fs::remove_file(pages.join("tax.txt")).unwrap();
+        let synced = store.sync();
+        assert!(synced.changed && synced.active_changed);
+        assert_eq!(store.current().text, "fare = 4");
+        assert!(store.idx("tax").is_none());
+        let meal = &store.sheets[store.idx("meal").unwrap()];
+        assert_eq!(meal.text, "meal = 3");
+        assert!(meal.dirty);
+        assert!(!store.sync().changed);
+        store.save().unwrap();
+        let mut reopened = Store::open_at(root.path().into());
+        assert_eq!(reopened.current().text, "fare = 4");
+        assert!(reopened.idx("tax").is_none());
+        let conflicts = reopened.line_conflicts();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].page_id, "meal");
+        assert_eq!(conflicts[0].ours, "meal = 3");
+        assert_eq!(conflicts[0].theirs, "meal = 4");
     }
 
     #[test]
