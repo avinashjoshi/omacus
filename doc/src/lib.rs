@@ -5,7 +5,7 @@
 //! by character. Two libraries that were never the same document are kept side
 //! by side. Nothing here opens a socket.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod state;
 
@@ -59,6 +59,7 @@ struct SourceLine {
 #[cfg(test)]
 thread_local! {
     static LINE_REFS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ID_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,10 +243,7 @@ impl Library {
 
     pub fn conflicts(&self) -> Vec<LineConflict> {
         let mut out = Vec::new();
-        for id in self.page_ids() {
-            let Some((_, page)) = self.find_page(&id) else {
-                continue;
-            };
+        for (id, page) in self.conflict_pages() {
             for (line_id, ours, theirs) in self.read_conflicts(&page) {
                 out.push(LineConflict {
                     page_id: id.clone(),
@@ -670,12 +668,24 @@ impl Library {
         pending
     }
 
+    fn conflict_pages(&self) -> Vec<(String, automerge::ObjId)> {
+        let Some(pages) = self.child(&ROOT, "pages") else {
+            return Vec::new();
+        };
+        let mut first_by_id = HashMap::new();
+        self.doc
+            .list_range(pages, ..)
+            .filter_map(|item| {
+                let page = item.id();
+                let id = self.str_at(&page, "id")?;
+                let first = first_by_id.entry(id.clone()).or_insert(page);
+                Some((id, first.clone()))
+            })
+            .collect()
+    }
+
     fn harvest_conflicts(&mut self) {
-        let ids = self.page_ids();
-        for id in ids {
-            let Some((_, page)) = self.find_page(&id) else {
-                continue;
-            };
+        for (_, page) in self.conflict_pages() {
             if self.bool_at(&page, "sealed") {
                 let all = self.all_str(&page, "body");
                 if all.len() > 1 {
@@ -955,6 +965,10 @@ impl Library {
     }
 
     fn str_at(&self, obj: &automerge::ObjId, key: &str) -> Option<String> {
+        #[cfg(test)]
+        if key == "id" {
+            ID_READS.set(ID_READS.get() + 1);
+        }
         let (value, _) = self.doc.get(obj, key).ok().flatten()?;
         match value {
             Value::Scalar(v) => match v.as_ref() {
@@ -1802,6 +1816,64 @@ mod tests {
             lib.snapshot("trip").as_deref(),
             Some("# Trip Budget\nferry = 50\nmilk $3")
         );
+    }
+
+    #[test]
+    fn checking_for_conflicts_reads_each_page_id_once() {
+        let mut lib = Library::new();
+        for i in 0..16 {
+            lib.reconcile(&format!("page-{i}"), "fare = 4", None);
+        }
+        ID_READS.set(0);
+        assert!(lib.conflicts().is_empty());
+        assert_eq!(ID_READS.get(), 16);
+
+        let other = Library::load(&lib.save()).unwrap();
+        ID_READS.set(0);
+        let lib = lib.union(other);
+        assert_eq!(ID_READS.get(), 16);
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_listing_and_picking_use_the_same_page_after_concurrent_inserts() {
+        let bytes = Library::new().save();
+        let mut a = Library::load(&bytes).unwrap();
+        let mut b = Library::load(&bytes).unwrap();
+        a.reconcile("trip", "fare = 1", None);
+        b.reconcile("trip", "fare = 2", None);
+        assert!(a.add_conflict_on("trip", "fare = 1", "fare = 3"));
+        assert!(b.add_conflict_on("trip", "fare = 2", "fare = 4"));
+        let mut lib = a.union(b);
+        let visible = lib.snapshot("trip").unwrap();
+        let choices = lib.conflicts();
+        assert_eq!(choices.len(), 2);
+        assert!(choices.iter().all(|c| c.ours == visible));
+        assert!(lib.pick("trip", &choices[0].line_id, true));
+        assert_eq!(lib.snapshot("trip").unwrap(), choices[0].theirs);
+        assert!(lib.conflicts().is_empty());
+    }
+
+    #[test]
+    fn conflict_choices_follow_page_and_line_order_across_picks_and_removal() {
+        let mut lib = Library::new();
+        lib.reconcile("trip", "fare = 1\nfood = 2", None);
+        lib.reconcile("notes", "unchanged", None);
+        lib.reconcile("bank", "OMACUS-LOCK/1\nbase", None);
+        let locked = lib.reconcile("bank", "OMACUS-LOCK/1\nhere", Some("OMACUS-LOCK/1\nthere"));
+        let lines = lib.reconcile("trip", "fare = 3\nfood = 4", Some("fare = 5\nfood = 6"));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(locked.len(), 1);
+        let mut lib = Library::load(&lib.save()).unwrap();
+        assert_eq!(lib.conflicts(), [lines.clone(), locked.clone()].concat());
+        assert!(lib.pick("trip", &lines[1].line_id, true));
+        assert_eq!(lib.snapshot("trip").unwrap(), "fare = 3\nfood = 6");
+        assert_eq!(lib.conflicts(), [lines[0].clone(), locked[0].clone()]);
+        assert!(lib.remove_page("trip"));
+        assert_eq!(lib.conflicts(), locked);
+        assert!(lib.pick("bank", "body", false));
+        assert_eq!(lib.snapshot("bank").unwrap(), "OMACUS-LOCK/1\nhere");
+        assert!(lib.conflicts().is_empty());
     }
 
     #[test]
