@@ -152,6 +152,22 @@ test("a rate refresh invalidates copies before the worker replies and ignores an
   await expect(answer).not.toHaveClass(/stale/);
 });
 
+test("an open tab follows fresh rates saved in another tab", async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date("2026-01-10T12:00:00Z"));
+  await open(page, "# Plan\n$10 in EUR");
+  const answer = page.locator(".cm-line .res:not(.stale)");
+  await expect(answer).toHaveText("8 EUR");
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-01-11T12:00:00Z"));
+  await other.route("https://open.er-api.com/**", route => route.fulfill({ json: { rates: { USD: 1, EUR: 0.9 } } }));
+  await other.goto("/app/");
+  await expect(other.locator(".cm-line .res")).toHaveText("9 EUR");
+  await expect.poll(() => page.evaluate(async () => JSON.parse((await import("./store.js")).get("rates")).rates.EUR))
+    .toBe(0.9);
+  expect(await copyPage(page)).toContain("9 EUR");
+  await expect(answer).toHaveText("9 EUR");
+});
+
 test("a copy in progress does not publish a superseded source value", async ({ page }) => {
   await open(page, "# Plan\n@source.cost * 3", { merge: true });
   await expect(page.locator(".cm-line .res")).toHaveText("30");

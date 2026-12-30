@@ -2009,6 +2009,7 @@ function onStoreWrite(key, value) {
   reconcileUnlocks();
   // Each tab keeps its own open sheet.
   if (mine === "shared" || state.order.includes(mine)) state.active = mine;
+  if (key === "rates" && calc) useCachedRates();
   if (currentText() === before && (key === "index" || key === TRASH_KEY || key.startsWith("page:"))) {
     refreshLinkedAnswers();
   }
@@ -4071,17 +4072,20 @@ function setRatesNote(state) {
   note.hidden = state !== "stale";
 }
 
-async function loadRates() {
+function useCachedRates() {
   let cached = null;
   try {
     cached = JSON.parse(store.get("rates") ?? "null");
   } catch {}
   const have = !!(cached?.rates && setRates(JSON.stringify(cached.rates)));
   const age = Number.isFinite(cached?.at) ? Date.now() - cached.at : Infinity;
-  if (have && age < RATES_MAX_AGE) {
-    setRatesNote("fresh");
-    return;
-  }
+  if (!have || age >= RATES_MAX_AGE) return false;
+  setRatesNote("fresh");
+  return true;
+}
+
+async function loadRates() {
+  if (useCachedRates()) return;
   try {
     const res = await fetch(RATES_URL);
     if (!res.ok) throw new Error(String(res.status));
