@@ -145,7 +145,7 @@ test("turning sync off drops this phone from the other list within one poll", as
     await phoneB.getByRole("button", { name: "These match" }).click();
     await includeExistingPages(phoneB);
     await expect(phoneB.locator("[data-sync-linked]")).toBeVisible({ timeout: 45000 });
-    await expect(phoneA.getByText("Harbor phone")).toBeVisible({ timeout: 45000 });
+    await expect(phoneA.getByRole("group", { name: "Harbor phone", exact: true })).toBeVisible({ timeout: 45000 });
 
     await phoneB.locator("[data-action='close-settings']").last().click();
     await phoneB.locator(".cm-content").click();

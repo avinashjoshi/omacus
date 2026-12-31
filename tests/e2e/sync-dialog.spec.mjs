@@ -108,3 +108,86 @@ test("a recovery error sits on the words field", async ({ page }) => {
   await expect(page.getByText(text)).toHaveCount(1);
   await expect(page.locator("[data-sync-note]")).toHaveCount(0);
 });
+
+test("direct setup offers all three paths and returns to the previous task", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto("/app/?sync=1");
+  const panel = page.locator("#panel-sync");
+  await expect(panel.getByRole("button", { name: /Set up sync.*invite/ })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Join with a code/ })).toBeVisible();
+  await panel.getByRole("button", { name: /Use recovery words/ }).click();
+  await expect(panel.locator("textarea")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("heading", { name: "How sync works" })).toBeVisible();
+  await panel.getByRole("button", { name: /Join with a code/ }).click();
+  await panel.locator("[data-join-code]").fill("invalid");
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#sync-field-error")).toBeVisible();
+  await panel.getByRole("button", { name: /Use recovery words/ }).click();
+  await page.locator("[data-settings-back]").click();
+  await expect(panel.locator("[data-join-code]")).toHaveValue("invalid");
+  await expect(panel.locator("[data-join-code]")).toBeFocused();
+  await page.locator("[data-settings-back]").click();
+  await expect(panel.getByRole("heading", { name: "How sync works" })).toBeVisible();
+});
+
+test("the first key after leaving recovery lands at the notebook caret", async ({ page }) => {
+  await page.goto("/app/");
+  await expect(page.locator("[data-sync-status]")).toHaveAttribute("data-ready", "1");
+  const editor = page.locator(".cm-content");
+  await editor.focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("12 + 34");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+,");
+  await page.keyboard.press("ArrowDown");
+  await page.locator("#panel-sync").getByRole("button", { name: /Use recovery words/ }).click();
+  await expect(page.locator("#sync-recovery-words")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText("5");
+  await expect(editor.locator(".cm-line").first()).toContainText("12 + 354");
+});
+
+test("one short pane keeps actions above a long list and returns to the right device", async ({ page }) => {
+  await page.route("**/app/sync.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('id: "phone", name: "Harbor phone", self: false },',
+      `id: "phone", name: "Harbor phone", self: false },
+       ...Array.from({ length: 20 }, (_, i) => ({ id: "desk" + i, name: "Workshop " + i, self: false })),`);
+    await route.fulfill({ response, body });
+  });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto("/app/?syncCard=devices");
+  const panel = page.locator("#panel-sync");
+  const back = page.locator("[data-settings-back]");
+  await expect(back).toBeVisible();
+  const header = await back.boundingBox();
+  await expect(panel.locator("[data-sync-now]")).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator("[data-sync-add]")).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator(".sync-device")).toHaveCount(22);
+  await expect(panel.locator("[data-self] [data-device-action=remove]")).toHaveCount(0);
+  const remote = panel.getByRole("group", { name: "Workshop 19" });
+  const remove = remote.getByRole("button", { name: "Remove" });
+  await remove.click();
+  await expect(panel.getByRole("heading", { name: "Remove Workshop 19?" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await remote.getByRole("button", { name: "Rename" }).click();
+  const field = remote.getByRole("textbox");
+  await field.fill("Window desk");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(field).toBeFocused();
+  await field.press("Enter");
+  await expect(panel.getByRole("group", { name: "Window desk" }).getByRole("button", { name: "Rename" })).toBeFocused();
+  await expect(panel.getByRole("group", { name: "Workshop 18" })).toBeVisible();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await panel.getByRole("button", { name: "Turn sync off" }).click();
+  await expect(panel.getByRole("heading", { name: /Turn sync off on this/ })).toBeVisible();
+  await back.click();
+  await expect(panel.locator("[data-sync-add]")).toBeVisible();
+  expect(await back.boundingBox()).toEqual(header);
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
