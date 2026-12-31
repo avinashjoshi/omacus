@@ -1,8 +1,17 @@
 import SwiftUI
 
+private extension Page {
+    var sharedRow: String { "shared-" + id }
+    var localRow: String { "local-" + id }
+}
+
 @main
 struct OmacusApp: App {
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var workspace = SimulatorPeer.workspace() ?? Workspace()
+    #else
     @State private var workspace = Workspace()
+    #endif
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -14,8 +23,13 @@ struct OmacusApp: App {
                     if QuickCalculation.matches(url) { workspace.startQuickCalculation() }
                 }
                 .onChange(of: phase) {
-                    if phase != .active { workspace.flush(background: true) }
-                    else if workspace.editing { workspace.editor?.becomeFirstResponder() }
+                    if phase != .active {
+                        workspace.shared.leaveForeground()
+                        workspace.flush(background: true)
+                    } else {
+                        workspace.shared.foreground = true
+                        if workspace.editing { workspace.editor?.becomeFirstResponder() }
+                    }
                 }
         }
     }
@@ -54,6 +68,9 @@ struct NotebookView: View {
                 .sheet(isPresented: $workspace.showingPages, onDismiss: workspace.pagesDismissed) {
                     pages.presentationDragIndicator(.visible)
                 }
+                .sheet(isPresented: $workspace.showingSync, onDismiss: workspace.pagesDismissed) {
+                    SyncSheet(workspace: workspace)
+                }
             }
         }
         .font(Theme.label)
@@ -66,7 +83,7 @@ struct NotebookView: View {
     private var pages: some View {
         VStack(alignment: .leading, spacing: Theme.gap) {
             HStack {
-                Text("On this device").font(Theme.title)
+                Text("Pages").font(Theme.title)
                 Spacer()
                 if workspace.showingPages {
                     Button("Done") { workspace.showingPages = false }.frame(minHeight: Theme.touch)
@@ -74,40 +91,68 @@ struct NotebookView: View {
             }.frame(minHeight: Theme.touch).padding(.horizontal, Theme.gap)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(workspace.state.pages) { page in
-                        let selected = workspace.state.page.id == page.id
-                        Button {
-                            guard let index = workspace.state.pages.firstIndex(where: { $0.id == page.id })
-                            else { return }
-                            workspace.select(index)
-                            workspace.showingPages = false
-                        } label: {
-                            HStack(spacing: Theme.gap) {
-                                Rectangle().fill(Color(Theme.accent))
-                                    .frame(width: 3, height: 16).opacity(selected ? 1 : 0)
-                                Text(page.title).lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.horizontal, Theme.gap)
-                            .frame(minHeight: Theme.touch)
-                            .foregroundStyle(Color(selected ? Theme.fg : Theme.dim))
-                            .background(selected ? Color(Theme.sel) : .clear,
-                                        in: RoundedRectangle(cornerRadius: Theme.gap))
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    if workspace.shared.saved != nil {
+                        group("Shared", book: workspace.shared.book, shared: true)
                     }
+                    group("On this device", book: workspace.local, shared: false)
                 }
             }
+            Button(action: workspace.showSync) {
+                HStack(spacing: Theme.gap) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Text("Sync")
+                    Spacer(minLength: 0)
+                    if workspace.shared.saved != nil || workspace.shared.failure != nil {
+                        Text(workspace.shared.status).font(Theme.caption)
+                            .foregroundStyle(Color(workspace.shared.failure == nil ? Theme.dim : Theme.danger))
+                    }
+                }
+                .padding(.horizontal, Theme.gap)
+                .frame(minHeight: Theme.touch)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("pages-sync")
         }
         .padding(Theme.gap)
         .background(Color(Theme.side).ignoresSafeArea())
     }
 
+    @ViewBuilder
+    private func group(_ title: String, book: Notebook, shared: Bool) -> some View {
+        Text(title).font(Theme.caption).foregroundStyle(Color(Theme.dim))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.gap)
+        ForEach(book.pages, id: shared ? \.sharedRow : \.localRow) { page in
+            let selected = workspace.sharing == shared && book.page.id == page.id
+            Button {
+                let current = shared ? workspace.shared.book : workspace.local
+                guard let index = current.pages.firstIndex(where: { $0.id == page.id })
+                else { return }
+                workspace.select(index, shared: shared)
+                workspace.showingPages = false
+            } label: {
+                HStack(spacing: Theme.gap) {
+                    Rectangle().fill(Color(Theme.accent))
+                        .frame(width: 3, height: 16).opacity(selected ? 1 : 0)
+                    Text(page.title).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, Theme.gap)
+                .frame(minHeight: Theme.touch)
+                .foregroundStyle(Color(selected ? Theme.fg : Theme.dim))
+                .background(selected ? Color(Theme.sel) : .clear,
+                            in: RoundedRectangle(cornerRadius: Theme.gap))
+                .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier(shared ? page.sharedRow : page.localRow)
+        }
+    }
+
     private func notebook(wide: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.gap) {
-                if workspace.state.returnID != nil {
+                if workspace.hasReturn {
                     Button { workspace.returnToPage() } label: {
                         Image(systemName: "chevron.backward").frame(width: Theme.touch, height: Theme.touch)
                     }
@@ -125,15 +170,28 @@ struct NotebookView: View {
                 }
                 .accessibilityLabel("Pages")
                 .keyboardShortcut("b")
-                Text(workspace.state.page.title).font(Theme.title).lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(workspace.state.page.title).font(Theme.title).lineLimit(1)
+                    if workspace.shared.saved != nil {
+                        Text(workspace.sharing ? "Shared" : "On this device").font(Theme.caption)
+                            .foregroundStyle(Color(Theme.dim)).lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
                 if workspace.copied != nil {
                     Text("Copied").font(Theme.caption).foregroundStyle(Color(Theme.dim))
                 }
+                if workspace.sharing {
+                    Button(workspace.shared.status, action: workspace.showSync)
+                        .font(Theme.caption).frame(minWidth: Theme.touch, minHeight: Theme.touch)
+                        .foregroundStyle(Color(workspace.shared.failure == nil ? Theme.accent : Theme.danger))
+                        .accessibilityIdentifier("shared-status")
+                        .fixedSize()
+                }
                 Button { workspace.addPage() } label: {
                     Image(systemName: "plus").frame(width: Theme.touch, height: Theme.touch)
                 }
-                .accessibilityLabel("New page")
+                .accessibilityLabel(workspace.shared.saved == nil ? "New page" : "New page on this device")
                 .keyboardShortcut("n")
             }
             .padding(.horizontal, Theme.gap)
@@ -145,7 +203,9 @@ struct NotebookView: View {
                 error("Couldn’t calculate this page.") { workspace.recalculate() }
             }
             EditorView(workspace: workspace, page: workspace.state.page, answers: workspace.answers,
-                       editing: workspace.editing, copied: workspace.copied, quickEntry: workspace.quickEntry)
+                       editing: workspace.editing, copied: workspace.copied, quickEntry: workspace.quickEntry,
+                       shared: workspace.sharing, replacement: workspace.replacement,
+                       blocked: workspace.sharing && workspace.shared.blocked)
                 .frame(maxWidth: 832, maxHeight: .infinity)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if workspace.editing {

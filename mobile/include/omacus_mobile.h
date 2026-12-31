@@ -85,7 +85,7 @@ int32_t omacus_pair_confirm(OmacusPairing *pair, OmacusRelay relay,
 void omacus_pair_close(OmacusPairing *pair);
 
 /* Checkpoint is PRIVATE PLAINTEXT: seal before persistence. Only reopen
- * authenticated bytes. Snapshot contains pages only. Free all replies with
+ * authenticated bytes. Snapshot returns JSON {pages, pending}. Free all replies with
  * omacus_free_reply. On INTERNAL discard the handle. */
 int32_t omacus_sync_open(OmacusBytes checkpoint, OmacusSession **out);
 OmacusReply omacus_sync_checkpoint(OmacusSession *session);

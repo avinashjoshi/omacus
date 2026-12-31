@@ -12,6 +12,19 @@ struct PairingMatch: Decodable {
 struct SharedNotebook {
     let revision: UUID
     let pages: [Page]
+    let pending: Bool
+}
+
+protocol SyncClient: Actor {
+    func open() async throws -> SharedNotebook?
+    func request(code: String, name: String) async throws -> (id: UUID, match: PairingMatch)
+    func approved(_ id: UUID) async throws -> Bool
+    func cancel(_ id: UUID) async
+    func confirm(_ id: UUID, matching: PairingMatch, offline: Data,
+                 selected: [String]) async throws -> SharedNotebook
+    func saveConfirmation(_ id: UUID) async throws -> SharedNotebook
+    func edit(_ revision: UUID, id: String, text: String) async throws -> SharedNotebook
+    func exchange(_ revision: UUID) async throws -> SharedNotebook
 }
 
 private func checkSync(_ status: Int32) throws {
@@ -83,15 +96,19 @@ private final class Session {
     init(_ pointer: OpaquePointer) { self.pointer = pointer }
     deinit { omacus_sync_close(pointer) }
 
-    func pages() throws -> [Page] {
-        struct Snapshot: Decodable { let pages: [Page] }
+    func snapshot() throws -> SharedNotebook {
+        struct Snapshot: Decodable {
+            let pages: [Page]
+            let pending: Bool
+        }
         return try readSync(omacus_sync_snapshot(pointer)) {
-            try JSONDecoder().decode(Snapshot.self, from: $0).pages
+            let view = try JSONDecoder().decode(Snapshot.self, from: $0)
+            return SharedNotebook(revision: UUID(), pages: view.pages, pending: view.pending)
         }
     }
 }
 
-actor ForegroundSync {
+actor ForegroundSync: SyncClient {
     static let shared = ForegroundSync()
     private let queue = DispatchSerialQueue(label: "com.omacus.sync", qos: .default)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -173,6 +190,7 @@ actor ForegroundSync {
         try checkSync(status)
         guard let pointer else { throw SyncFailure.invalid }
         unsaved = Session(pointer)
+        try Task.checkCancellation()
         return try saveConfirmation(id)
     }
 
@@ -198,23 +216,21 @@ actor ForegroundSync {
             if sealed != nil { throw SyncFailure.protection }
             return nil
         }
-        let pages = try restore(bytes).pages()
-        return installed(bytes, pages: pages)
+        return installed(bytes, try restore(bytes).snapshot())
     }
 
-    private func installed(_ bytes: Data, pages: [Page]) -> SharedNotebook {
-        let next = UUID()
-        revision = next
+    private func installed(_ bytes: Data, _ view: SharedNotebook) -> SharedNotebook {
+        revision = view.revision
         sealed = bytes
-        return SharedNotebook(revision: next, pages: pages)
+        return view
     }
 
     private func commit(_ session: Session, replacing previous: Data?) throws -> SharedNotebook {
-        let pages = try session.pages()
+        let view = try session.snapshot()
         let bytes = try readSync(omacus_sync_checkpoint(session.pointer)) {
             try store.save($0, replacing: previous)
         }
-        return installed(bytes, pages: pages)
+        return installed(bytes, view)
     }
 
     private func update(_ expected: UUID, _ work: (OpaquePointer) throws -> Void) throws -> SharedNotebook {
@@ -222,6 +238,7 @@ actor ForegroundSync {
         guard expected == revision, let sealed, try store.read() == sealed else { throw SyncFailure.stale }
         let session = try restore(sealed)
         try work(session.pointer)
+        try Task.checkCancellation()
         return try commit(session, replacing: sealed)
     }
 

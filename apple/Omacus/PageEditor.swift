@@ -7,6 +7,9 @@ struct EditorView: UIViewRepresentable {
     let editing: Bool
     let copied: Int?
     let quickEntry: Int
+    let shared: Bool
+    let replacement: Int
+    let blocked: Bool
 
     func makeUIView(context: Context) -> EditorPane {
         EditorPane(workspace)
@@ -14,7 +17,8 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
-        if editing, workspace.editing, !pane.editor.isFirstResponder {
+        if pane.editor.isEditable == blocked { pane.editor.isEditable = !blocked }
+        if !blocked, editing, workspace.editing, !pane.editor.isFirstResponder {
             pane.editor.becomeFirstResponder()
         }
     }
@@ -42,6 +46,8 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     let editor = PageEditor(usingTextLayoutManager: false)
     private let workspace: Workspace
     private var pageID: String?
+    private var shared = false
+    private var replacement = 0
     private var quickEntry = 0
     private var revision: UInt64?
     private var copied: Int?
@@ -87,24 +93,28 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     }
 
     func display(_ page: Page, answers: Answers?, copied: Int?, quickEntry: Int) {
-        let switching = pageID != page.id || self.quickEntry != quickEntry
-        if switching {
+        let switching = pageID != page.id || shared != workspace.sharing || self.quickEntry != quickEntry
+        let replacing = replacement != workspace.replacement
+        if switching || replacing {
             editor.delegate = nil
             pageID = page.id
+            shared = workspace.sharing
+            replacement = workspace.replacement
             self.quickEntry = quickEntry
+            let offset = editor.contentOffset
             editor.undoManager?.removeAllActions()
             editor.text = page.text
             let range = workspace.state.selection
             editor.selectedRange = Range(range, in: page.text) == nil
                 ? NSRange(location: 0, length: 0) : range
-            editor.contentOffset = .zero
+            editor.contentOffset = switching ? .zero : offset
             editor.delegate = self
         }
         hint.isHidden = !page.text.isEmpty || editor.isFirstResponder
-        guard switching || revision != answers?.revision || self.copied != copied else { return }
+        guard switching || replacing || revision != answers?.revision || self.copied != copied else { return }
         self.copied = copied
         rebuild(answers)
-        if switching { editor.scrollRangeToVisible(editor.selectedRange) }
+        if switching || replacing { editor.scrollRangeToVisible(editor.selectedRange) }
     }
 
     override func layoutSubviews() {
@@ -227,13 +237,13 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        guard pageID == workspace.state.page.id else { return }
+        guard pageID == workspace.state.page.id, shared == workspace.sharing else { return }
         workspace.edit(textView.text, selection: textView.selectedRange)
         rebuild(nil)
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-        guard pageID == workspace.state.page.id else { return }
+        guard pageID == workspace.state.page.id, shared == workspace.sharing else { return }
         workspace.move(textView.selectedRange)
     }
 
