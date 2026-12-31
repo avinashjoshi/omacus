@@ -351,6 +351,17 @@ Don’t: let the page underneath own a command, assume a matching handle means t
 
 Web Settings has its own full-height phone layout (see Web Settings below). The heading and Close stay on screen in every section.
 
+### Desktop page review
+
+Ctrl/Cmd+J keeps the high switcher. A result shows the page, its handle and location, and a matching line for a body hit. Keep protected text out of excerpts. Arrows reveal the selection, Enter opens it, Shift+Enter previews it, and Esc returns. Tab changes scope when there is a sync set. The displayed field doesn’t move the editor’s input-method focus.
+
+Preview and Recently deleted temporarily use the whole window. A wide preview pairs the document with sharing choices; narrow windows stack them in one scroll. Back returns to the search or notebook without switching the open page. Plain text includes formulas and current answers. An editable link contains only the page text. Identify linked handles and ask before opening a link against local pages. Recovery has its own read-only list and detail, with Restore above and permanent removal separate. Cancel has initial focus for permanent removal and PDF replacement.
+
+Review changes names the page, shows the alternatives and a changed answer when available, and separates selection from Save choice. Keep both is for one unambiguous change to an unprotected page. Decide later leaves the review available above the page. Never show a locked body or infer which device made an edit.
+
+Do: keep the page ID attached to every action. Show focus with the accent ring.
+Don’t: let the editor’s shortcuts act through a review, or save a choice on dismissal.
+
 ### Toasts
 
 A surface card, border, radius 12, centered at the bottom. It rises above the on-screen keyboard (`--kb`, measured from the visual viewport), so Undo is never behind the keys. Only its button takes a tap. Whatever is under its words can still be pressed. It fades. Errors use `danger()`. Undo and "Open folder" are quiet text buttons in the accent. One toast. A new one replaces the old one.
@@ -547,7 +558,7 @@ Don't: give it a kicker or a serif headline, name a phone brand, say "PWA", or p
 
 ### Preview and PDF typography
 
-The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button on desktop. The web app has a quiet Back button and makes Copy the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
+The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Back or Edit is quiet and Copy is the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
 
 A fenced code block in the on-screen preview uses the hover fill, the border token, an 8px radius, and the monospace face, with 8px of side padding and 6px above and below. A long line wraps. Print and PDF use the paper fill and Courier, above, not the screen accent.
 
