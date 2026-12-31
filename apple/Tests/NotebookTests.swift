@@ -110,6 +110,7 @@ final class NotebookTests: XCTestCase {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let appWindow = try XCTUnwrap(scene.keyWindow)
         let window = UIWindow(windowScene: scene)
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
         let parent = UIViewController()
@@ -127,6 +128,12 @@ final class NotebookTests: XCTestCase {
         try await waitFor { workspace.editor != nil }
         let editor = try XCTUnwrap(workspace.editor)
         XCTAssertTrue(editor.becomeFirstResponder())
+        let ended = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification, object: editor, queue: nil
+        ) { _ in
+            XCTFail("Editing ended during typing: \(Thread.callStackSymbols.prefix(30))")
+        }
+        defer { NotificationCenter.default.removeObserver(ended) }
         editor.insertText("12 × 50")
         await workspace.calculation?.value
         XCTAssertEqual(workspace.answers?.lines, ["600"])
@@ -141,18 +148,23 @@ final class NotebookTests: XCTestCase {
         editor.selectedRange = caret
         let vertical = Regions(division: CGRect(x: 390, y: 0, width: 20, height: 580))
         let horizontal = Regions(division: CGRect(x: 0, y: 280, width: 820, height: 20))
-        for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
-                                 (320, Regions()), (680, Regions()), (375, Regions())] {
-            controller.view.bounds.size.width = CGFloat(width)
-            workspace.regions = regions
-            controller.view.layoutIfNeeded()
-            await nextFrame()
-            XCTAssertTrue(workspace.editor === editor)
-            XCTAssertTrue(editor.isFirstResponder, "Lost focus at \(width)pt, \(regions)")
-            XCTAssertEqual(editor.selectedRange, caret)
-            let position = try XCTUnwrap(editor.selectedTextRange?.start)
-            let cursor = editor.convert(editor.caretRect(for: position), to: window)
-            XCTAssertTrue(window.bounds.contains(cursor), "Off-screen caret \(cursor) at \(width)pt")
+        XCTAssertTrue(editor.isFirstResponder, "Lost focus before the first resize")
+        for pass in 1...2 {
+            if pass == 2 { appWindow.makeKey() }
+            for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
+                                     (320, Regions()), (680, Regions()), (375, Regions())] {
+                controller.view.bounds.size.width = CGFloat(width)
+                workspace.regions = regions
+                controller.view.layoutIfNeeded()
+                await nextFrame()
+                XCTAssertTrue(workspace.editor === editor)
+                XCTAssertTrue(editor.window === scene.keyWindow, "Not in the key window on pass \(pass)")
+                XCTAssertTrue(editor.isFirstResponder, "Lost focus at \(width)pt, \(regions), pass \(pass)")
+                XCTAssertEqual(editor.selectedRange, caret)
+                let position = try XCTUnwrap(editor.selectedTextRange?.start)
+                let cursor = editor.convert(editor.caretRect(for: position), to: window)
+                XCTAssertTrue(window.bounds.contains(cursor), "Off-screen caret \(cursor) at \(width)pt")
+            }
         }
         editor.insertText("0")
         XCTAssertEqual(editor.text, "12 × 50\n18 × 204")
@@ -163,8 +175,12 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(UIPasteboard.general.string, "432")
         editor.selectedRange = NSRange(location: 15, length: 0)
         editor.insertText("\n")
-        editor.paste(nil)
+        guard UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.paste(_:)),
+                                              to: nil, from: nil, for: nil) else {
+            return XCTFail("The key window could not route Paste to the editor")
+        }
         try await waitFor { editor.text == "12 × 50\n18 × 24\n432" }
+        NotificationCenter.default.removeObserver(ended)
         editor.insertText("\n5 ft 11 in in cm\n1234567890 * -1234567890\n// 🍊 café")
         await workspace.calculation?.value
         XCTAssertEqual(workspace.answers?.lines.count, 6)
