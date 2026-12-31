@@ -5229,7 +5229,6 @@ function newPageHere(id) {
 
 function renamePage(id) {
   if (pageConcealed(id)) return toast("Unlock this page first.");
-  if (id === state.active) flushSave();
   const original = shownPlain(id);
   const replace = pageTitleEdit(original, "").to > 0;
   const field = nameField(replace ? heading(original) : "");
@@ -5826,6 +5825,7 @@ function nudge(id, step) {
 
 function openRowMenu(row, x, y, anchor) {
   if (!row) return;
+  flushSave();
   const id = row.dataset.id;
   if (row.dataset.kind === "folder") {
     const items = [

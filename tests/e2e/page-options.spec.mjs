@@ -69,6 +69,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("a row keeps its identity after reorder; rename preserves the open selection, formula and handle", async ({ page }) => {
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => schedule(fn, fn.name === "flushSave" ? 60000 : ms, ...args);
+  });
   const draft = await editor(page, true);
   const more = row(page, "math").locator(".row-more");
   await more.press("Enter");
@@ -96,6 +100,7 @@ test("a row keeps its identity after reorder; rename preserves the open selectio
   await expect(row(page, "costs")).toHaveText("New name");
   expect(await stored(page, "page:costs")).toBe("# New name\ncost = 32");
   expect(await stored(page, "page:ledger")).toBe(pages.ledger);
+  expect(await stored(page, "page:draft")).toBe(draft.text);
   await page.reload();
   await expect(row(page, "math")).toHaveText("Venue");
   expect((await editor(page)).text).toBe(draft.text);
