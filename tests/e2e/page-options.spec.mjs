@@ -143,6 +143,32 @@ test("rename the current page without overwriting the note or moving a body sele
   expect(await stored(page, "page:draft")).toBe(after.text);
 });
 
+test("the app example shows the default while a page, preview and print keep their override", async ({ page }) => {
+  await option(page, "draft", "Page settings…");
+  await sheet(page).getByRole("button", { name: "Inline" }).click();
+  await save(page).click();
+  await expect(sheet(page)).toBeHidden();
+  await page.keyboard.press("Control+,");
+  const sample = page.locator(".answer-example div").first();
+  await expect(page.getByRole("radio", { name: "Column" })).toBeChecked();
+  await expect(sample).toHaveCSS("justify-content", "space-between");
+  await page.keyboard.press("Control+\\");
+  await expect(page.getByRole("radio", { name: "Inline" })).toBeChecked();
+  await expect(sample).toHaveCSS("justify-content", "start");
+  await page.getByRole("radio", { name: "Column" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body")).toHaveClass(/answers-inline/);
+  await page.keyboard.press("Control+p");
+  const line = page.locator(".md p.line:has(.pill)").first();
+  await expect(line).toHaveCSS("display", "block");
+  await page.emulateMedia({ media: "print" });
+  await expect(line).toHaveCSS("display", "block");
+  await page.emulateMedia({ media: "screen" });
+  await page.keyboard.press("Escape");
+  await row(page, "costs").locator(".side-name").click();
+  await expect(page.locator("body")).not.toHaveClass(/answers-inline/);
+});
+
 test("handle changes target the named page and eligible references, not the draft", async ({ page }) => {
   const draft = await editor(page, true);
   await option(page, "costs", "Page settings…");

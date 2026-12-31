@@ -2089,7 +2089,7 @@ body.answers-inline .res {
   column-gap: 1.2em;
 }
 
-.answers-inline .answer-example div { justify-content: start; }
+#panel-settings:has([name=answers][value=inline]:checked) .answer-example div { justify-content: start; }
 .answer-example b { color: var(--app-def); font-weight: inherit; }
 .answer-example i { color: var(--app-var); font-style: normal; }
 .answer-example strong { color: var(--app-accent); font-weight: 500; }

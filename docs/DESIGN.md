@@ -418,7 +418,7 @@ At 800×470 and up, keep a fixed rail with Appearance & editing, Sync, Privacy, 
 Do: scroll the detail pane, including the list of synced devices and the actions after it. Keep the header and rail in place. Open direct links in the requested section.
 Don't: nest another scrollable list in a panel or put controls under the notebook bar.
 
-Use a segmented radio pair for Column and Inline. The sample follows the same app-wide theme and answer display as the editor. Preview and PDF follow the answer display too. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
+Use a segmented radio pair for Column and Inline. The sample shows the app default even if the open page has its own layout. A choice in Page settings overrides the default on this device for that page, its preview and its PDF. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
 
 Privacy shows the idle timer for password-protected pages and folders, not an app lock: 1, 5 (default), 15, 30 or 60 minutes, or Never. Keep the password warning alongside the timer.
 

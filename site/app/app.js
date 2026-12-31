@@ -1023,7 +1023,7 @@ addEventListener("keydown", (event) => {
 function toggleAnswers() {
   const key = "answers:" + state.active;
   const current = store.get(key);
-  if (current === "column" || current === "inline") {
+  if (el.settings.hidden && (current === "column" || current === "inline")) {
     store.set(key, current === "inline" ? "column" : "inline");
     applyAnswerLayout();
     toast(current === "column" ? "Answers sit after each line on this page." : "Answers are in the column on this page.");
@@ -1032,7 +1032,7 @@ function toggleAnswers() {
   settings.hideAnswers = !settings.hideAnswers;
   saveSettings();
   applySettings();
-  toast(settings.hideAnswers ? "Answers sit after each line." : "Answers are in the column.");
+  toast(settings.hideAnswers ? "Answers sit after each line by default." : "Answers are in the column by default.");
 }
 
 applySettings();
