@@ -174,6 +174,31 @@ test("the app example shows the default while a page, preview and print keep the
   await expect(page.locator("body")).not.toHaveClass(/answers-inline/);
 });
 
+test("another row’s preview and print use its layout without restyling the open draft", async ({ page }) => {
+  for (const [id, choice] of [["draft", "Inline"], ["math", "Column"]]) {
+    await option(page, id, "Page settings…");
+    await sheet(page).getByRole("button", { name: choice }).click();
+    await save(page).click();
+  }
+  for (const [target, display] of [["math", "grid"], ["draft", "block"]]) {
+    const before = await editor(page);
+    await option(page, target, "Preview & share…");
+    const line = page.locator(".md p.line:has(.pill)").first();
+    await expect(line).toContainText(target === "math" ? "18 * 24" : "seats");
+    for (const media of ["screen", "print"]) {
+      await page.emulateMedia({ media });
+      await expect(line).toHaveCSS("display", display);
+      await expect(line.locator(".pill")).toHaveCSS("margin-left", display === "grid" ? "0px" : /^[1-9]/);
+    }
+    await page.emulateMedia({ media: "screen" });
+    await page.keyboard.press("Escape");
+    await expect(row(page, target).locator(".row-more")).toBeFocused();
+    expect(await editor(page)).toEqual(before);
+    expect(await page.locator("body").evaluate(body => body.classList.contains("answers-inline"))).toBe(display === "grid");
+    if (target === "math") await row(page, target).locator(".side-name").click();
+  }
+});
+
 test("handle changes target the named page and eligible references, not the draft", async ({ page }) => {
   const draft = await editor(page, true);
   await option(page, "costs", "Page settings…");

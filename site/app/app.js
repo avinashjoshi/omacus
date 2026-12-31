@@ -839,10 +839,16 @@ function updateSettingsControls() {
     : "With Never selected, inactivity won’t lock your pages. Use Lock now when you’re done.";
 }
 
+let output = null;
+
+function answersInline(id) {
+  const layout = store.get("answers:" + id);
+  return layout === "inline" || (layout !== "column" && settings.hideAnswers);
+}
+
 function applyAnswerLayout() {
-  const layout = store.get("answers:" + state.active);
-  const inline = layout === "inline" || (layout !== "column" && settings.hideAnswers);
-  document.body.classList.toggle("answers-inline", inline);
+  document.body.classList.toggle("answers-inline", answersInline(state.active));
+  if (output) el.pagePreviewBody.classList.toggle("answers-inline", answersInline(output.id));
 }
 
 const settingsRail = $(".settings-rail");
@@ -2858,7 +2864,6 @@ function clearPreview() {
 // Ctrl+P: the page rendered as notes, with each answer in brackets. This is what
 // prints. Esc, or Edit, returns to the plain-text page.
 let pagePreviewOpen = false;
-let output = null;
 
 function openPagePreview(id = state.active, row = null, fromSearch = false) {
   if (preview || !id || pageConcealed(id) || (id === "shared" ? !state.shared : !state.texts.has(id))) return;
@@ -2867,6 +2872,7 @@ function openPagePreview(id = state.active, row = null, fromSearch = false) {
   const drawer = el.page.classList.contains("drawer");
   if (drawer) setDrawer(false);
   output = { id, row, fromSearch, drawer };
+  applyAnswerLayout();
   el.editor.inert = true;
   pagePreviewOpen = true;
   el.pagePreview.hidden = false;

@@ -2613,12 +2613,12 @@ body.answers-inline .res {
 
 .md a { color: var(--app-accent); }
 
-body.answers-inline .md p.line,
-body.answers-inline .md li {
+.page-preview-body.answers-inline .md p.line,
+.page-preview-body.answers-inline .md li {
   display: block;
 }
 
-body.answers-inline .md .pill {
+.page-preview-body.answers-inline .md .pill {
   min-width: 0;
   margin-left: 0.45em;
 }
@@ -2746,8 +2746,8 @@ body.answers-inline .md .pill {
     min-height: 1.45em;
   }
 
-  body.app-page.answers-inline .md p.line,
-  body.app-page.answers-inline .md li {
+  body.app-page .page-preview-body.answers-inline .md p.line,
+  body.app-page .page-preview-body.answers-inline .md li {
     display: block;
   }
 
@@ -2819,7 +2819,7 @@ body.answers-inline .md .pill {
     -webkit-print-color-adjust: exact;
   }
 
-  body.app-page.answers-inline .pill {
+  body.app-page .page-preview-body.answers-inline .pill {
     min-width: 0;
   }
 }

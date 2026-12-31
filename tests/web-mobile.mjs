@@ -1038,9 +1038,9 @@ if (pkg) {
     root.scrollTop = root.scrollHeight;
     const canPreview = root.scrollHeight > root.clientHeight + 40 && root.scrollTop > before + 40;
     root.scrollTop = 0;
-    document.body.classList.add("answers-inline");
+    root.classList.add("answers-inline");
     const inline = getComputedStyle(root.querySelector("p.line")).display;
-    document.body.classList.remove("answers-inline");
+    root.classList.remove("answers-inline");
     return {
       blanks: (html.match(/class="line blank"/g) || []).length,
       note: note?.textContent || "",
@@ -1061,9 +1061,9 @@ if (pkg) {
   if (shots) {
     await evalJson(`document.querySelector("[data-page-preview-body]").scrollTop = 0`);
     await plainShot(join(shots, "preview-column.png"));
-    await evalJson(`document.body.classList.add("answers-inline")`);
+    await evalJson(`document.querySelector("[data-page-preview-body]").classList.add("answers-inline")`);
     await plainShot(join(shots, "preview-inline.png"));
-    await evalJson(`document.body.classList.remove("answers-inline")`);
+    await evalJson(`document.querySelector("[data-page-preview-body]").classList.remove("answers-inline")`);
   }
   await evalJson(`(() => {
     document.querySelector("[data-page-preview]").hidden = true;
