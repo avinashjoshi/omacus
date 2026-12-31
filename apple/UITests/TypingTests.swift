@@ -221,6 +221,12 @@ final class TypingTests: XCTestCase {
         let first = app.buttons["12 × 50"].firstMatch
         if !first.waitForExistence(timeout: 2) { app.buttons["Pages"].tap() }
         XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let privacy = app.descendants(matching: .any)["pages-privacy"]
+        XCTAssertTrue(privacy.waitForExistence(timeout: 5))
+        XCTAssertEqual(privacy.label, "Privacy policy")
+        XCTAssertTrue(privacy.isHittable)
+        XCTAssertGreaterThanOrEqual(privacy.frame.height, 44)
+        capture("pages-privacy")
         first.tap()
         XCTAssertEqual(editor.value as? String, "12 × 50\n18 × 24")
         let answer = app.buttons["answer-1"]

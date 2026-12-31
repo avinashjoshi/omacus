@@ -21,6 +21,7 @@ Each page shows the inputs and answers as text. Open the example in the web app 
 
 ## Offline use and privacy
 
+- [iPhone and iPad privacy](https://omacus.com/privacy/#ios): Quick calculation stays local. The iOS beta can join an existing shared notebook and copy selected pages into it.
 - [Offline calculations](https://omacus.com/docs/#faq): calculations run locally. The web app needs a first online load. Cached exchange rates can go stale.
 - [Storage and sharing](https://omacus.com/privacy/): desktop pages are local plain text unless locked. Web pages are stored in the browser. Anyone with a share link can read the page inside it.
 - [Sync](https://omacus.com/sync/): optional and invite-only on desktop and web. Synced pages are encrypted on the device before a copy leaves. The server cannot read them.

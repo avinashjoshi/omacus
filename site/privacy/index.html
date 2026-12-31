@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy: where Omacus saves your pages and what it sends</title>
-  <meta name="description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
+  <meta name="description" content="How Omacus saves pages on iPhone, iPad, desktop and web, what optional Sync sends, and what a share link contains.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/privacy/">
   <meta name="theme-color" content="#090909">
@@ -13,14 +13,14 @@
   <meta property="og:site_name" content="Omacus">
   <meta property="og:url" content="https://omacus.com/privacy/">
   <meta property="og:title" content="Privacy">
-  <meta property="og:description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
+  <meta property="og:description" content="How Omacus saves pages on iPhone, iPad, desktop and web, what optional Sync sends, and what a share link contains.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Privacy">
-  <meta name="twitter:description" content="Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.">
+  <meta name="twitter:description" content="How Omacus saves pages on iPhone, iPad, desktop and web, what optional Sync sends, and what a share link contains.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
@@ -37,7 +37,7 @@
    "@type": "WebPage",
    "@id": "https://omacus.com/privacy/#page",
    "headline": "Privacy",
-   "description": "Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.",
+   "description": "How Omacus saves pages on iPhone, iPad, desktop and web, what optional Sync sends, and what a share link contains.",
    "url": "https://omacus.com/privacy/",
    "inLanguage": "en",
    "dateModified": "{{lastmod}}",
@@ -115,6 +115,7 @@
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Omacus</a></nav>
   <nav class="toc" aria-label="On this page">
     <p>On this page</p>
+    <a href="#ios">Omacus on iPhone and iPad</a>
     <a href="#desktop">The desktop app</a>
     <a href="#web-app">The web app</a>
     <a href="#share-links">Share links</a>
@@ -125,8 +126,19 @@
   <article class="prose page-body">
     <span class="kicker">// privacy</span>
     <h1>Privacy</h1>
-    <p class="lead">The Omacus app has no ads or analytics. Pages stay on this device by default. Optional, invite-only <a href="/sync/">sync</a> sends an encrypted copy on desktop and web. This page lists what is sent, and why.</p>
-<h2 id="desktop">The desktop app</h2>
+    <p class="lead">Omacus has no ads or built-in analytics. It saves pages on your device by default. Optional, invite-only <a href="/sync/">Sync</a> sends an encrypted copy of shared pages.</p>
+<h2 id="ios">Omacus on iPhone and iPad</h2>
+    <ul>
+      <li><strong>On this device.</strong> Omacus calculates locally. It saves your pages, the open page and cursor positions in files protected by iOS. Your device backups may include local pages. Tapping an answer copies it to the system clipboard.</li>
+      <li><strong>Quick calculation.</strong> The widget opens the same local page each time. It doesn’t display your calculations. Omacus saves what you type on that page and never includes it in Sync.</li>
+      <li><strong>Optional Sync.</strong> In Pages → Sync, you can join an existing notebook. You choose which local pages to copy when you join. The originals and new local pages stay separate. Omacus exchanges encrypted shared pages when you join or request a sync. It encrypts the local Sync copy with a key in this device’s Keychain and excludes that copy from backups.</li>
+      <li><strong>What the server sees.</strong> Cloudflare hosts the Omacus Sync service. It handles your IP address, request times, account and device identifiers, public keys and encrypted data sizes to connect devices, check access and store changes. The device name you enter is visible during pairing. The server can’t read page names or text.</li>
+      <li><strong>Stopping Sync and deleting data.</strong> On a linked computer, open Settings → Sync → Devices and remove this device to stop future access. That doesn’t erase existing copies. Deleting the app removes its local files, not device backups, pages on other devices or the shared notebook on the server. The server keeps the shared notebook until deleted and keeps encrypted nightly backups for about 30 days.</li>
+      <li><strong>TestFlight.</strong> When you test a beta, Apple automatically collects crash logs and usage information and shares them with the developer to help improve Omacus. Apple also shares feedback you send. These reports may include your name and email address. See <a href="https://www.apple.com/legal/privacy/data/en/test-flight/">TestFlight &amp; Privacy</a>.</li>
+      <li><strong>Deletion requests.</strong> To request deletion of Sync or beta testing data, contact the developer through Omacus in TestFlight. Don’t include page contents, join codes or recovery words.</li>
+    </ul>
+
+    <h2 id="desktop">The desktop app</h2>
     <ul>
       <li><strong>Your pages</strong> live in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
       <li><strong>On the disk.</strong> Pages that are not locked are plain text in that folder. Turn on full-disk encryption for the computer. Lock a page when the note is sensitive. The seal on a synced copy stops the server from reading it. It does not hide the folder on the computer.</li>
