@@ -13,6 +13,7 @@ struct SharedNotebook {
     let revision: UUID
     let pages: [Page]
     let pending: Bool
+    var position: SharedPosition?
 }
 
 protocol SyncClient: Actor {
@@ -23,7 +24,7 @@ protocol SyncClient: Actor {
     func confirm(_ id: UUID, matching: PairingMatch, offline: Data,
                  selected: [String]) async throws -> SharedNotebook
     func saveConfirmation(_ id: UUID) async throws -> SharedNotebook
-    func edit(_ revision: UUID, id: String, text: String) async throws -> SharedNotebook
+    func save(_ revision: UUID, edit: Page?, position: SharedPosition?) async throws -> SharedNotebook
     func exchange(_ revision: UUID) async throws -> SharedNotebook
 }
 
@@ -117,7 +118,7 @@ actor ForegroundSync: SyncClient {
     private let relay: SyncRelay
     private var pairing: Pairing?
     private var unsaved: Session?
-    private var revision: UUID?
+    private var current: SharedNotebook?
     private var sealed: Data?
 
     private init() {
@@ -201,13 +202,13 @@ actor ForegroundSync: SyncClient {
         return result
     }
 
-    private func restore(_ bytes: Data) throws -> Session {
-        var checkpoint = try store.open(bytes)
-        defer { checkpoint.resetBytes(in: 0..<checkpoint.count) }
+    private func restore(_ bytes: Data) throws -> (Session, SharedPosition?) {
+        var record = try store.record(bytes)
+        defer { record.checkpoint.resetBytes(in: 0..<record.checkpoint.count) }
         var pointer: OpaquePointer?
-        try borrowed(checkpoint) { try checkSync(omacus_sync_open($0, &pointer)) }
+        try borrowed(record.checkpoint) { try checkSync(omacus_sync_open($0, &pointer)) }
         guard let pointer else { throw SyncFailure.invalid }
-        return Session(pointer)
+        return (Session(pointer), record.position)
     }
 
     func open() throws -> SharedNotebook? {
@@ -216,42 +217,57 @@ actor ForegroundSync: SyncClient {
             if sealed != nil { throw SyncFailure.protection }
             return nil
         }
-        return installed(bytes, try restore(bytes).snapshot())
+        let (session, position) = try restore(bytes)
+        var view = try session.snapshot()
+        view.position = position
+        return installed(bytes, view)
     }
 
     private func installed(_ bytes: Data, _ view: SharedNotebook) -> SharedNotebook {
-        revision = view.revision
+        current = view
         sealed = bytes
         return view
     }
 
-    private func commit(_ session: Session, replacing previous: Data?) throws -> SharedNotebook {
-        let view = try session.snapshot()
+    private func commit(_ session: Session, position: SharedPosition? = nil,
+                        replacing previous: Data?) throws -> SharedNotebook {
+        var view = try session.snapshot()
+        view.position = position
         let bytes = try readSync(omacus_sync_checkpoint(session.pointer)) {
-            try store.save($0, replacing: previous)
+            try store.save($0, position: position, replacing: previous)
         }
         return installed(bytes, view)
     }
 
-    private func update(_ expected: UUID, _ work: (OpaquePointer) throws -> Void) throws -> SharedNotebook {
+    private func update(_ expected: UUID, position: SharedPosition?,
+                        _ work: (OpaquePointer) throws -> Void) throws -> SharedNotebook {
         try Task.checkCancellation()
-        guard expected == revision, let sealed, try store.read() == sealed else { throw SyncFailure.stale }
-        let session = try restore(sealed)
+        guard expected == current?.revision, let sealed, try store.read() == sealed else { throw SyncFailure.stale }
+        let (session, _) = try restore(sealed)
         try work(session.pointer)
         try Task.checkCancellation()
-        return try commit(session, replacing: sealed)
+        return try commit(session, position: position, replacing: sealed)
     }
 
-    func edit(_ revision: UUID, id: String, text: String) throws -> SharedNotebook {
-        try update(revision) { session in
-            try borrowed(Data(id.utf8)) { id in
-                try borrowed(Data(text.utf8)) { try checkSync(omacus_sync_edit(session, id, $0)) }
+    func save(_ revision: UUID, edit: Page?, position: SharedPosition?) throws -> SharedNotebook {
+        guard let edit else {
+            try Task.checkCancellation()
+            guard let current, revision == current.revision, let sealed else { throw SyncFailure.stale }
+            var record = try store.record(sealed)
+            defer { record.checkpoint.resetBytes(in: 0..<record.checkpoint.count) }
+            let bytes = try store.save(record.checkpoint, position: position, replacing: sealed)
+            return installed(bytes, SharedNotebook(revision: UUID(), pages: current.pages,
+                                                   pending: current.pending, position: position))
+        }
+        return try update(revision, position: position) { session in
+            try borrowed(Data(edit.id.utf8)) { id in
+                try borrowed(Data(edit.text.utf8)) { try checkSync(omacus_sync_edit(session, id, $0)) }
             }
         }
     }
 
     func exchange(_ revision: UUID) throws -> SharedNotebook {
-        try update(revision) { session in
+        try update(revision, position: current?.position) { session in
             try Call(relay).run { try checkSync(omacus_sync_exchange(session, $0)) }
         }
     }

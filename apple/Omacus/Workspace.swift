@@ -3,6 +3,8 @@ import UIKit
 
 @MainActor @Observable
 final class Workspace {
+    enum OpenFailure { case local, protectedCopy, missingPage }
+
     private let library: Library
     let shared: SharedPages
     private(set) var local = Notebook(pages: [], index: 0)
@@ -21,7 +23,8 @@ final class Workspace {
     private var pendingSync = false
     private(set) var replacement = 0
     private(set) var answers: Answers?
-    private(set) var openFailed = false
+    private(set) var openFailure: OpenFailure?
+    private var opening = false
     private(set) var saveFailed = false
     private(set) var calculationFailed = false
     private(set) var copied: Int?
@@ -52,13 +55,31 @@ final class Workspace {
         state.page.text.utf16.prefix(state.selection.location).reduce(0) { $1 == 10 ? $0 + 1 : $0 }
     }
 
-    func open() async {
-        guard state.pages.isEmpty else { return }
-        openFailed = false
+    func open(localOnly: Bool = false) async {
+        guard !opening, state.pages.isEmpty else { return }
+        opening = true
+        defer { opening = false }
+        openFailure = nil
         do {
-            state = try await library.open()
+            let notebook = try await library.open()
+            if !localOnly {
+                await shared.open()
+                guard shared.ready else {
+                    openFailure = .protectedCopy
+                    return
+                }
+                if let position = shared.position {
+                    guard !shared.book.pages.isEmpty, shared.book.page.id == position.id else {
+                        openFailure = .missingPage
+                        return
+                    }
+                    sharing = true
+                    editing = position.editing
+                }
+            }
+            local = notebook
             #if DEBUG && targetEnvironment(simulator)
-            if shared.client is SimulatorPeer, state.pages.count == 1, state.page.text.isEmpty {
+            if shared.client is SimulatorPeer, local.pages.count == 1, local.page.text.isEmpty {
                 local.pages = [Page(id: "ferry", text: "Ferry\n5 × 6"),
                                Page(id: "private_note", text: "Ferry\nPersonal fares"),
                                Page(id: Page.quickID, text: "4 + 3")]
@@ -66,9 +87,8 @@ final class Workspace {
             #endif
             if pendingQuick { startQuickCalculation() }
             else { changed() }
-            await shared.open()
         } catch {
-            openFailed = true
+            openFailure = .local
         }
     }
 
@@ -84,6 +104,7 @@ final class Workspace {
         local.returnID = nil
         sharing = isShared
         state.index = index
+        if sharing { rememberSharedPosition() }
         changed()
     }
 
@@ -155,14 +176,22 @@ final class Workspace {
     func edit(_ text: String, selection: NSRange) {
         state.pages[state.index].text = text
         state.selection = selection
-        if sharing { shared.edited() }
+        if sharing {
+            shared.edited()
+            rememberSharedPosition()
+        }
         changed()
     }
 
     func move(_ range: NSRange) {
         guard range.location != NSNotFound, state.selection != range else { return }
         state.selection = range
-        if !sharing { scheduleWrite() }
+        if sharing { rememberSharedPosition() }
+        else { scheduleWrite() }
+    }
+
+    private func rememberSharedPosition() {
+        shared.remember(SharedPosition(id: state.page.id, selection: state.selection, editing: editing))
     }
 
     private func changed() {
@@ -219,6 +248,7 @@ final class Workspace {
                 guard !Task.isCancelled else { return }
                 saved = version
                 saveFailed = false
+                if version == change, !sharing, !returnToShared { shared.remember(nil) }
             } catch is CancellationError {
                 if Task.isCancelled { return }
             } catch {

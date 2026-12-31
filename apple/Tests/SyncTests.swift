@@ -49,6 +49,21 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(SecItemCopyMatching(item as CFDictionary, &result), errSecItemNotFound)
     }
 
+    func testPositionIsSealedAlongsideUnchangedCheckpoint() throws {
+        let plain = Data("disposable checkpoint".utf8)
+        let old = try store.save(plain, replacing: nil)
+        XCTAssertNil(try store.record(old).position)
+        let position = SharedPosition(id: "ferry-terminal", selection: NSRange(location: 6, length: 2),
+                                      editing: true)
+        let sealed = try store.save(plain, position: position, replacing: old)
+        XCTAssertNil(sealed.range(of: Data(position.id.utf8)))
+        XCTAssertNil(sealed.range(of: plain))
+        XCTAssertEqual(try store.record(sealed).position, position)
+        XCTAssertTrue(try store.record(sealed).checkpoint == plain)
+        XCTAssertThrowsError(try store.save(plain, replacing: old))
+        XCTAssertTrue(try store.read() == sealed)
+    }
+
     private func expect(_ failure: SyncFailure, _ work: () async throws -> Void,
                         line: UInt = #line) async throws {
         do {
@@ -117,29 +132,41 @@ final class SyncTests: XCTestCase {
         XCTAssertNil(checkpoint.range(of: Data("local-quick-calculation".utf8)))
         XCTAssertNil(checkpoint.range(of: Data("4 + 3".utf8)))
         try await expect(.invalid) {
-            _ = try await phone.edit(joined.revision, id: "private_note", text: "Not shared")
+            _ = try await phone.save(joined.revision, edit: Page(id: "private_note", text: "Not shared"),
+                                     position: nil)
         }
         _ = try await phone.exchange(joined.revision)
         try desktop("return")
 
         let disconnected = ForegroundSync(store: store, loopback: 0)
         let before = try await disconnected.open()
-        let edited = try await disconnected.edit(XCTUnwrap(before).revision, id: "trip",
-                                                 text: "Trip\ntrain 18")
+        let position = SharedPosition(id: "trip", selection: NSRange(location: 7, length: 2), editing: true)
+        let edited = try await disconnected.save(XCTUnwrap(before).revision,
+            edit: Page(id: "trip", text: "Trip\ntrain 18"), position: position)
         try await expect(.offline) { _ = try await disconnected.exchange(edited.revision) }
         let restarted = ForegroundSync(store: store, loopback: invite.port)
         let restored = try await restarted.open()
         XCTAssertTrue(restored?.pending == true)
+        XCTAssertEqual(restored?.position, position)
         XCTAssertTrue(restored?.pages.first { $0.id == "trip" }?.text == "Trip\ntrain 18")
-        let updated = try await restarted.exchange(XCTUnwrap(restored).revision)
+        let beforeMove = try store.record(XCTUnwrap(store.read()))
+        let moved = SharedPosition(id: "trip", selection: NSRange(location: 8, length: 0), editing: true)
+        let located = try await restarted.save(XCTUnwrap(restored).revision, edit: nil, position: moved)
+        let afterMove = try store.record(XCTUnwrap(store.read()))
+        XCTAssertTrue(beforeMove.checkpoint == afterMove.checkpoint)
+        XCTAssertEqual(afterMove.position, moved)
+        let updated = try await restarted.exchange(located.revision)
         XCTAssertFalse(updated.pending)
+        XCTAssertEqual(updated.position, moved)
         XCTAssertTrue(updated.pages.first { $0.id == "map" }?.text == "Map\nroute 7")
         try desktop("check")
 
-        let draft = try await restarted.edit(updated.revision, id: "trip", text: "Trip\ntrain 19")
+        let draft = try await restarted.save(updated.revision, edit: Page(id: "trip", text: "Trip\ntrain 19"),
+                                             position: position)
         let saved = try store.read()
         try await expect(.stale) {
-            _ = try await restarted.edit(updated.revision, id: "trip", text: "Older draft")
+            _ = try await restarted.save(updated.revision, edit: Page(id: "trip", text: "Older draft"),
+                                         position: nil)
         }
         try await expect(.stale) { _ = try await disconnected.exchange(edited.revision) }
         try desktop("conflict")
@@ -151,6 +178,150 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(retained?.pages.first { $0.id == "trip" }?.text == "Trip\ntrain 19")
         XCTAssertTrue(try Data(contentsOf: localURL) == file)
         try desktop("finish")
+    }
+
+    @MainActor
+    func testOpenWaitsForProtectedPositionAndQuickReturnsToIt() async throws {
+        let url = root.appendingPathComponent("Notebook.plist")
+        let local = Library(url: url)
+        var original = try await local.open()
+        original.pages = [Page(id: "map", text: "Local only")]
+        original.selection = NSRange(location: 3, length: 0)
+        try await local.save(original)
+        let peer = DelayedPeer()
+        let first = Workspace(library: Library(url: url), client: peer)
+        await first.open()
+        first.select(1, shared: true)
+        first.editing = true
+        first.edit("Map\n18 × 23", selection: NSRange(location: 11, length: 0))
+        first.flush()
+        await first.write?.value
+        await first.shared.worker?.value
+        let selection = NSRange(location: 10, length: 1)
+        first.move(selection)
+        first.flush()
+        await first.shared.worker?.value
+        let offline = try await Library(url: url).open()
+        XCTAssertEqual(offline.page.text, original.page.text)
+        XCTAssertEqual(offline.selections, original.selections)
+
+        await peer.pauseOpen()
+        let next = Workspace(library: Library(url: url), client: peer)
+        let opening = Task { await next.open() }
+        try await peer.waitForExchange()
+        XCTAssertTrue(next.state.pages.isEmpty)
+        next.startQuickCalculation()
+        await next.open()
+        await peer.resumeOpen()
+        await opening.value
+        XCTAssertEqual(next.state.page.id, Page.quickID)
+        XCTAssertTrue(next.hasReturn)
+        next.edit("1 + 1", selection: NSRange(location: 5, length: 0))
+        next.flush()
+        await next.write?.value
+        await next.shared.worker?.value
+        let afterQuick = try await peer.open()
+        XCTAssertEqual(afterQuick?.position?.selection, selection)
+        next.returnToPage()
+        XCTAssertTrue(next.sharing)
+        XCTAssertEqual(next.state.selection, selection)
+        XCTAssertEqual(next.state.page.text, "Map\n18 × 23")
+
+        let last = Workspace(library: Library(url: url), client: peer)
+        await last.open()
+        XCTAssertTrue(last.sharing)
+        XCTAssertTrue(last.editing)
+        XCTAssertEqual(last.state.selection, selection)
+        let pane = EditorPane(last)
+        pane.display(last.state.page, answers: nil, copied: nil, quickEntry: 0)
+        XCTAssertEqual(pane.editor.selectedRange, selection)
+        let before = last.state.revision
+        pane.editor.insertText("4")
+        XCTAssertEqual(last.state.page.text, "Map\n18 × 24")
+        await last.calculation?.value
+        UIPasteboard.general.string = "unchanged"
+        last.copy(last.line, revision: before)
+        XCTAssertEqual(UIPasteboard.general.string, "unchanged")
+        last.copy(last.line, revision: last.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "432")
+        last.select(0)
+        XCTAssertEqual(last.state.selection, original.selection)
+        last.flush()
+        await last.write?.value
+        await last.shared.worker?.value
+        let reopened = Workspace(library: Library(url: url), client: peer)
+        await reopened.open()
+        XCTAssertFalse(reopened.sharing)
+        XCTAssertEqual(reopened.state.page.text, original.page.text)
+        XCTAssertEqual(reopened.state.selection, original.selection)
+        reopened.flush()
+        await reopened.write?.value
+    }
+
+    @MainActor
+    func testSelectionOnlyDuringExchangeSurvivesReorderAndSaveRetry() async throws {
+        let url = root.appendingPathComponent("Notebook.plist")
+        let peer = DelayedPeer()
+        let first = Workspace(library: Library(url: url), client: peer)
+        await first.open()
+        first.shared.syncNow()
+        try await peer.waitForExchange()
+        first.select(1, shared: true)
+        let caret = NSRange(location: 4, length: 0)
+        first.move(caret)
+        await peer.failSave()
+        await peer.complete(reorder: true)
+        await first.shared.worker?.value
+        XCTAssertEqual(first.state.page.id, "map")
+        XCTAssertEqual(first.state.selection, caret)
+        XCTAssertEqual(first.shared.status, "Not saved")
+        XCTAssertNil(first.shared.saved?.position)
+        first.flush()
+        await first.write?.value
+        await first.shared.worker?.value
+        XCTAssertFalse(first.shared.unsaved)
+        XCTAssertTrue(first.shared.saved?.pending == false)
+        let reopened = Workspace(library: Library(url: url), client: peer)
+        await reopened.open()
+        XCTAssertTrue(reopened.sharing)
+        XCTAssertEqual(reopened.state.page.id, "map")
+        XCTAssertEqual(reopened.state.index, 0)
+        XCTAssertEqual(reopened.state.selection, caret)
+    }
+
+    @MainActor
+    func testMissingOrLockedSharedPageRequiresAChoiceAndDamagedRangeCannotSplitUnicode() async throws {
+        let url = root.appendingPathComponent("Notebook.plist")
+        let peer = DelayedPeer()
+        let first = Workspace(library: Library(url: url), client: peer)
+        await first.open()
+        first.select(1, shared: true)
+        first.edit("🍊", selection: NSRange(location: 1, length: 0))
+        first.flush()
+        await first.write?.value
+        await first.shared.worker?.value
+        await peer.lock()
+        let next = Workspace(library: Library(url: url), client: peer)
+        await next.open()
+        XCTAssertEqual(next.openFailure, .protectedCopy)
+        XCTAssertTrue(next.state.pages.isEmpty)
+        await next.open()
+        XCTAssertTrue(next.sharing)
+        XCTAssertEqual(next.state.page.id, "map")
+        XCTAssertEqual(next.state.selection, NSRange(location: 2, length: 0))
+        await peer.removeMap()
+        let missing = Workspace(library: Library(url: url), client: peer)
+        await missing.open()
+        XCTAssertEqual(missing.openFailure, .missingPage)
+        XCTAssertTrue(missing.state.pages.isEmpty)
+        await missing.open(localOnly: true)
+        XCTAssertFalse(missing.sharing)
+        XCTAssertEqual(missing.state.page.id, first.local.page.id)
+        missing.flush()
+        await missing.write?.value
+        await missing.shared.worker?.value
+        let stored = try await peer.open()
+        XCTAssertNil(stored?.position)
     }
 
     @MainActor
@@ -328,19 +499,35 @@ private actor DelayedPeer: SyncClient {
     private var gate: CheckedContinuation<Void, Error>?
     private var fail = false
     private var locked = false
+    private var paused = false
 
     func lock() { locked = true }
-    func open() throws -> SharedNotebook? {
+    func pauseOpen() { paused = true }
+    func resumeOpen() {
+        paused = false
+        gate?.resume()
+        gate = nil
+    }
+    func removeMap() {
+        snapshot = SharedNotebook(revision: UUID(), pages: [snapshot.pages[0]], pending: snapshot.pending,
+                                  position: snapshot.position)
+    }
+    func open() async throws -> SharedNotebook? {
+        if paused { try await withCheckedThrowingContinuation { gate = $0 } }
         if locked { locked = false; throw SyncFailure.protection }
         return snapshot
     }
     func failSave() { fail = true }
-    func edit(_ revision: UUID, id: String, text: String) throws -> SharedNotebook {
+    func save(_ revision: UUID, edit: Page?, position: SharedPosition?) throws -> SharedNotebook {
         if fail { fail = false; throw SyncFailure.protection }
         guard snapshot.revision == revision else { throw SyncFailure.stale }
         var pages = snapshot.pages
-        pages[0].text = text
-        snapshot = SharedNotebook(revision: UUID(), pages: pages, pending: true)
+        if let edit {
+            guard let index = pages.firstIndex(where: { $0.id == edit.id }) else { throw SyncFailure.stale }
+            pages[index] = edit
+        }
+        snapshot = SharedNotebook(revision: UUID(), pages: pages, pending: edit != nil || snapshot.pending,
+                                  position: position)
         return snapshot
     }
 
@@ -362,10 +549,11 @@ private actor DelayedPeer: SyncClient {
         }
     }
 
-    func complete(remote: String? = nil) {
+    func complete(remote: String? = nil, reorder: Bool = false) {
         var pages = snapshot.pages
         if let remote { pages[0].text = remote }
-        snapshot = SharedNotebook(revision: UUID(), pages: pages, pending: false)
+        if reorder { pages.reverse() }
+        snapshot = SharedNotebook(revision: UUID(), pages: pages, pending: false, position: snapshot.position)
         gate?.resume()
         gate = nil
     }
