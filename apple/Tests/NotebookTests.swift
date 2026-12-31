@@ -90,15 +90,17 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(workspace.state.page.text, "")
         XCTAssertEqual(workspace.state.returnID, original.page.id)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = UIWindow(windowScene: scene)
+        let parent = try XCTUnwrap(scene.keyWindow?.rootViewController)
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
-        let parent = UIViewController()
-        window.rootViewController = parent
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
+        defer {
+            controller.view.endEditing(true)
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
         controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 400)
         controller.view.layoutIfNeeded()
         try await waitFor { workspace.editor?.isFirstResponder == true }
@@ -122,6 +124,10 @@ final class NotebookTests: XCTestCase {
         editor.insertText("18 × 24")
         await workspace.calculation?.value
         XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
+        workspace.copy(workspace.line, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "432")
+        editor.resignFirstResponder()
+        try await waitFor { !workspace.editing && workspace.copied == nil }
         for style in [UIUserInterfaceStyle.light, .dark] {
             controller.overrideUserInterfaceStyle = style
             controller.view.layoutIfNeeded()
@@ -134,8 +140,7 @@ final class NotebookTests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        workspace.copy(workspace.line, revision: workspace.state.revision)
-        XCTAssertEqual(UIPasteboard.general.string, "432")
+        controller.overrideUserInterfaceStyle = .unspecified
         workspace.flush()
         await workspace.write?.value
         let reopened = try await Library(url: url).open()
@@ -148,6 +153,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(editor.isFirstResponder)
         editor.insertText("1")
         XCTAssertEqual(editor.text, "Quick calculation\n// 🍊\n12 + 19")
+        editor.resignFirstResponder()
         workspace.flush()
         await workspace.write?.value
     }
