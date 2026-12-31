@@ -164,13 +164,18 @@ jobs:
       web_catchup: ${{ steps.version.outputs.web_catchup }}
       sha: ${{ steps.version.outputs.sha }}
       artifact_run: ${{ steps.candidate.outputs.artifact_run }}
+      mac_mode: ${{ steps.version.outputs.mac_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           ref: ${{ needs.wait.outputs.sha || github.sha }}
       - id: version
+        env:
+          # Change to developer-id only after docs/ops/mac-signing.md.
+          MAC_MODE: adhoc
         run: |
+          echo "mac_mode=$MAC_MODE" >> "$GITHUB_OUTPUT"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=${{ needs.wait.outputs.sha || github.sha }}" >> "$GITHUB_OUTPUT"
@@ -189,8 +194,23 @@ jobs:
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "web_catchup=$web_catchup" >> "$GITHUB_OUTPUT"
+      - name: Check mac-direct protection before requesting approval
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.mac_mode == 'developer-id'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = avinashjoshi/omacus
+          test "$GITHUB_REF" = refs/heads/main
+          gh api "repos/$GITHUB_REPOSITORY/environments/mac-direct" |
+            jq -e --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              .deployment_branch_policy.custom_branch_policies == true and
+              any(.protection_rules[]; .type == "required_reviewers" and
+                (.reviewers | length) == 1 and .reviewers[0].type == "User" and
+                .reviewers[0].reviewer.login == $owner)' >/dev/null
+          echo "Review the built commit before approving: mac-direct ${{ steps.version.outputs.sha }}"
       - id: candidate
-        if: steps.version.outputs.release == 'true'
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.mac_mode == 'adhoc'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/find-release-candidate.py
@@ -206,6 +226,56 @@ jobs:
     with:
       ref: ${{ needs.check.outputs.sha }}
       prepare_web_release: ${{ needs.check.outputs.release == 'true' }}
+
+  sign-mac:
+    needs: [check, build]
+    if: >-
+      always() && !cancelled() && needs.build.result == 'success' &&
+      needs.check.outputs.release == 'true' && needs.check.outputs.mac_mode == 'developer-id' &&
+      github.repository == 'avinashjoshi/omacus' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    environment: mac-direct
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Require owner approval for the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --arg sha "$SHA" --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              any(.[]; .user.login == $owner and .state == "approved" and
+                .comment == ("mac-direct " + $sha) and any(.environments[]; .name == "mac-direct"))' >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: images
+          pattern: release-macos-*
+          merge-multiple: true
+      - name: Sign and notarize both disk images
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          MAC_TEAM: ${{ secrets.MAC_TEAM }}
+          MAC_P12: ${{ secrets.MAC_P12 }}
+          MAC_PASSWORD: ${{ secrets.MAC_PASSWORD }}
+          MAC_KEY: ${{ secrets.MAC_KEY }}
+          MAC_KEY_ID: ${{ secrets.MAC_KEY_ID }}
+          MAC_ISSUER: ${{ secrets.MAC_ISSUER }}
+        run: python3 -I .github/scripts/sign_mac.py "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: notarized-mac
+          path: signed/*.dmg
+          if-no-files-found: error
+          compression-level: 0
 
   # An already-tagged release can retry the app without rebuilding the desktop.
   build-app:
@@ -234,7 +304,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [check, build]
+    needs: [check, build, sign-mac]
     # The signing key is a secret on the `release` environment, not a plain
     # repo secret. That environment has no required reviewer. Deploys from it
     # are limited to main and v* tags.
@@ -243,8 +313,10 @@ jobs:
       contents: write
       actions: read
     if: >-
-      always() &&
+      always() && !cancelled() && needs.check.result == 'success' &&
       needs.check.outputs.release == 'true' &&
+      (needs.check.outputs.mac_mode == 'adhoc' ||
+       (needs.check.outputs.mac_mode == 'developer-id' && needs.sign-mac.result == 'success')) &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.check.outputs.artifact_run))
     runs-on: ubuntu-latest
     steps:
@@ -262,10 +334,27 @@ jobs:
           github-token: ${{ needs.check.outputs.artifact_run && github.token || '' }}
           run-id: ${{ needs.check.outputs.artifact_run || github.run_id }}
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.sign-mac.result == 'success'
+        with:
+          name: notarized-mac
+          path: signed
       - name: Checksums and notes
         id: notes
+        env:
+          MAC_MODE: ${{ needs.check.outputs.mac_mode }}
         run: |
           set -euo pipefail
+          if [[ "$MAC_MODE" == developer-id ]]; then
+            rm dist/*.dmg
+            for chip in arm64 x86_64; do
+              image="omacus-macos-$chip.dmg"
+              test -s "signed/$image"
+              mv "signed/$image" dist/
+            done
+          else
+            test "$MAC_MODE" = adhoc
+          fi
           (cd dist && sha256sum omacus-* install.sh > SHA256SUMS.txt)
           .github/scripts/release-notes.sh "${{ needs.check.outputs.version }}" "${{ github.repository }}" > notes.md
           title="$(python3 .github/scripts/release_notes.py headline "${{ needs.check.outputs.version }}")"
