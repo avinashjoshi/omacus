@@ -163,6 +163,40 @@ final class NotebookTests: XCTestCase {
     }
 
     @MainActor
+    func testQuickCalculationWaitsForItsKeyWindow() async throws {
+        let workspace = Workspace(library: Library(url: url))
+        workspace.startQuickCalculation()
+        workspace.startQuickCalculation()
+        await workspace.open()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let original = try XCTUnwrap(scene.keyWindow)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            original.makeKey()
+            window.isHidden = true
+        }
+
+        let pane = EditorPane(workspace)
+        pane.display(workspace.state.page, answers: nil, copied: nil, quickEntry: workspace.quickEntry)
+        pane.frame = host.view.bounds
+        host.view.addSubview(pane)
+        XCTAssertTrue(original.isKeyWindow)
+        XCTAssertFalse(pane.editor.isFirstResponder)
+        XCTAssertTrue(workspace.editing)
+        window.makeKey()
+        XCTAssertTrue(window.isKeyWindow)
+        XCTAssertTrue(pane.editor.isFirstResponder)
+        XCTAssertTrue(pane.editor.resignFirstResponder())
+        original.makeKey()
+        window.makeKey()
+        XCTAssertFalse(pane.editor.isFirstResponder)
+        XCTAssertFalse(workspace.editing)
+    }
+
+    @MainActor
     func testFailedWriteRetainsEditForRetry() async throws {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()

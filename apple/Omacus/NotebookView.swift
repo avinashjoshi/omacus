@@ -20,9 +20,11 @@ struct OmacusApp: App {
                 .background(RegionReader(regions: $workspace.regions))
                 .task { await workspace.open() }
                 .onOpenURL { url in
+                    traceFocus("quick=\(QuickCalculation.matches(url)) pending=\(workspace.state.pages.isEmpty) sheet=\(workspace.showingPages)", workspace.editor)
                     if QuickCalculation.matches(url) { workspace.startQuickCalculation() }
                 }
                 .onChange(of: phase) {
+                    traceFocus("phase=\(phase) editing=\(workspace.editing)", workspace.editor)
                     if phase != .active {
                         workspace.shared.leaveForeground()
                         workspace.flush(background: true)

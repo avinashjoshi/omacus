@@ -119,6 +119,7 @@ final class TypingTests: XCTestCase {
         let back = app.buttons["Back to previous page"]
         XCTAssertTrue(back.waitForExistence(timeout: 15))
         editor.typeText("12")
+        capture("quick-cold")
         app.buttons["Multiply"].tap()
         editor.typeText("50")
         let current = app.buttons["copy-current"]
@@ -142,6 +143,25 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "17 + 25")
         editor.typeText("0")
         XCTAssertEqual(editor.value as? String, "17 + 250")
+        let done = app.buttons["Done"].firstMatch
+        done.tap()
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        app.activate()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertFalse(done.exists)
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        XCTAssertTrue(app.state == .runningBackground || app.state == .runningBackgroundSuspended)
+        XCUIDevice.shared.system.open(url)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        editor.typeText("9")
+        XCTAssertTrue((editor.value as? String)?.hasSuffix("18 × 24\n9") == true)
+        capture("quick-background")
+        back.tap()
+        editor.typeText("1")
+        XCTAssertEqual(editor.value as? String, "17 + 2501")
     }
 
     @MainActor

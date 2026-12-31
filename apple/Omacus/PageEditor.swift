@@ -1,4 +1,13 @@
 import SwiftUI
+import OSLog
+
+@MainActor
+func traceFocus(_ label: String, _ editor: UITextView?) {
+    let window = editor?.window
+    let scene = window?.windowScene ?? UIApplication.shared.connectedScenes.first
+    let message = "\(label) scene=\(scene?.activationState.rawValue ?? -9) attached=\(window != nil) key=\(window?.isKeyWindow == true) responder=\(editor?.isFirstResponder == true)"
+    Logger(subsystem: "com.omacus.focus", category: "events").notice("\(message, privacy: .public)")
+}
 
 struct EditorView: UIViewRepresentable {
     let workspace: Workspace
@@ -26,6 +35,18 @@ struct EditorView: UIViewRepresentable {
 
 final class PageEditor: UITextView {
     var resized = false
+
+    override func becomeFirstResponder() -> Bool {
+        traceFocus("request", self)
+        let accepted = super.becomeFirstResponder()
+        traceFocus("result=\(accepted)", self)
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        traceFocus("resign", self)
+        return super.resignFirstResponder()
+    }
 
     override var bounds: CGRect {
         didSet {
@@ -83,12 +104,23 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
         hint.text = "Try 12 × 50"
         hint.isUserInteractionEnabled = false
         addSubview(hint)
+        for event in [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification,
+                      UIScene.didActivateNotification, UIScene.willDeactivateNotification,
+                      UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
+                      UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(logFocus(_:)), name: event, object: nil)
+        }
+    }
+
+    @objc private func logFocus(_ note: Notification) {
+        traceFocus(note.name.rawValue, editor)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        traceFocus("window", editor)
         if window != nil, workspace.editing { editor.becomeFirstResponder() }
     }
 
@@ -248,11 +280,13 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
+        traceFocus("begin", editor)
         hint.isHidden = true
         workspace.editing = true
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
+        traceFocus("end", editor)
         workspace.editing = false
         hint.isHidden = !textView.text.isEmpty
     }

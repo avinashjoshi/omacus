@@ -39,6 +39,8 @@ case "${2:-all}" in
   build) run -quiet build-for-testing ;;
   test) run test-without-building -resultBundlePath "$bundle" ;;
   export)
+    xcrun simctl spawn "$(<"$RUNNER_TEMP/destination")" log show --style compact --last 25m \
+      --predicate 'subsystem == "com.omacus.focus"' || true
     if [[ -d "$bundle" ]]; then
       xcrun xcresulttool get test-results summary --path "$bundle"
       xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/screens"
