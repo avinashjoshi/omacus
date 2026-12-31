@@ -1,5 +1,6 @@
 use super::super::{OmacusApp, editor_fonts};
 use super::{Event, Key, Modifiers, press, release};
+use crate::update::{State, Updates};
 use eframe::egui::{self, Pos2, Rect, text::CCursor, vec2};
 use eframe::{App, CreationContext, Frame};
 use std::{env, fs, process::Command};
@@ -113,6 +114,124 @@ fn text_rect(output: &egui::FullOutput, text: &str) -> Rect {
             None
         })
         .unwrap_or_else(|| panic!("missing {text}"))
+}
+
+#[test]
+fn update_arrival_preserves_the_scrolled_editor_and_later_keeps_the_shortcut() {
+    let page = format!("# Ferry\n{}6 * 7", "5 + 3\n".repeat(28));
+    with_page(&page, page.len(), |app| {
+        app.results = app.engine.eval_document(&page);
+        app.results_exact = true;
+        let size = vec2(980.0, 360.0);
+        paint(app, [], size);
+        let before = paint(app, [], size);
+        let focus = app.ctx.memory(|m| m.focused()).unwrap();
+        app.updates = Updates::fixture(State::Available);
+        let after = paint(app, [], size);
+        assert_eq!(app.ctx.memory(|m| m.focused()), Some(focus));
+        assert_eq!(
+            editor_row(&before, &page, page.len()),
+            editor_row(&after, &page, page.len())
+        );
+        for label in ["Ferry", "42"] {
+            assert_eq!(text_rect(&before, label), text_rect(&after, label));
+        }
+        assert!(app.help.is_none());
+        let click = |app: &mut OmacusApp, pos| {
+            let event = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            paint(app, [Event::PointerMoved(pos), event(true)], size);
+            paint(app, [event(false)], size);
+            paint(app, [], size)
+        };
+        let shortcut = text_rect(&after, "Update").center();
+        let panel = click(app, shortcut);
+        assert_eq!(app.help, Some(crate::help::Tab::Updates));
+        assert_eq!(app.updates.available().unwrap().state, State::Available);
+        let notebook = click(app, text_rect(&panel, "Later").center());
+        assert!(app.help.is_none());
+        assert_eq!(shortcut, text_rect(&notebook, "Update").center());
+        paint(app, [Event::Text("3".into())], size);
+        assert_eq!(app.store.current().text, format!("{page}3"));
+    });
+}
+
+#[test]
+fn updates_shortcut_starts_at_the_actions_after_scrolling_a_short_window() {
+    with_page("1", 1, |app| {
+        let size = vec2(420.0, 220.0);
+        app.updates = Updates::fixture(State::Installed {
+            restart_error: None,
+        });
+        app.open_updates();
+        paint(app, [], size);
+        let first = text_rect(&paint(app, [], size), "Save and restart");
+        paint(
+            app,
+            [
+                Event::PointerMoved(egui::pos2(180.0, 150.0)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -550.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            size,
+        );
+        for _ in 0..30 {
+            paint(app, [], size);
+        }
+        text_rect(&paint(app, [], size), "Check for updates automatically");
+        app.dismiss_sync_window();
+        paint(app, [], size);
+        app.open_updates();
+        paint(app, [], size);
+        assert_eq!(first, text_rect(&paint(app, [], size), "Save and restart"));
+    });
+}
+
+#[test]
+fn update_restart_retries_failed_writes_and_launches_only_after_the_latest_edit() {
+    with_page("31", 2, |app| {
+        let ctx = app.ctx.clone();
+        app.updates = Updates::fixture(State::Installed {
+            restart_error: None,
+        });
+        app.open_updates();
+        let path = app.store.directory().unwrap().join("trip.txt");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        app.store.current().text.push('2');
+        app.store.current().mark_dirty();
+        app.save();
+        app.restart(&ctx, || panic!("must not launch on failed save"));
+        assert!(!app.quit_without_saving && app.help.is_none());
+        assert_eq!(
+            app.toast.as_ref().unwrap().text,
+            "Couldn’t finish saving. Retry in Updates."
+        );
+        assert_eq!(app.store.current().text, "312");
+        assert!(app.store.has_unsaved());
+        fs::remove_dir(&path).unwrap();
+        app.restart(&ctx, || Err(std::io::Error::other("missing app")));
+        assert!(!app.quit_without_saving);
+        assert!(
+            matches!(app.updates.available().unwrap().state, State::Installed { restart_error: Some(e) } if e.contains("missing app"))
+        );
+        app.store.current().text.push('4');
+        app.store.current().mark_dirty();
+        app.restart(&ctx, || {
+            assert_eq!(fs::read_to_string(path).unwrap(), "3124");
+            Ok(())
+        });
+        assert!(app.quit_without_saving);
+    });
 }
 
 #[test]

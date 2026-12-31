@@ -315,6 +315,12 @@ In Data & backups, keep Export everything, Restore backup…, PDF settings and R
 
 F1 and Ctrl/Cmd+/ go straight to searchable Keyboard shortcuts. At narrow widths put descriptions below keys. Syntax examples and Tips & tricks share the Help & About section. Keep the installed version and an Updates link there; manual and automatic checks live in Updates.
 
+### Desktop Updates
+
+Reserve a spot between sync status and ⋯ in the notebook row. Only show the circled up arrow when there’s an action. Add a label when it fits, and keep the version and release notes in the tooltip and button name. Later returns to the page and quiets the shortcut for that version. Never open Settings or move the page when a check finishes.
+
+The arrow, the Updates command in the switcher, and Help & About all open the same Updates section. Show the running version, the offered version, a published highlight and a link to the full notes. If the highlight can’t load, keep the link. Install update and Save and restart are separate choices. Package-managed copies open downloads instead. A failed save or restart returns to the editor with a retry in Updates.
+
 ### Popups and tooltips
 
 One popup at a time. The autocomplete popup, a hover value, and a context menu do not stack. A hover card sits above the token it explains, and flips below if it would leave the window (`hover_tip_rect`). It never covers the token.

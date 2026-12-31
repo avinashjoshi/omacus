@@ -66,7 +66,7 @@ struct UpdateManifest {
     files: BTreeMap<String, String>,
 }
 
-/// A check started from About, so its result can be shown there.
+/// A check started from Updates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Check {
     Idle,
@@ -77,10 +77,23 @@ pub enum Check {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    Idle,
+    Available,
     Installing,
-    Installed,
+    Installed { restart_error: Option<String> },
     Failed(String),
+}
+
+#[derive(Clone)]
+pub struct Offer {
+    pub version: String,
+    pub state: State,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notes {
+    Loading,
+    Highlight(String),
+    Unavailable,
 }
 
 /// How this copy can be updated.
@@ -120,7 +133,8 @@ fn sibling(exe: &Path, ext: &str) -> PathBuf {
 #[derive(Clone)]
 pub struct Updates {
     latest: Arc<Mutex<Option<String>>>,
-    state: Arc<Mutex<State>>,
+    installation: Arc<Mutex<Option<Offer>>>,
+    notes: Arc<Mutex<Option<(String, Notes)>>>,
     check: Arc<Mutex<Check>>,
     /// When GitHub last answered, and when it was last asked.
     checked_at: Arc<Mutex<u64>>,
@@ -132,6 +146,21 @@ pub struct Updates {
 }
 
 impl Updates {
+    #[cfg(test)]
+    pub(crate) fn fixture(state: State) -> Self {
+        let updates = Self::from_cache(Cache::default());
+        let version = format!(
+            "{}.0.0",
+            env!("CARGO_PKG_VERSION_MAJOR").parse::<u32>().unwrap() + 1
+        );
+        let token = updates.start_manual().unwrap();
+        updates.finish_manual(token, Ok(version.clone()));
+        *updates.notes.lock().unwrap() =
+            Some((version.clone(), Notes::Highlight("Keep your place".into())));
+        *updates.installation.lock().unwrap() = Some(Offer { version, state });
+        updates
+    }
+
     /// Use the cached answer now, and ask GitHub in the background if it's over an hour old.
     pub fn check(on_update: impl Fn() + Send + 'static) -> Self {
         let updates = Self::from_cache(read_cache());
@@ -142,7 +171,8 @@ impl Updates {
     fn from_cache(cache: Cache) -> Self {
         Self {
             latest: Arc::new(Mutex::new(cache.latest)),
-            state: Arc::new(Mutex::new(State::Idle)),
+            installation: Arc::default(),
+            notes: Arc::default(),
             check: Arc::new(Mutex::new(Check::Idle)),
             checked_at: Arc::new(Mutex::new(cache.checked_at)),
             tried_at: Arc::new(Mutex::new(0)),
@@ -182,15 +212,30 @@ impl Updates {
 
     /// A newer version than this one, if there is one. With checking turned off,
     /// only a check the user asked for counts.
-    pub fn available(&self) -> Option<String> {
+    pub fn available(&self) -> Option<Offer> {
+        let installation = self.installation.lock().unwrap().clone();
+        if let Some(offer) = &installation
+            && matches!(offer.state, State::Installing | State::Installed { .. })
+        {
+            return installation;
+        }
         if !enabled() && self.checked() != Check::Done {
             return None;
         }
-        self.latest
+        let version = self
+            .latest
             .lock()
             .unwrap()
             .clone()
-            .filter(|v| is_newer(v, current()))
+            .filter(|v| version_ok(v) && is_newer(v, current()))?;
+        Some(
+            installation
+                .filter(|offer| offer.version == version)
+                .unwrap_or(Offer {
+                    version,
+                    state: State::Available,
+                }),
+        )
     }
 
     pub fn checked(&self) -> Check {
@@ -203,7 +248,7 @@ impl Updates {
         }
     }
 
-    /// Ask GitHub now (the About pane's button), whatever the schedule says.
+    /// Ask GitHub now, whatever the schedule says.
     /// A click while one is already running does nothing. `false` means that.
     pub fn check_now(&self, on_done: impl Fn() + Send + 'static) -> bool {
         let Some(token) = self.start_manual() else {
@@ -240,6 +285,10 @@ impl Updates {
         }
         let version = match result {
             Ok(version) => {
+                let mut notes = self.notes.lock().unwrap();
+                if matches!(*notes, Some((_, Notes::Unavailable))) {
+                    *notes = None;
+                }
                 *self.checked_at.lock().unwrap() = now_secs();
                 *self.latest.lock().unwrap() = Some(version.clone());
                 *self.check.lock().unwrap() = Check::Done;
@@ -265,29 +314,110 @@ impl Updates {
             .is_some_and(|t| t.elapsed() >= MANUAL_CHECK_TIMEOUT)
     }
 
-    pub fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+    pub fn notes(&self, version: &str, repaint: impl FnOnce() + Send + 'static) -> Notes {
+        let mut slot = self.notes.lock().unwrap();
+        if let Some((target, notes)) = slot.as_ref()
+            && target == version
+        {
+            return notes.clone();
+        }
+        *slot = Some((version.to_owned(), Notes::Loading));
+        let version = version.to_owned();
+        let notes = self.notes.clone();
+        std::thread::spawn(move || {
+            let url = format!("https://api.github.com/repos/{REPO}/releases/tags/v{version}");
+            let result = download(&url, 256 * 1024)
+                .ok()
+                .and_then(|body| release_highlight(&body, &version))
+                .map_or(Notes::Unavailable, Notes::Highlight);
+            if let Some((target, value)) = notes.lock().unwrap().as_mut()
+                && target == &version
+            {
+                *value = result;
+            }
+            repaint();
+        });
+        Notes::Loading
+    }
+
+    pub fn restart_failed(&self, error: String) {
+        if let Some(Offer {
+            state: State::Installed { restart_error },
+            ..
+        }) = self.installation.lock().unwrap().as_mut()
+        {
+            *restart_error = Some(error);
+        }
     }
 
     /// Install the available version on a background thread; `on_done` wakes the UI.
-    pub fn install(&self, on_done: impl Fn() + Send + 'static) {
-        let Some(version) = self.available() else {
+    pub fn install(&self, version: &str, on_done: impl Fn() + Send + 'static) {
+        let Some(mut offer) = self.available() else {
             return;
         };
-        *self.state.lock().unwrap() = State::Installing;
-        let state = self.state.clone();
+        let method = method();
+        if offer.version != version
+            || !matches!(offer.state, State::Available | State::Failed(_))
+            || method == Method::Download
+        {
+            return;
+        }
+        offer.state = State::Installing;
+        let installation = self.installation.clone();
+        *installation.lock().unwrap() = Some(offer.clone());
         std::thread::spawn(move || {
-            let result = match method() {
-                Method::Replace => replace_exe(&version),
-                _ => run_installer(&version, false),
+            let result = match method {
+                Method::Replace => replace_exe(&offer.version),
+                Method::Installer => run_installer(&offer.version, false),
+                Method::Download => return,
             };
-            *state.lock().unwrap() = match result {
-                Ok(()) => State::Installed,
+            offer.state = match result {
+                Ok(()) => State::Installed {
+                    restart_error: None,
+                },
                 Err(e) => State::Failed(e),
             };
+            *installation.lock().unwrap() = Some(offer);
             on_done();
         });
     }
+}
+
+fn release_highlight(body: &[u8], version: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+        draft: bool,
+        prerelease: bool,
+        name: String,
+        #[serde(default)]
+        body: String,
+    }
+    let release: Release = serde_json::from_slice(body).ok()?;
+    let title = release.name.trim();
+    if release.draft
+        || release.prerelease
+        || release.tag_name != format!("v{version}")
+        || title.is_empty()
+        || title.len() > 300
+        || title.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let heading = format!("**{title}**");
+    let mut lines = release.body.lines().map(str::trim);
+    if lines.any(|line| line == heading)
+        && let Some(first) = lines.find(|line| !line.is_empty())
+        && first.len() <= 500
+        && first.starts_with(char::is_alphabetic)
+        && first.ends_with(['.', '!', '?'])
+        && !first.starts_with("Build hash:")
+        && !first.contains(['[', '`', '*', '<'])
+        && !first.chars().any(char::is_control)
+    {
+        return Some(first.to_owned());
+    }
+    Some(title.to_owned())
 }
 
 pub fn method() -> Method {
@@ -310,13 +440,22 @@ pub fn method() -> Method {
 /// Start the freshly installed copy. The running one closes itself after.
 pub fn relaunch() -> std::io::Result<()> {
     let exe = exe().ok_or_else(|| std::io::Error::other("unknown executable path"))?;
-    if let Some(bundle) = app_bundle(&exe) {
-        Command::new("open").arg("-n").arg(bundle).spawn()?;
-        return Ok(());
+    if cfg!(target_os = "macos")
+        && let Some(bundle) = app_bundle(&exe)
+    {
+        let status = Command::new("open").arg("-n").arg(bundle).status()?;
+        return status
+            .success()
+            .then_some(())
+            .ok_or_else(|| std::io::Error::other(format!("open exited with {status}")));
     }
-    // After an update on Linux, /proc/self/exe points at the replaced file
-    // ("omacus (deleted)"); start the one now at the same path.
-    let path = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
+    let path = if cfg!(windows) {
+        exe
+    } else {
+        dirs::home_dir()
+            .ok_or_else(|| std::io::Error::other("unknown home folder"))?
+            .join(".local/bin/omacus")
+    };
     Command::new(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -768,6 +907,64 @@ mod tests {
         assert!(is_due(now, 0, now - hour, WHILE_OPEN));
         // A last check "in the future" doesn't block checking.
         assert!(is_due(now, now + 24 * hour, 0, WHILE_OPEN));
+    }
+
+    #[test]
+    fn highlights_are_plain_titles_from_the_exact_published_tag() {
+        let release =
+            r#"{"name":"Keep your place","tag_name":"v1.2.3","prerelease":false,"draft":false}"#;
+        assert_eq!(
+            release_highlight(release.as_bytes(), "1.2.3").as_deref(),
+            Some("Keep your place")
+        );
+        assert_eq!(release_highlight(release.as_bytes(), "1.2.4"), None);
+        let mut parsed: serde_json::Value = serde_json::from_str(release).unwrap();
+        parsed["body"] =
+            "## What's new\n\n**Keep your place**\n\nPages stay put.\n\n## Install".into();
+        assert_eq!(
+            release_highlight(parsed.to_string().as_bytes(), "1.2.3").as_deref(),
+            Some("Pages stay put.")
+        );
+        parsed["body"] = "**Keep your place**\n\nClick [here](other-link).".into();
+        assert_eq!(
+            release_highlight(parsed.to_string().as_bytes(), "1.2.3").as_deref(),
+            Some("Keep your place")
+        );
+        for body in [
+            String::new(),
+            release.replace("false", "true"),
+            release.replace("Keep your place", ""),
+            release.replace("Keep your place", &"a".repeat(301)),
+        ] {
+            assert_eq!(release_highlight(body.as_bytes(), "1.2.3"), None);
+        }
+    }
+
+    #[test]
+    fn restart_stays_on_the_installed_release_when_a_later_check_finishes() {
+        let updates = Updates::fixture(State::Installed {
+            restart_error: None,
+        });
+        let version = updates.available().unwrap().version;
+        let token = updates.start_manual().unwrap();
+        updates.finish_manual(token, Ok("99.0.0".into()));
+        assert_eq!(updates.available().unwrap().version, version);
+        updates.install(&version, || panic!("already installed"));
+        updates.restart_failed("not saved".into());
+        assert!(matches!(
+            updates.available().unwrap().state,
+            State::Installed {
+                restart_error: Some(_)
+            }
+        ));
+    }
+
+    #[test]
+    fn a_malformed_cached_version_cannot_offer_a_download_or_notes() {
+        let updates = Updates::from_cache(Cache::default());
+        let token = updates.start_manual().unwrap();
+        updates.finish_manual(token, Ok("99.0.0/foo".into()));
+        assert!(updates.available().is_none());
     }
 
     #[test]
