@@ -6,7 +6,17 @@ func traceFocus(_ label: String, _ editor: UITextView?) {
     let window = editor?.window
     let scene = window?.windowScene ?? UIApplication.shared.connectedScenes.first
     let message = "\(label) scene=\(scene?.activationState.rawValue ?? -9) attached=\(window != nil) key=\(window?.isKeyWindow == true) responder=\(editor?.isFirstResponder == true)"
-    Logger(subsystem: "com.omacus.focus", category: "events").notice("\(message, privacy: .public)")
+    #if DEBUG && targetEnvironment(simulator)
+    let line = "QuickProbe \(Date.timeIntervalSinceReferenceDate) \(ProcessInfo.processInfo.processIdentifier) \(message)"
+    Logger(subsystem: "com.omacus.focus", category: "events").notice("\(line, privacy: .public)")
+    let url = URL.cachesDirectory.appendingPathComponent("quick-focus-probe.log")
+    if let stream = OutputStream(url: url, append: true) {
+        stream.open()
+        let bytes = Array((line + "\n").utf8)
+        _ = stream.write(bytes, maxLength: bytes.count)
+        stream.close()
+    }
+    #endif
 }
 
 struct EditorView: UIViewRepresentable {

@@ -152,7 +152,9 @@ final class TypingTests: XCTestCase {
         XCTAssertFalse(done.exists)
         settings.activate()
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
-        XCTAssertTrue(app.state == .runningBackground || app.state == .runningBackgroundSuspended)
+        let background = app.wait(for: .runningBackground, timeout: 10)
+        XCTAssertTrue(background || app.state == .runningBackgroundSuspended,
+                      "Expected a background scene before Quick; state \(app.state.rawValue)")
         XCUIDevice.shared.system.open(url)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
         XCTAssertTrue(back.waitForExistence(timeout: 15))

@@ -39,8 +39,12 @@ case "${2:-all}" in
   build) run -quiet build-for-testing ;;
   test) run test-without-building -resultBundlePath "$bundle" ;;
   export)
-    xcrun simctl spawn "$(<"$RUNNER_TEMP/destination")" log show --style compact --last 25m \
-      --predicate 'subsystem == "com.omacus.focus"' || true
+    device="$(<"$RUNNER_TEMP/destination")"
+    for trace in ~/Library/Developer/CoreSimulator/Devices/"$device"/data/Containers/Data/Application/*/Library/Caches/quick-focus-probe.log; do
+      if [[ -f "$trace" ]]; then
+        grep '^QuickProbe ' "$trace"
+      fi
+    done
     if [[ -d "$bundle" ]]; then
       xcrun xcresulttool get test-results summary --path "$bundle"
       xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/screens"

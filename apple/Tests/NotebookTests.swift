@@ -185,6 +185,7 @@ final class NotebookTests: XCTestCase {
         host.view.addSubview(pane)
         XCTAssertTrue(original.isKeyWindow)
         XCTAssertFalse(pane.editor.isFirstResponder)
+        window.endEditing(true)
         XCTAssertTrue(workspace.editing)
         window.makeKey()
         XCTAssertTrue(window.isKeyWindow)
