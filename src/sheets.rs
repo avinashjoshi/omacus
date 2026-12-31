@@ -1882,7 +1882,7 @@ impl Store {
             .sheets
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.dirty || (restarting && s.unlocked))
+            .filter(|(_, s)| s.dirty || (restarting && s.unlocked && !self.pending_body(&s.id)))
             .map(|(i, _)| i)
             .collect();
         for idx in dirty {
@@ -2331,18 +2331,18 @@ impl Store {
         }
     }
 
+    fn pending_body(&self, id: &str) -> bool {
+        self.line_conflicts()
+            .iter()
+            .any(|change| change.page_id == id && change.line_id == "body")
+    }
+
     fn close_page(&mut self, id: &str) {
         let Some(idx) = self.idx(id) else { return };
         if self.sheets[idx].sealed.is_none() && self.covering_folder(id).is_none() {
             return;
         }
-        if !self.sheets[idx].dirty
-            && self.sheets[idx].sealed.is_some()
-            && self
-                .line_conflicts()
-                .iter()
-                .any(|change| change.page_id == id && change.line_id == "body")
-        {
+        if !self.sheets[idx].dirty && self.sheets[idx].sealed.is_some() && self.pending_body(id) {
             self.sheets[idx].text.clear();
             self.sheets[idx].unlocked = false;
             self.sheets[idx].cursor = 0;
@@ -3650,6 +3650,26 @@ mod tests {
         assert_eq!(again.sheets[0].text, "# B\nlate edit");
         assert_eq!(std::fs::read_dir(root.join("trash")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restart_does_not_replace_an_unresolved_locked_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "12");
+        store.save().unwrap();
+        let id = store.current().id.clone();
+        store.lock_page(&id, "fixture").unwrap();
+        let key = store.key_for(&id).unwrap();
+        let wrap = store.wrap_for(&id).unwrap();
+        let other = lock::seal(&key, "13", &wrap, id.as_bytes()).unwrap();
+        std::fs::write(root.path().join("pages").join(format!("{id}.txt")), other).unwrap();
+        store.current().text = "14".into();
+        store.current().mark_dirty();
+        assert!(store.save_before_restart().is_err());
+        let pending = store.line_conflicts();
+        assert_eq!(pending.len(), 1);
+        store.save_before_restart().unwrap();
+        assert_eq!(Store::open_at(root.path().into()).line_conflicts(), pending);
     }
 
     #[test]
