@@ -10,6 +10,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -111,7 +112,7 @@ final class Book {
         private long handle;
         private final byte[] id = "current".getBytes(UTF_8);
 
-        String[] evaluate(String text, long revision) throws IOException, JSONException {
+        Answers evaluate(String text, long revision) throws IOException, JSONException {
             if (handle == 0) {
                 handle = open(null);
                 require(handle != 0 && write(handle, id, null));
@@ -121,15 +122,30 @@ final class Book {
         }
     }
 
-    private static String[] values(long handle, String id, long revision) throws IOException, JSONException {
+    static final class Answers {
+        final String[] values;
+        final BitSet limited = new BitSet();
+
+        Answers(JSONObject result) throws JSONException, IOException {
+            JSONArray lines = result.getJSONArray("lines");
+            values = new String[lines.length()];
+            for (int i = 0; i < values.length; i++) {
+                if (!lines.isNull(i)) values[i] = lines.getString(i);
+            }
+            JSONArray indices = result.optJSONArray("limited");
+            if (indices == null) return;
+            for (int i = 0; i < indices.length(); i++) {
+                int line = indices.getInt(i);
+                require(line >= 0 && line < values.length && values[line] == null);
+                limited.set(line);
+            }
+        }
+    }
+
+    private static Answers values(long handle, String id, long revision) throws IOException, JSONException {
         JSONObject result = json(answers(handle, id.getBytes(UTF_8), revision));
         require(result.getString("id").equals(id) && result.getLong("revision") == revision);
-        JSONArray lines = result.getJSONArray("lines");
-        String[] values = new String[lines.length()];
-        for (int i = 0; i < values.length; i++) {
-            if (!lines.isNull(i)) values[i] = lines.getString(i);
-        }
-        return values;
+        return new Answers(result);
     }
 
     State load() throws IOException, JSONException {
@@ -190,7 +206,7 @@ final class Book {
         applied.clear();
     }
 
-    String[] evaluate(State state, long revision) throws IOException, JSONException {
+    Answers evaluate(State state, long revision) throws IOException, JSONException {
         try {
             if (handle == 0) connect();
             boolean changed = false;
@@ -204,7 +220,7 @@ final class Book {
                 applied.put(page.id, page.text);
                 changed = true;
             }
-            String[] values = values(handle, state.active, revision);
+            Answers values = values(handle, state.active, revision);
             if (changed) {
                 byte[] next = save(handle);
                 require(next != null && next.length > 0);

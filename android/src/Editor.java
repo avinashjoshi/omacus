@@ -17,7 +17,7 @@ import android.widget.EditText;
 
 final class Editor extends EditText {
     private final Notebook notebook;
-    private final TextPaint ink;
+    private final TextPaint ink, hint;
     private final int inset;
     private String pageId;
     private boolean switching, shared;
@@ -50,6 +50,8 @@ final class Editor extends EditText {
         setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
         ink = new TextPaint(getPaint());
         ink.setColor(context.getColor(R.color.accent));
+        hint = new TextPaint(ink);
+        hint.setColor(context.getColor(R.color.dim));
         addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -97,7 +99,7 @@ final class Editor extends EditText {
 
     String answer() {
         int i = line();
-        return notebook.lines == null || i >= notebook.lines.length ? null : notebook.lines[i];
+        return notebook.lines == null || i >= notebook.lines.values.length ? null : notebook.lines.values[i];
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -112,16 +114,19 @@ final class Editor extends EditText {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         Layout layout = getLayout();
-        String[] values = notebook.lines;
-        if (layout == null || values == null || column <= inset) return;
-        for (int i = 0; i < Math.min(values.length, starts.length); i++) {
-            if (values[i] == null) continue;
+        Book.Answers lines = notebook.lines;
+        if (layout == null || lines == null || column <= inset) return;
+        for (int i = 0; i < Math.min(lines.values.length, starts.length); i++) {
+            boolean limited = lines.limited.get(i);
+            if (!limited && lines.values[i] == null) continue;
             int row = layout.getLineForOffset(starts[i]);
             float y = getTotalPaddingTop() + layout.getLineBaseline(row);
             if (y < getScrollY()) continue;
             if (y > getScrollY() + getHeight() + getLineHeight()) break;
-            String display = TextUtils.ellipsize(values[i], ink, column - inset, TextUtils.TruncateAt.END).toString();
-            canvas.drawText(display, getScrollX() + getWidth() - inset - ink.measureText(display), y, ink);
+            TextPaint paint = limited ? hint : ink;
+            String text = limited ? "Timed out" : lines.values[i];
+            String display = TextUtils.ellipsize(text, paint, column - inset, TextUtils.TruncateAt.END).toString();
+            canvas.drawText(display, getScrollX() + getWidth() - inset - paint.measureText(display), y, paint);
         }
     }
 }

@@ -36,7 +36,7 @@ def screen(name):
     (screens / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p"))
 
 
-def wait(*labels, text=None, absent=None):
+def wait(*labels, text=None, absent=None, description=None):
     end = time.monotonic() + 35
     nodes = {}
     while time.monotonic() < end:
@@ -48,6 +48,8 @@ def wait(*labels, text=None, absent=None):
                  if node.get("package") == package}
         if text is not None and not any(node.get("class") == "android.widget.EditText"
                                         and node.get("text") == text for node in root.iter("node")):
+            continue
+        if description is not None and not any(node.get("content-desc") == description for node in nodes.values()):
             continue
         if all(label in nodes for label in labels) and absent not in nodes:
             print("Found", labels, repr(text), flush=True)
@@ -157,6 +159,15 @@ def run():
     private("mv", path + ".saved", path)
     tap(wait("Couldn’t open pages. Try again"), "Couldn’t open pages. Try again")
     wait("Copy 200 cm", text=first)
+    key("ENTER")
+    type_text("100000!")
+    nodes = wait("Line 7", text=first + "\n100000!",
+                 description="Line 7. Timed out. Try a smaller calculation.")
+    assert not any(label.startswith("Copy ") for label in nodes)
+    screen("timed-out")
+    key(*(["DEL"] * 7))
+    type_text("5!")
+    wait("Copy 120", text=first + "\n5!")
 
 
 if __name__ == "__main__":

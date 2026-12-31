@@ -36,6 +36,13 @@ types synthetic notes, copies and pastes a result, force-stops and reopens the
 app, blocks a write, and tests retry and an unreadable file. Destroy that
 emulator afterwards. Screens go to `target/android/screens/`.
 
+For a calculation that exceeds the line limit, the answer column says
+**Timed out** instead of offering Copy. Edit that expression to recalculate
+it, for example change `100000!` to `5!` for `120`. Moving the cursor or
+hiding the keyboard does not retry. Once per evaluation, a short calculation
+with two integers and one basic operator can get a second attempt before
+the lines below run. Both attempts use the normal 150 ms limit.
+
 ## Quick calculation
 
 Long press an empty part of the Home screen, choose Widgets, then add

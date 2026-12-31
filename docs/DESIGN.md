@@ -444,6 +444,8 @@ One native text field stays in place as the window changes size. Pages opens a l
 
 Use JetBrains Mono at 16sp in the editor. Align answers to the first baseline of each expression, including wrapped lines. A long answer can shorten in that column; the scrollable Copy action above the keyboard shows the full value. Use Inter for controls, the accent for actions and results, and the danger color with words for a failed save.
 
+If a calculation runs out of time, show “Timed out” in the dim text color in its answer column. Give the current line an accessible hint to try a smaller calculation. Don’t offer Copy for a timeout or move the keyboard.
+
 Do: keep the active page, selection and keyboard focus through a resize. Copy the current line’s complete display string, including units.
 Don’t: keep an old answer available during an edit, identify a page by its title, or open a blank page over an unreadable file.
 

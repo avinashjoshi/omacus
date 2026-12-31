@@ -85,6 +85,7 @@ struct Term {
 /// A sheet's last calculation, kept between edits by `Engine::eval_sheet`.
 #[derive(Clone, Default)]
 pub struct Sheet {
+    retry_arithmetic: bool,
     /// Compare the actual input to the evaluator, including substituted page values.
     lines: Vec<Prepared>,
     results: Vec<LineResult>,
@@ -100,6 +101,11 @@ pub struct Sheet {
 const CHECKPOINTS: usize = 32;
 
 impl Sheet {
+    pub fn with_arithmetic_retry(mut self) -> Self {
+        self.retry_arithmetic = true;
+        self
+    }
+
     /// The answers worked out so far for the text last asked for: all of them, or
     /// the first lines' when `Engine::eval_sheet_until` stopped part way.
     pub fn done(&self) -> &[LineResult] {
@@ -108,6 +114,10 @@ impl Sheet {
 }
 
 impl LineResult {
+    pub fn hit_limit(&self) -> bool {
+        self.note.as_deref() == Some(LIMIT_NOTE)
+    }
+
     fn new(kind: Kind) -> Self {
         Self {
             kind,
@@ -169,6 +179,7 @@ fn warm_up() {
 /// How long one line may calculate before it's stopped (`100000!` or `10^10^7`
 /// would otherwise run for minutes). The same for every line, wherever it sits.
 const LINE_MS: f64 = 150.0;
+const LIMIT_NOTE: &str = "Too big to work out";
 /// Without a clock, a cap on fend's progress checks instead. Ordinary lines use a
 /// few thousand; `10000!` about 900,000.
 const MAX_CHECKS: u64 = 2_000_000;
@@ -236,7 +247,7 @@ impl Budget {
     /// Why the line has no answer, when it's worth saying.
     fn note(&self) -> Option<&'static str> {
         if self.stopped() {
-            return Some("Too big to work out");
+            return Some(LIMIT_NOTE);
         }
         let error = self.error.lock().unwrap();
         let error = error.as_deref()?;
@@ -354,6 +365,7 @@ pub const LABEL_PATTERN: &str = r"^\s*([A-Za-z][A-Za-z0-9 '\-_&/]*?)\s*:\s+(.*)$
 re!(LABEL, LABEL_PATTERN);
 re!(QUOTED, r#""[^"]*""#);
 re!(ASSIGN, r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^=].*)$");
+re!(BASIC_ARITHMETIC, r"^\s*[0-9]+\s*[-+−*×/÷]\s*[0-9]+\s*$");
 // "5% on $200", and with a word in between: "18% tip on $62".
 re!(PCT_ON, r"(?i)^(.+?)\s*%\s+(?:[a-z]+\s+)?on\s+(.+)$");
 re!(PCT_OFF, r"(?i)^(.+?)\s*%\s+off\s+(.+)$");
@@ -742,6 +754,7 @@ impl Engine {
                 result.display = now;
             }
         }
+        let mut retry = sheet.retry_arithmetic;
         for (i, line) in lines.into_iter().enumerate().skip(start) {
             if stop() {
                 if i > 0 {
@@ -753,7 +766,16 @@ impl Engine {
                 sheet.checkpoints.push((i, st.clone()));
             }
             let input = prepare_line(line);
-            let result = self.eval_in(&mut st, i, &input, &sheet.defs);
+            let mut result = self.eval_in(&mut st, i, &input, &sheet.defs);
+            if retry
+                && result.hit_limit()
+                && line.len() <= 64
+                && BASIC_ARITHMETIC.is_match(line)
+                && !stop()
+            {
+                retry = false;
+                result = self.eval_in(&mut st, i, &input, &sheet.defs);
+            }
             sheet.lines.push(input);
             sheet.results.push(result);
         }
