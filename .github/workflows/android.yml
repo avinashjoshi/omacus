@@ -66,6 +66,7 @@ jobs:
           bash android/build.sh
           adb -e shell input keyevent KEYCODE_WAKEUP
           adb -e shell wm dismiss-keyguard
+          python3 android/quick.py
           python3 android/smoke.py
           bash android/tests/build.sh
           cargo test --locked -p omacus android_foreground_peer -- --ignored --nocapture

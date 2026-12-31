@@ -35,6 +35,20 @@ types synthetic notes, copies and pastes a result, force-stops and reopens the
 app, blocks a write, and tests retry and an unreadable file. Destroy that
 emulator afterwards. Screens go to `target/android/screens/`.
 
+## Quick calculation
+
+Long press an empty part of the Home screen, choose Widgets, then add
+Omacus → Quick calculation. The widget has one fixed action. Its preview
+and tap contain no notebook data. The app opens a fresh line on the local
+`local-quick-calculation` page, reusing an empty last line. Back returns
+to the previous page and selection. A normal restart also opens that
+previous page. Choosing a different page makes it the new destination.
+
+The workflow runs `python3 android/quick.py` before the notebook smoke test
+on the disposable emulator. It checks the installed action independently
+of the Home screen, then adds and taps the actual widget in the launcher.
+It uninstalls its test copy afterwards.
+
 ## Local data
 
 One process-wide notebook serializes Rust and file work off the UI thread.

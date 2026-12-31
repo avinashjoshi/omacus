@@ -27,6 +27,7 @@ mkdir -p "$out"/{classes,res/drawable-nodpi,assets,lib/"$abi"}
 llvm-strip --strip-unneeded "$out/lib/$abi/libnotebook.so"
 
 cp assets/icon-256.png "$out/res/drawable-nodpi/icon.png"
+cp -R android/res/. "$out/res/"
 cp assets/fonts/{JetBrainsMono-Regular.ttf,Inter-Regular.ttf,OFL.txt,Inter-OFL.txt} "$out/assets/"
 python3 android/tokens.py "$out/res"
 aapt2 compile --dir "$out/res" -o "$out/resources.zip"
