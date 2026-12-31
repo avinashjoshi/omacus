@@ -1857,6 +1857,21 @@ impl Store {
     /// is merged by line. The same line changed both ways stays as a conflict.
     /// Without that document, the other copy becomes its own page, as before.
     pub fn save(&mut self) -> Result<(), String> {
+        self.save_local(false)
+    }
+
+    pub fn save_before_restart(&mut self) -> Result<(), String> {
+        if self.dir.is_none() {
+            return Err("No folder for pages.".into());
+        }
+        self.save_local(true)?;
+        if self.has_unsaved() {
+            return Err("There are still unsaved changes.".into());
+        }
+        Ok(())
+    }
+
+    fn save_local(&mut self, restarting: bool) -> Result<(), String> {
         let Some(dir) = self.dir.clone() else {
             return Ok(());
         };
@@ -1867,12 +1882,16 @@ impl Store {
             .sheets
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.dirty)
+            .filter(|(_, s)| s.dirty || (restarting && s.unlocked && !self.pending_body(&s.id)))
             .map(|(i, _)| i)
             .collect();
         for idx in dirty {
             let id = self.sheets[idx].id.clone();
-            self.refresh_seal(&id);
+            if !self.refresh_seal(&id) && restarting {
+                self.sheets[idx].dirty = true;
+                first_error.get_or_insert("A locked page was left unsaved.".into());
+                continue;
+            }
             let Some(mut body) = self.body_for_disk(idx) else {
                 first_error.get_or_insert("A locked page was left unsaved.".into());
                 continue;
@@ -1884,6 +1903,9 @@ impl Store {
                 && stamp(&path) != self.sheets[idx].stamp
                 && disk.as_ref().is_some_and(|text| text != &body);
             let hash_diverged = self.hash_diverged(&id, disk.as_deref());
+            if restarting && (stamp_diverged || hash_diverged) {
+                first_error.get_or_insert("A page changed while saving. Review it first.".into());
+            }
             if self.library.is_some() && (stamp_diverged || hash_diverged) {
                 if let Some(merged) = self.fold_page(&id, &body, disk.as_deref()) {
                     body = merged;
@@ -1912,14 +1934,20 @@ impl Store {
                 self.new_sheet(&text);
             }
             self.active = self.sheets.iter().position(|s| s.id == active).unwrap_or(0);
-            return self.save().and(first_error.map_or(Ok(()), Err));
+            return self
+                .save_local(restarting)
+                .and(first_error.map_or(Ok(()), Err));
         }
         if let Err(e) = self.write_state() {
             first_error.get_or_insert(e);
         } else {
             self.state_dirty = false;
         }
-        self.persist_library();
+        if let Err(e) = self.write_library()
+            && restarting
+        {
+            first_error.get_or_insert(format!("library.automerge: {e}"));
+        }
         first_error.map_or(Ok(()), Err)
     }
 
@@ -2258,20 +2286,24 @@ impl Store {
         self.page_wrap(id)
     }
 
-    fn refresh_seal(&mut self, id: &str) {
-        let Some(idx) = self.idx(id) else { return };
-        if !self.sheets[idx].unlocked {
-            return;
-        }
-        let Some(key) = self.key_for(id) else { return };
-        let Some(wrap) = self.wrap_for(id) else {
-            return;
+    fn refresh_seal(&mut self, id: &str) -> bool {
+        let Some(idx) = self.idx(id) else {
+            return false;
         };
-        let text = self.sheets[idx].text.clone();
-        if let Ok(sealed) = lock::seal(&key, &text, &wrap, id.as_bytes()) {
-            let idx = self.idx(id).unwrap();
-            self.sheets[idx].sealed = Some(sealed);
+        if !self.sheets[idx].unlocked {
+            return true;
         }
+        let Some(key) = self.key_for(id) else {
+            return false;
+        };
+        let Some(wrap) = self.wrap_for(id) else {
+            return false;
+        };
+        let Ok(sealed) = lock::seal(&key, &self.sheets[idx].text, &wrap, id.as_bytes()) else {
+            return false;
+        };
+        self.sheets[idx].sealed = Some(sealed);
+        true
     }
 
     fn reveal_with(&mut self, id: &str, key: &ContentKey) {
@@ -2299,18 +2331,18 @@ impl Store {
         }
     }
 
+    fn pending_body(&self, id: &str) -> bool {
+        self.line_conflicts()
+            .iter()
+            .any(|change| change.page_id == id && change.line_id == "body")
+    }
+
     fn close_page(&mut self, id: &str) {
         let Some(idx) = self.idx(id) else { return };
         if self.sheets[idx].sealed.is_none() && self.covering_folder(id).is_none() {
             return;
         }
-        if !self.sheets[idx].dirty
-            && self.sheets[idx].sealed.is_some()
-            && self
-                .line_conflicts()
-                .iter()
-                .any(|change| change.page_id == id && change.line_id == "body")
-        {
+        if !self.sheets[idx].dirty && self.sheets[idx].sealed.is_some() && self.pending_body(id) {
             self.sheets[idx].text.clear();
             self.sheets[idx].unlocked = false;
             self.sheets[idx].cursor = 0;
@@ -2577,18 +2609,22 @@ impl Store {
     }
 
     fn persist_library(&mut self) {
+        let _ = self.write_library();
+    }
+
+    fn write_library(&mut self) -> std::io::Result<()> {
         if self.hold_migration || self.library.is_none() {
-            return;
+            return Ok(());
         }
         self.sync_folders_to_doc();
         let Some(root) = self.library_root() else {
-            return;
+            return Err(std::io::Error::other("No folder for pages."));
         };
         let Some(lib) = self.library.as_mut() else {
-            return;
+            return Ok(());
         };
         let bytes = lib.save();
-        let _ = write_atomic(&root.join("library.automerge"), &bytes);
+        write_atomic(&root.join("library.automerge"), &bytes)
     }
 }
 
@@ -3614,6 +3650,84 @@ mod tests {
         assert_eq!(again.sheets[0].text, "# B\nlate edit");
         assert_eq!(std::fs::read_dir(root.join("trash")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restart_does_not_replace_an_unresolved_locked_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().into()), "12");
+        store.save().unwrap();
+        let id = store.current().id.clone();
+        store.lock_page(&id, "fixture").unwrap();
+        let key = store.key_for(&id).unwrap();
+        let wrap = store.wrap_for(&id).unwrap();
+        let other = lock::seal(&key, "13", &wrap, id.as_bytes()).unwrap();
+        std::fs::write(root.path().join("pages").join(format!("{id}.txt")), other).unwrap();
+        store.current().text = "14".into();
+        store.current().mark_dirty();
+        assert!(store.save_before_restart().is_err());
+        let pending = store.line_conflicts();
+        assert_eq!(pending.len(), 1);
+        store.save_before_restart().unwrap();
+        assert_eq!(Store::open_at(root.path().into()).line_conflicts(), pending);
+    }
+
+    #[test]
+    fn restart_cannot_treat_a_stale_locked_copy_as_the_latest_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().to_path_buf()), "12");
+        let id = store.current().id.clone();
+        store.lock_page(&id, "fixture").unwrap();
+        let key = store.page_keys.remove(&id).unwrap();
+        store.current().text.push('3');
+        store.current().mark_dirty();
+        store.save().unwrap();
+        assert!(store.save_before_restart().is_err());
+        assert!(store.has_unsaved());
+        assert_eq!(store.current().text, "123");
+        store.page_keys.insert(id.clone(), key);
+        store.save_before_restart().unwrap();
+        let mut again = Store::open_at(root.path().into());
+        again.unlock_page(&id, "fixture").unwrap();
+        assert_eq!(again.current().text, "123");
+    }
+
+    #[test]
+    fn restart_requires_local_state_and_library_even_after_an_ordinary_save() {
+        assert!(Store::load_in(None, "5").save_before_restart().is_err());
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().to_path_buf()), "5");
+        store.save().unwrap();
+        for name in ["state.json", "library.automerge"] {
+            let path = root.path().join(name);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let _ = store.save();
+            assert!(store.save_before_restart().unwrap_err().contains(name));
+            std::fs::remove_dir(&path).unwrap();
+            store.save_before_restart().unwrap();
+            assert!(path.is_file());
+        }
+    }
+
+    #[test]
+    fn a_late_edit_during_the_restart_save_requires_review_and_a_fresh_save() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::load_in(Some(root.path().to_path_buf()), "# Ferry\n5\n7");
+        store.save().unwrap();
+        let path = root
+            .path()
+            .join("pages")
+            .join(format!("{}.txt", store.current().id));
+        store.sheets[0].text = "# Ferry\n6\n7".into();
+        store.sheets[0].mark_dirty();
+        std::fs::write(&path, "# Ferry\n5\n8").unwrap();
+        assert!(store.save_before_restart().unwrap_err().contains("Review"));
+        assert_eq!(store.current().text, "# Ferry\n6\n8");
+        store.sheets[0].text.push_str("\n9");
+        store.sheets[0].mark_dirty();
+        store.save_before_restart().unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "# Ferry\n6\n8\n9");
     }
 
     #[cfg(unix)]

@@ -18,7 +18,7 @@ import { vaultStore } from "./sync-vaults.mjs";
 
 const LABEL = `omacus v${APP_VERSION}`;
 const FIELD_ERROR_ID = "sync-field-error";
-const PARTIAL_NOTE = "Some changes made after a phone or computer was removed may be missing. They were locked to phones and computers that are no longer linked. Pages already here were combined with the ones these words could open. Nothing was deleted.";
+const PARTIAL_NOTE = "Some changes made after a device was removed may be missing. Open Omacus on another linked device that has those pages, then choose Sync now here. Check the pages before making more changes.";
 const INVITE_MS = 5 * 60 * 1000;
 const APPROVAL_POLL_MS = 4000;
 const INVITE_POLL_MS = 2000;
@@ -170,6 +170,13 @@ export async function mountSync(api) {
   let saveWanted = false;
   let saveTimer = null;
   let naming = false;
+  let lastExchange;
+  let recoverFrom = "off";
+  let previousScreen;
+  let joinFrom;
+  let comparison;
+  let scanRequest = 0;
+  let inviteExpiry;
 
   const { current: currentVault, write: writeVault, migrated } = vaultStore(api);
 
@@ -229,7 +236,8 @@ export async function mountSync(api) {
     }
     const next = mode || "off";
     const word = text || "Offline";
-    const label = next === "offline" ? "Offline. Edits saved here." : word;
+    const local = next === "offline" && api.pageStatus();
+    const label = next === "offline" && local.saved && !local.pending ? "Offline. Edits saved here." : word;
     chip.hidden = false;
     if (chip.dataset.state !== next) {
       chip.replaceChildren(cloudIcon(next), el("span", { class: "sync-chip-word" }, [word]));
@@ -239,10 +247,11 @@ export async function mountSync(api) {
     }
     chip.dataset.state = next;
     chip.setAttribute("aria-label", label);
-    if (next === "offline") chip.title = "Edits saved here.";
+    if (next === "offline") chip.title = label;
     else if (next === "list") chip.title = state.listNote;
     else chip.removeAttribute("title");
     paintEntry();
+    paintStatus();
   }
 
   function hideChip() {
@@ -264,6 +273,9 @@ export async function mountSync(api) {
     const label = linked ? "Sync" : "Turn on sync";
     tab.querySelector("small").textContent = deviceWaiting() ? "Device waiting"
       : state.removed || pausedFlag() ? "Sync paused"
+      : state.notice ? "Partial recovery"
+      : linked && chip.dataset.state === "offline" ? "Offline"
+      : linked && state.saveError ? "Check sync"
       : linked ? state.vaultName || "My pages" : "Set up sync";
     for (const node of document.querySelectorAll("[data-turn-on-sync]")) {
       node.hidden = !(show || linked);
@@ -305,7 +317,7 @@ export async function mountSync(api) {
     if (state.removed || pausedFlag()) {
       state.screen = "removed";
       state.error = "";
-    } else if (!state.account) {
+    } else if (!state.account && state.screen === "off") {
       state.screen = "intro";
       state.error = "";
     }
@@ -599,6 +611,10 @@ export async function mountSync(api) {
   }
 
   function beginRename(row, device) {
+    if (naming) {
+      panel.querySelector(".sync-rename input")?.focus();
+      return;
+    }
     const current = deviceTitle(device);
     naming = true;
     const field = el("input", {
@@ -611,30 +627,35 @@ export async function mountSync(api) {
     field.value = current;
     const save = button("Save", { type: "button", class: "btn small primary" });
     const cancel = button("Cancel", { type: "button", class: "btn small" });
+    cancel.dataset.syncCancel = "";
     const finish = (commit) => {
       naming = false;
       const name = cleanName(field.value);
-      if (commit && name && name !== current) renameDevice(device.id, name);
+      if (commit && name && name !== current && state.devices.some(item => item.id === device.id)) renameDevice(device.id, name);
       draw();
+      focusDevice(device.id, "rename");
     };
     save.addEventListener("click", () => finish(true));
     cancel.addEventListener("click", () => finish(false));
     field.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
       if (event.key === "Enter") {
         event.preventDefault();
         finish(true);
       } else if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         finish(false);
       }
     });
     row.replaceChildren(el("div", { class: "sync-rename" }, [
-      el("label", { class: "sync-field" }, ["Name"]),
+      el("label", { class: "sync-field" }, [`Rename ${current} on all linked devices`]),
       field,
       el("div", { class: "sync-rename-actions" }, [save, cancel]),
     ]));
     field.focus();
     field.select();
+    row.scrollIntoView({ block: "nearest" });
   }
 
   function nameField(label, value, onValue) {
@@ -701,6 +722,8 @@ export async function mountSync(api) {
       const snap = await api.snapshot();
       if (state.screen !== from) return;
       if (snap.pages.length) {
+        state.setupCount = snap.pages.length;
+        state.error = "";
         state.setupPagesFrom = from;
         state.screen = "pages-here";
         return;
@@ -851,6 +874,7 @@ export async function mountSync(api) {
     state.revision = revision;
     state.slots = slots;
     state.basePages = pages;
+    lastExchange = Date.now();
     if (sent && started === beginSave(state)) state.pendingPages.clear();
   }
 
@@ -1211,7 +1235,7 @@ export async function mountSync(api) {
     }
     showPlaces();
     refreshCue();
-    if (changed && state.screen === "linked" && !panel.hidden) draw();
+    if (changed && ["linked", "ready"].includes(state.screen) && !panel.hidden) draw();
   }
 
   function showRemoved() {
@@ -1258,7 +1282,8 @@ export async function mountSync(api) {
       await tick();
     } finally {
       state.syncingNow = false;
-      if (state.screen === "linked" && !panel.hidden) draw();
+      if (["linked", "ready"].includes(state.screen) && !panel.hidden) draw();
+      if (syncOpen() && document.activeElement === document.body) panel.querySelector("[data-sync-now]")?.focus({ preventScroll: true });
       nextPoll(pollWait({ soon: true }));
     }
   }
@@ -1284,7 +1309,7 @@ export async function mountSync(api) {
       if (mailbox && mailbox.revision !== state.revision) {
         armSaving();
         await pull(mailbox);
-      }
+      } else lastExchange = Date.now();
       // Once per visit, after the pull, say this device opened the pages.
       if (state.member && !state.openedNoted && typeof api.noteOpened === "function") {
         const self = (state.devices || []).find((device) => device.self);
@@ -1321,7 +1346,6 @@ export async function mountSync(api) {
         state.saveReached = Number.isInteger(error.status) || (!error.offline && await serverAnswers());
         state.saveError = plainError(error.message);
         paintConnection();
-        if ((state.screen === "linked" || state.screen === "invite" || state.screen === "off-ask") && !panel.hidden) draw();
       }
       try {
         await noticeJoin();
@@ -1530,6 +1554,7 @@ export async function mountSync(api) {
   }
 
   function stopScan() {
+    scanRequest++;
     if (loop) cancelAnimationFrame(loop);
     loop = null;
     if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -1538,6 +1563,13 @@ export async function mountSync(api) {
   }
 
   function onPhrase() {
+    const input = panel.querySelector("textarea");
+    if (state.error && input) {
+      state.error = "";
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+      panel.querySelector("#sync-field-error")?.remove();
+    }
     state.phrase = panel.querySelector("textarea")?.value ?? state.phrase;
     const check = JSON.parse(sync.checkPhrase(state.phrase));
     state.phraseOk = !!check.ok;
@@ -1660,6 +1692,7 @@ export async function mountSync(api) {
 
   async function addDevice() {
     stopScan();
+    joinFrom = state.screen;
     state.error = "";
     state.joinCode = "";
     state.screen = "join-type";
@@ -1691,6 +1724,7 @@ export async function mountSync(api) {
 
   async function openRecover() {
     stopScan();
+    recoverFrom = state.screen === "recover" ? "off" : state.screen;
     state.error = "";
     state.phraseMsg = "";
     state.phraseOk = false;
@@ -1780,6 +1814,10 @@ export async function mountSync(api) {
       closeLive();
       state.desk = null;
       state.account = "";
+      state.notice = "";
+      state.listNote = "";
+      state.saveError = "";
+      lastExchange = null;
       state.revision = 0;
       state.slots = "[]";
       state.basePages = null;
@@ -1802,11 +1840,13 @@ export async function mountSync(api) {
       // A save started by the last edit must not put Syncing back after this.
       dropSaving();
       hideChip();
+      showPlaces();
       draw();
     });
   }
 
   async function startInvite() {
+    comparison = null;
     state.busy = true;
     state.error = "";
     draw();
@@ -1869,6 +1909,7 @@ export async function mountSync(api) {
       };
       if (/^[0-9a-f]{64}$/i.test(account || "")) body.account = String(account).toLowerCase();
       const created = await callServer("POST", "/v1/join", body, origin, "open");
+      state.beforeJoin = { desk: state.desk, account: state.account };
       state.desk = started.id;
       state.code = started.code;
       state.device = started.device;
@@ -1910,6 +1951,7 @@ export async function mountSync(api) {
 
   async function scanJoin() {
     state.error = "";
+    const request = ++scanRequest;
     if (!navigator.mediaDevices?.getUserMedia) {
       state.screen = "join-type";
       state.error = "This browser can't use the camera. Type the code.";
@@ -1920,14 +1962,22 @@ export async function mountSync(api) {
     try {
       reader = (await import("./jsqr.js")).default;
     } catch {
+      if (request !== scanRequest) return;
       state.screen = "join-type";
       state.error = "This browser can't read that code. Type it.";
       draw();
       return;
     }
+    if (request !== scanRequest) return;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (request !== scanRequest) {
+        camera.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = camera;
     } catch {
+      if (request !== scanRequest) return;
       stopScan();
       state.screen = "join-type";
       state.error = "The camera didn't open. Type the code.";
@@ -1997,6 +2047,8 @@ export async function mountSync(api) {
 
   async function waitForApproval() {
     if (state.screen !== "join" || !state.requestId) return;
+    const request = state.requestId;
+    const cancelled = () => state.screen !== "join" || state.requestId !== request;
     if (!joinStillOpen()) {
       state.error = "That code expired. Ask for a new one on the other phone or computer.";
       state.busy = false;
@@ -2005,6 +2057,7 @@ export async function mountSync(api) {
     }
     try {
       const decision = await callServer("GET", `/v1/mailboxes/${state.account}/requests/${state.requestId}`, undefined, undefined, { proof: state.joinProof });
+      if (cancelled()) return;
       if (decision.state === "pending") {
         state.joinWaits = 0;
         setTimeout(waitForApproval, JOIN_WAIT_MS);
@@ -2024,6 +2077,7 @@ export async function mountSync(api) {
       state.approval = { chain: decision.chain, wrap: decision.wrap };
       let mailbox = null;
       for (let miss = 0; miss < MAILBOX_TRIES; miss += 1) {
+        if (cancelled()) return;
         try {
           mailbox = await callServer("GET", `/v1/mailboxes/${state.account}`);
           break;
@@ -2033,15 +2087,18 @@ export async function mountSync(api) {
           await sleep(Math.min(4000, 500 * 2 ** miss));
         }
       }
+      if (cancelled()) return;
       const named = JSON.parse(sync.recordWords(mailbox.record));
       if (!named.ok) throw new Error(named.message || "Couldn't sync.");
       await callServer("POST", `/v1/mailboxes/${state.account}/requests/${state.requestId}`, { done: true });
+      if (cancelled()) return;
       state.joinWords = named.words;
       state.joinWaits = 0;
       state.screen = "join-confirm";
       state.busy = false;
       draw();
     } catch (error) {
+      if (cancelled()) return;
       if (error.status === 429 && joinStillOpen()) {
         state.joinWaits = Math.min((state.joinWaits || 0) + 1, 5);
         const wait = Math.min(8000, 500 * 2 ** (state.joinWaits - 1));
@@ -2115,6 +2172,7 @@ export async function mountSync(api) {
       state.member = true;
       state.removed = false;
       state.screen = "linked";
+      state.beforeJoin = null;
       await refreshDevices();
       try {
         await publishListedName();
@@ -2229,8 +2287,9 @@ export async function mountSync(api) {
       state.pending = null;
       state.invite = null;
       state.error = "";
-      state.screen = "linked";
       await refreshDevices();
+      comparison = state.devices.find(device => !device.self && device.code === askedCode);
+      state.screen = "linked";
       acceptListed();
       calm();
     } catch (error) {
@@ -2303,6 +2362,11 @@ export async function mountSync(api) {
   }
 
   async function removeDevice(id) {
+    if (state.busy || !id || id !== state.removing?.id || state.removing.self) return;
+    state.busy = true;
+    const name = deviceTitle(state.removing);
+    state.error = "";
+    draw();
     await asLeader(async () => {
       try {
         const mailbox = await callServer("GET", `/v1/mailboxes/${state.account}`);
@@ -2314,9 +2378,17 @@ export async function mountSync(api) {
         return;
       }
       await refreshDevices();
-      if (!state.devices.some((device) => device.id === id && !device.self)) {
+      const target = state.devices.find(device => device.id === id && !device.self);
+      if (!state.member || !target) {
         state.removing = null;
         state.screen = "linked";
+        state.busy = false;
+        draw();
+        return;
+      }
+      if (deviceTitle(target) !== name) {
+        state.removing = target;
+        state.error = "This device was renamed. Check its new name before removing it.";
         state.busy = false;
         draw();
         return;
@@ -2364,6 +2436,7 @@ export async function mountSync(api) {
       draw();
       return;
     }
+    state.error = "";
     if (keepLocal === undefined) return chooseSetupPages("recover", startRecovery);
     state.busy = true;
     draw();
@@ -2508,7 +2581,16 @@ export async function mountSync(api) {
 
   function draw() {
     paintRemoval();
-    if (naming) return;
+    const changed = previousScreen !== state.screen;
+    if (naming && !changed) return;
+    naming = false;
+    clearTimeout(inviteExpiry);
+    previousScreen = state.screen;
+    const prior = document.activeElement;
+    const active = panel.contains(prior);
+    const action = prior.dataset?.deviceAction;
+    const device = prior.closest?.(".sync-device")?.deviceId;
+    const scroll = panel.scrollTop;
     if (state.screen !== "approve") {
       clearTimeout(approveWatch);
       approveWatch = 0;
@@ -2539,6 +2621,25 @@ export async function mountSync(api) {
     else drawLinked();
     if (freshSetup()) hideChip();
     dress();
+    const settingsBack = document.querySelector("[data-settings-back]");
+    const innerBack = panel.querySelector(".sync-back, [data-sync-cancel]");
+    settingsBack.setAttribute("aria-label", !panel.hidden && innerBack ? "Back" : "Back to Settings");
+    if (changed) panel.scrollTop = 0;
+    else panel.scrollTop = scroll;
+    if (!panel.hidden && !panel.closest("[hidden]")) {
+      const input = panel.querySelector("[data-join-code], [data-access-code], #sync-recovery-words");
+      if (input && !state.busy) input.focus({ preventScroll: true });
+      else if (!changed && action) focusDevice(device, action);
+      else if (changed && active && !panel.contains(document.activeElement)) {
+        const heading = panel.querySelector("h2");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({ preventScroll: true });
+        }
+      }
+      if (changed && panel.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" });
+      if (state.error || state.wrong) panel.querySelector('[role="alert"]')?.scrollIntoView({ block: "nearest" });
+    }
     refreshCue();
     if (inviteLive()) queueInviteWatch();
     else {
@@ -2563,6 +2664,15 @@ export async function mountSync(api) {
     if (disabled) node.disabled = true;
     node.addEventListener("click", run);
     return node;
+  }
+
+  function submitField(field, run) {
+    field.disabled = state.busy;
+    field.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing || state.busy) return;
+      event.preventDefault();
+      run();
+    });
   }
 
   function progressBar(step) {
@@ -2598,11 +2708,22 @@ export async function mountSync(api) {
     return wrap;
   }
 
+  function decision(label, kind, run, cancelLabel, cancel) {
+    const actions = actionButton(label, kind, run, state.busy);
+    const no = button(cancelLabel, { type: "button", class: "btn" });
+    if (state.screen !== "approve") no.dataset.syncCancel = "";
+    no.disabled = state.busy;
+    no.addEventListener("click", cancel);
+    actions.prepend(no);
+    return actions;
+  }
+
   function quietLinks(rows) {
     const wrap = el("p", { class: "sync-links" });
     rows.forEach(([label, run, disabled]) => {
       const dim = label === "Turn sync off";
       const node = button(label, { type: "button", class: dim ? "sync-link sync-off" : "sync-link" });
+      if (label === "Cancel") node.dataset.syncCancel = "";
       if (disabled) node.disabled = true;
       node.addEventListener("click", run);
       wrap.append(node);
@@ -2624,29 +2745,37 @@ export async function mountSync(api) {
   }
 
   function drawIntro() {
-    const here = onPhone() ? "phone" : "computer";
     panel.append(
       el("h2", {}, ["How sync works"]),
-      el("p", { class: "setting-help" }, [`Pages are encrypted on this ${here} before they leave. The server keeps them, and it cannot read them.`]),
-      el("p", { class: "setting-help" }, ["You get 12 recovery words. They are the only way back in if you lose every phone and computer. Write them down. Omacus does not keep a copy."]),
-      el("p", { class: "setting-help" }, ["You link another phone or computer with a code. After that, your pages stay in step, even when one of them is offline."]),
-      actionButton("Set up sync", "primary", () => { state.error = ""; state.screen = "off"; draw(); }),
+      el("p", { class: "setting-help" }, ["Choose which pages to link. They’re encrypted here before they leave. Only your devices can read them. Offline edits wait until you reconnect."]),
+      el("div", { class: "sync-cards" }, [
+        choiceCard("+", "Set up sync", "Start with an invite. You’ll need to save 12 recovery words.", () => { state.error = ""; state.screen = "off"; draw(); }),
+        ...joinChoices(),
+      ]),
       quietLinks([["Not now", () => { if (api.closeSettings) api.closeSettings(); else api.openSettings("settings"); }]]),
     );
+  }
+
+  function joinChoices() {
+    return [
+      choiceCard("⇄", "My pages already sync on another device", "Join with a code from that phone or computer.", addDevice, state.busy),
+      choiceCard("↶", "Use recovery words", "Recover synced pages with your 12 words, without another device.", openRecover, state.busy),
+    ];
   }
 
   function drawOff() {
     panel.append(
       el("h2", {}, ["Turn on sync"]),
-      el("p", { class: "setting-help" }, ["End-to-end encrypted. Only your devices can read your pages — not even our server."]),
+      el("p", { class: "setting-help" }, ["Starting a new set requires an invite. If you’ve already linked pages, join or recover that set instead."]),
       el("div", { class: "sync-cards" }, [
-        choiceCard("✦", "This is my first device", "Start fresh and keep these pages in sync from here.", () => {
+        choiceCard("+", "This is my first device", "Start fresh and keep these pages in sync from here.", () => {
           state.error = "";
           state.screen = "access";
           draw();
         }, state.busy),
-        choiceCard("⇄", "My pages already sync on another device", "Join with a code from that phone or computer.", () => addDevice(), state.busy),
+        ...joinChoices(),
       ]),
+      el("p", { class: "setting-help" }, ["You’ll choose whether to include existing pages. Linked pages are end-to-end encrypted. Only your devices can read them."]),
     );
   }
 
@@ -2660,6 +2789,7 @@ export async function mountSync(api) {
       "data-access-code": "",
     });
     field.value = state.accessCode || "";
+    submitField(field, checkAccess);
     field.addEventListener("input", () => {
       state.accessCode = field.value;
     });
@@ -2676,11 +2806,10 @@ export async function mountSync(api) {
       inviteLabel,
       field,
       ...(accessError ? [accessError] : []),
-      el("p", { class: "sync-hint" }, ["omacus sync is invite-only for now."]),
+      el("p", { class: "sync-hint" }, ["You’ll need a private place to save 12 recovery words."]),
       el("p", { class: "sync-hint" }, ["Not the code from another device."]),
       actionButton(state.busy ? "Working…" : "Continue", "primary", () => checkAccess(), state.busy),
     );
-    field.focus();
   }
 
   function drawSave() {
@@ -2723,7 +2852,7 @@ export async function mountSync(api) {
         ["Print", () => printWords()],
         ["Copy", () => copyWords()],
       ]),
-      el("p", { class: "sync-hint" }, ["A clipboard history may keep these words. Printing them, or writing them down, is safest."]),
+      el("p", { class: "sync-hint" }, ["Use a private printer. Clipboard history may keep a copy of these words."]),
     );
   }
 
@@ -2759,6 +2888,7 @@ export async function mountSync(api) {
           state.wrong = 0;
           state.error = "";
           draw();
+          panel.querySelector(`.sync-choice[data-n="${n}"][aria-pressed="true"]`)?.focus({ preventScroll: true });
         });
         choices.append(choice);
       }
@@ -2778,12 +2908,24 @@ export async function mountSync(api) {
     panel.append(
       backLink(() => { state.screen = state.setupPagesFrom; draw(); }),
       el("h2", {}, [`Pages already on ${here()}`]),
-      choiceCard("↗", "Bring these pages into sync", "Your other devices will get a copy.", () => finishSetupPages(false)),
-      choiceCard("⌂", `Leave them on ${here()}`, "These pages stay here and won't be uploaded.", () => finishSetupPages(true)),
+      el("p", { class: "setting-help" }, [`This choice applies to all ${state.setupCount} existing ${state.setupCount === 1 ? "page" : "pages"}, including examples. You can move individual pages later.`]),
+      ...(state.setupPagesFrom === "confirm" ? [] : [el("p", { class: "sync-note" }, ["Matching pages, including built-in examples, can be the same page on both devices. Leaving one here can take it out of sync on the other device too."])]),
+      choiceCard("↗", "Bring these pages into sync", "Include them in the encrypted copy for linked devices.", () => finishSetupPages(false)),
+      choiceCard("⌂", `Leave them on ${here()}`, "Keep these pages under On this device instead of syncing them.", () => finishSetupPages(true)),
     );
   }
 
   function drawInvite() {
+    const remaining = state.invite.expires - Date.now();
+    if (remaining <= 0) {
+      panel.append(
+        backLink(() => { state.screen = "linked"; state.error = ""; draw(); }, state.busy),
+        el("h2", {}, ["This code expired"]),
+        actionButton(state.busy ? "Working…" : "Get a new code", "primary", startInvite, state.busy),
+      );
+      return;
+    }
+    inviteExpiry = setTimeout(draw, remaining);
     const qr = el("div", { class: "sync-qr sync-join" });
     const picture = qrNode(state.invite?.qr, "Join code");
     if (picture) qr.append(picture);
@@ -2791,9 +2933,9 @@ export async function mountSync(api) {
     panel.append(
       backLink(() => { state.screen = "linked"; state.error = ""; draw(); }),
       el("h2", {}, ["Add a phone or computer"]),
-      el("p", { class: "setting-help" }, ["On the other phone or computer, open Sync and choose My pages already sync on another device. Type this code. It works for about 5 minutes, and only once."]),
+      el("p", { class: "setting-help" }, [`To link “${state.vaultName}”, open Sync on the other device. Choose My pages already sync on another device. Enter this one-time code within 5 minutes.`]),
       el("div", { class: "sync-invite-code" }, [state.invite?.code || ""]),
-      el("p", { class: "sync-hint" }, ["It looks like K7QM-4R2P-9HNX."]),
+      el("p", { class: "sync-hint" }, ["Waiting for a request. Compare the numbers first, then the words."]),
       qr,
     );
   }
@@ -2830,12 +2972,13 @@ export async function mountSync(api) {
       "data-join-code": "",
     });
     field.value = state.joinCode || "";
+    submitField(field, () => submitJoin(state.joinCode));
     field.addEventListener("input", () => {
       state.joinCode = field.value;
     });
     const joinFieldError = fieldError(field);
     panel.append(
-      backLink(() => { stopScan(); state.screen = state.removed ? "removed" : "off"; state.error = ""; draw(); }, state.busy),
+      backLink(() => { stopScan(); state.screen = joinFrom || "off"; state.error = ""; draw(); }, state.busy),
       el("h2", {}, ["Join your synced pages"]),
       el("p", { class: "setting-help" }, [
         "On a device that already syncs, open ",
@@ -2850,7 +2993,6 @@ export async function mountSync(api) {
       ...deviceNameControl(),
       actionButton(state.busy ? "Joining…" : "Join", "primary", () => submitJoin(state.joinCode), state.busy),
     );
-    field.focus();
   }
 
   function drawJoinScan() {
@@ -2874,27 +3016,35 @@ export async function mountSync(api) {
   function drawJoin() {
     panel.append(
       el("h2", {}, ["Approve on your other device"]),
-      el("p", { class: "setting-help" }, ["The same six numbers should be on that phone or computer. Tap Yes there only if they match."]),
+      el("p", { class: "setting-help" }, ["First compare these six numbers. Approve there only if they match. Next, compare four words."]),
       el("div", { class: "sync-code" }, [state.code || shotDots("······")]),
-      el("p", { class: "setting-help" }, [state.busy ? "Opening your pages…" : "Waiting for that phone or computer"]),
-      quietLinks([["Cancel", () => { state.screen = "off"; state.requestId = ""; state.error = ""; draw(); }, state.busy]]),
+      ...(state.error ? [actionButton("Enter a new code", "primary", () => cancelJoin("join-type"))]
+        : [el("p", { class: "setting-help", role: "status" }, ["Waiting for approval…"])]),
+      quietLinks([["Cancel", () => cancelJoin("off"), state.busy]]),
     );
+  }
+
+  function cancelJoin(to) {
+    state.requestId = "";
+    state.approval = null;
+    state.joinProof = "";
+    state.joinWords = "";
+    state.joinCode = "";
+    state.code = "";
+    if (state.beforeJoin) Object.assign(state, state.beforeJoin);
+    state.beforeJoin = null;
+    state.screen = to;
+    state.error = "";
+    draw();
   }
 
   function drawJoinConfirm() {
     panel.append(
       el("h2", {}, ["Do these match?"]),
-      el("p", { class: "setting-help" }, ["The same six numbers and the same four words should be on your other phone or computer."]),
+      el("p", { class: "setting-help" }, ["Now compare all four words and the six numbers with the other device. Cancel if anything differs."]),
       el("div", { class: "sync-code" }, [state.code || ""]),
       el("div", { class: "sync-words" }, [state.joinWords || ""]),
-      actionButton(state.busy ? "Opening your pages…" : "These match", "primary", () => acceptJoin(), state.busy),
-      quietLinks([["Cancel", () => {
-        state.screen = "off";
-        state.requestId = "";
-        state.approval = null;
-        state.error = "";
-        draw();
-      }, state.busy]]),
+      decision(state.busy ? "Opening your pages…" : "These match", "primary", () => acceptJoin(), "Cancel", () => cancelJoin("off")),
     );
   }
 
@@ -2907,15 +3057,9 @@ export async function mountSync(api) {
       ]),
     );
     const actions = actionButton("Join again", "primary", () => joinAgain(), state.busy);
-    const stay = button("Sync", { type: "button", class: "btn" });
-    stay.addEventListener("click", () => {
-      state.screen = "removed";
-      draw();
-    });
     const again = button(state.busy ? "Checking…" : "Check again", { type: "button", class: "btn" });
     if (state.busy) again.disabled = true;
     again.addEventListener("click", () => checkAgain());
-    actions.prepend(stay);
     actions.append(again);
     panel.append(actions);
   }
@@ -2947,33 +3091,39 @@ export async function mountSync(api) {
     await addDevice();
   }
 
+  function comparisonWords() {
+    if (!state.desk) return "";
+    const named = JSON.parse(sync.accountWords(state.desk));
+    return named.ok ? named.words : "";
+  }
+
   function drawApprove() {
-    let words = "";
-    if (state.desk) {
-      const named = JSON.parse(sync.accountWords(state.desk));
-      if (named.ok) words = named.words;
-    }
     const asking = cleanName(state.pending?.name || "");
     const heading = asking ? `Is this ${asking}?` : "Is this your phone or computer?";
     panel.append(
       el("h2", {}, [heading]),
-      el("p", { class: "setting-help" }, ["It wants to open your pages. The same six numbers and the same four words should be on that screen. Those numbers only check this step. Tap Yes, approve it only if they match."]),
+      el("p", { class: "setting-help" }, [`It wants to open “${state.vaultName}”. First compare the six numbers. Approve only if they match. The four words appear there after approval.`]),
       el("div", { class: "sync-code" }, [state.pending?.code || shotDots("······")]),
-      el("p", { class: "sync-words" }, [words || shotDots("···· ···· ···· ····")]),
-      actionButton(state.busy ? "Approving…" : "Yes, approve it", "primary", () => approve(), state.busy),
-      quietLinks([["No", () => decline(), state.busy]]),
+      el("p", { class: "sync-words" }, [comparisonWords() || shotDots("···· ···· ···· ····")]),
+      decision(state.busy ? "Approving…" : "Yes, approve it", "primary", approve, "No", decline),
     );
     if (!shotCard()) watchApproval();
   }
 
   function drawRemoveAsk() {
-    const name = deviceTitle(state.removing || {});
+    const device = state.removing;
+    const name = deviceTitle(device || {});
     const heading = !name || name === "Phone or computer" ? "Remove this phone or computer?" : `Remove ${name}?`;
     panel.append(
       el("h2", {}, [heading]),
-      el("p", { class: "setting-help" }, ["It stops getting new pages. Pages it already saved stay readable on it. New edits stay with the phones and computers that are still linked."]),
-      actionButton("Remove", "danger", () => removeDevice(state.removing?.id), state.busy || !state.removing || state.removing.self),
-      quietLinks([["Keep it", () => { state.screen = "linked"; state.removing = null; state.error = ""; draw(); }, state.busy]]),
+      el("p", { class: "setting-help" }, [`${name} will no longer get changes to “${state.vaultName}”. Pages it already saved stay readable there. Sync stays on here and on the other linked devices.`]),
+      decision(state.busy ? "Removing…" : "Remove", "danger", () => removeDevice(device.id), "Keep it", () => {
+        state.screen = "linked";
+        state.removing = null;
+        state.error = "";
+        draw();
+        focusDevice(device.id, "remove");
+      }),
     );
   }
 
@@ -3002,18 +3152,22 @@ export async function mountSync(api) {
     bits.push(
       el("label", { class: "sync-field" }, [`Name this ${onPhone() ? "phone" : "computer"}`]),
       recoverName,
-      el("p", { class: "setting-help" }, ["Type or paste the 12 recovery words. Numbers and capitals are fine. A page you delete is in Recently deleted. Restore puts it back."]),
+      el("p", { class: "setting-help" }, ["Type or paste the 12 words to link this device. Numbers and capitals are fine. To restore a deleted page, use Recently deleted instead."]),
     );
     const recoverError = fieldError(phrase);
     bits.push(el("label", { class: "sync-field", for: "sync-recovery-words" }, ["Recovery words"]), phrase);
     if (recoverError) bits.push(recoverError);
     bits.push(el("p", { class: "sync-msg", "data-sync-phrase": "", "data-ok": state.phraseOk ? "1" : "0" }, [state.phraseMsg]));
-    bits.unshift(backLink(() => { stopScan(); state.screen = "join-type"; draw(); }, state.busy));
+    bits.unshift(backLink(() => {
+      state.phrase = "";
+      state.error = "";
+      state.screen = recoverFrom;
+      draw();
+    }, state.busy));
     bits.push(
       actionButton(state.busy ? "Checking the words…" : "Open my pages", "primary", () => startRecovery(), state.busy),
     );
     panel.append(...bits);
-    phrase.focus();
   }
 
   function drawOffAsk() {
@@ -3024,20 +3178,20 @@ export async function mountSync(api) {
       state.offFailed = false;
       draw();
     };
-    const links = failed
-      ? [["Just turn off here", () => turnOff(true), state.busy], ["Not now", cancel, state.busy]]
-      : [["Not now", cancel, state.busy]];
     panel.append(
       backLink(cancel, state.busy),
       el("h2", {}, [`Turn sync off on ${here()}?`]),
-      el("p", { class: "setting-help" }, [`Your pages stay here. ${hereCap()} leaves the list, so the other phones and computers stop showing it. If this is the last one, that is fine. The recovery words still open the pages.`]),
-      actionButton(state.busy ? "Working…" : (failed ? "Try again" : "Turn sync off"), "primary", () => turnOff(), state.busy),
-      quietLinks(links),
+      el("p", { class: "setting-help" }, [`${state.selfName || hereCap()} will leave “${state.vaultName}”. Your pages stay here. New edits stay here too. Other linked devices keep syncing with each other.`]),
+      el("p", { class: "setting-help" }, ["If this is the last one, that is fine. Keep your recovery words to open the synced copy again."]),
+      ...(failed ? [el("p", { class: "sync-note" }, ["Turning off only here can leave this device on the list. Remove it from another linked device."])] : []),
+      decision(state.busy ? "Working…" : (failed ? "Try again" : "Turn sync off"), "primary", () => turnOff(), "Not now", cancel),
     );
+    if (failed) panel.append(quietLinks([["Just turn off here", () => turnOff(true), state.busy]]));
   }
 
   function deviceLine(device, right) {
-    const row = el("div", { class: "sync-device" });
+    const row = el("div", { class: "sync-device", role: "group", "aria-label": `${deviceTitle(device)}${device.self ? ` · ${here()}` : ""}` });
+    row.deviceId = device.id;
     if (device.self) row.setAttribute("data-self", "1");
     const name = el("div", { class: "sync-device-name" });
     if (device.self) name.append(el("span", { class: "sync-dot", "aria-hidden": "true" }, ["●"]));
@@ -3061,10 +3215,12 @@ export async function mountSync(api) {
   function renameControl(row, device) {
     const actions = el("div", { class: "sync-device-actions" });
     const rename = button("Rename", { type: "button", class: "btn small" });
+    rename.dataset.deviceAction = "rename";
     rename.addEventListener("click", () => beginRename(row, device));
     actions.append(rename);
     if (!device.self) {
       const remove = button("Remove", { type: "button", class: "btn small" });
+      remove.dataset.deviceAction = "remove";
       remove.addEventListener("click", () => askRemove(device));
       actions.append(remove);
     }
@@ -3072,28 +3228,50 @@ export async function mountSync(api) {
   }
 
   function drawReady() {
-    const devices = state.devices.length
-      ? [...state.devices].sort((a, b) => Number(!!b.self) - Number(!!a.self))
-      : [{ self: true, name: state.selfName }];
-    const list = el("div", { class: "sync-devices" });
-    for (const device of devices) {
-      const row = deviceLine(device, device.self
-        ? el("span", { class: "sync-when" }, ["Synced just now"])
-        : null);
-      if (!device.self) row.append(renameControl(row, device));
-      list.append(row);
+    panel.append(progressBar(4));
+    drawLinked();
+  }
+
+  function focusDevice(id, action) {
+    const row = [...panel.querySelectorAll(".sync-device")].find(node => node.deviceId === id);
+    const control = row?.querySelector(`[data-device-action="${action}"]`);
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView({ block: "nearest" });
+  }
+
+  function paintStatus() {
+    if (panel.closest("[hidden]")) return;
+    const status = panel.querySelector("div[data-sync-linked]");
+    if (!status || !state.member || !state.account) return;
+    const offline = navigator.onLine === false || chip.dataset.state === "offline";
+    const unreadable = !!(state.saveMissed && state.saveError);
+    const devices = panel.querySelector("[data-device-heading]");
+    const title = unreadable ? "Last known devices" : "Linked devices";
+    if (devices.textContent !== title) devices.textContent = title;
+    for (const control of panel.querySelectorAll("[data-device-action], #sync-set-name, [data-sync-add]")) {
+      control.disabled = unreadable || state.busy || !!state.syncingNow;
     }
-    panel.append(
-      progressBar(4),
-      el("h2", {}, ["✓ Sync is on"]),
-      el("p", { class: "setting-help", "data-sync-linked": "" }, ["Your pages are encrypted and saved. Add another phone or computer to keep them in step."]),
-      el("div", { "data-sync-set": "" }, [list]),
-      actionButton(state.busy ? "Working…" : "Add a phone or computer", "primary", () => startInvite(), state.busy),
-      quietLinks([
-        ["Done", () => { state.screen = "linked"; state.error = ""; draw(); }],
-        ["Turn sync off", () => { state.screen = "off-ask"; state.error = ""; draw(); }, state.busy],
-      ]),
-    );
+    const local = api.pageStatus();
+    const time = stamp => new Date(stamp).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    const show = (selector, text) => {
+      const node = status.querySelector(selector);
+      if (node.textContent !== text) node.textContent = text;
+      node.hidden = !text;
+    };
+    const heading = state.notice ? "Partial recovery" : offline ? "Offline" : state.saveError ? "Check sync"
+      : state.screen === "ready" ? "✓ Sync is on" : "Sync is on";
+    const pending = state.dirty || saveWanted;
+    show("h2", heading);
+    show("[data-local-save]", local.id === "shared" ? "Unsaved shared copy"
+      : local.pending ? "Saving here…" : local.saved === false ? "Couldn’t save here. Copy this page before closing."
+      : local.saved ? time(local.saved) : "Not yet this session");
+    show("[data-exchange]", lastExchange ? time(lastExchange) : "Not yet this session");
+    show("[data-sync-error]", unreadable
+      ? "Can’t open the synced copy. Check on another device whether this one is still linked. Choose Sync now to retry." : state.saveError);
+    show("[data-sync-progress]", offline ? "Sync will retry when you reconnect."
+      : state.syncingNow ? "Checking for changes…" : pending ? "Changes waiting to sync." : "");
+    show("[data-page-scope]", !unreadable && local.id && local.id !== "shared"
+      ? pageInVault(local.id) ? `This page is in “${state.vaultName}”. Other devices may still be catching up.` : "This page is on this device only. Sync now only checks linked pages." : "");
   }
 
   function drawLinked() {
@@ -3110,8 +3288,35 @@ export async function mountSync(api) {
       return;
     }
     const home = el("div", { "data-sync-set": "" });
-    const others = state.devices.some((device) => !device.self);
-    home.append(el("h2", {}, ["Sync is on"]));
+    const ready = state.screen === "ready";
+    home.append(el("div", { "data-sync-linked": "" }, [
+      el("h2", { "aria-live": "polite" }),
+      el("dl", { class: "sync-times" }, [
+        el("dt", {}, ["Last save here"]), el("dd", { "data-local-save": "" }),
+        el("dt", {}, ["Last server exchange"]), el("dd", { "data-exchange": "" }),
+      ]),
+      el("p", { class: "sync-err", role: "alert", "data-sync-error": "" }),
+      el("p", { class: "sync-detail", role: "status", "data-sync-progress": "" }),
+      el("span", { "data-page-scope": "" }),
+    ]));
+    if (state.notice) {
+      home.append(el("p", { class: "sync-note", role: "status", "data-sync-note": "" }, [state.notice]));
+    }
+    if (comparison && state.devices.some(device => device.id === comparison.id && !device.self)) {
+      home.append(el("section", { class: "sync-section" }, [
+        el("h3", {}, [`Compare with ${deviceTitle(comparison)}`]),
+        el("p", { class: "setting-help" }, ["Confirm there only if the numbers and all four words match. Otherwise cancel there and remove that device here."]),
+        el("div", { class: "sync-code" }, [comparison.code]),
+        el("p", { class: "sync-words" }, [comparisonWords()]),
+        quietLinks([["Done", () => { comparison = null; draw(); }]]),
+      ]));
+    }
+    const actions = actionButton(state.syncingNow ? "Syncing…" : "Sync now", "primary", syncNow, state.busy || state.syncingNow, { "data-sync-now": "" });
+    const add = button(state.busy ? "Working…" : "Add a phone or computer", { type: "button", class: "btn", "data-sync-add": "" });
+    add.addEventListener("click", startInvite);
+    actions.append(add);
+    if (ready) actions.append(quietLinks([["Done", () => { state.screen = "linked"; draw(); }]]));
+    home.append(actions);
     if (state.listNote) {
       const note = button(state.listNote, {
         type: "button",
@@ -3122,8 +3327,8 @@ export async function mountSync(api) {
         state.screen = "linked";
         draw();
       });
-      panel.append(el("section", { class: "settings-group" }, [
-        el("h2", {}, ["List changed"]),
+      home.append(el("section", { class: "sync-section" }, [
+        el("h3", {}, ["List changed"]),
         note,
         el("p", { class: "setting-help" }, ["Sync is still on. This note does not stop pages from saving."]),
         quietLinks([["Got it", () => {
@@ -3133,18 +3338,22 @@ export async function mountSync(api) {
         }]]),
       ]));
     }
-    if (state.notice) {
-      home.append(el("p", { class: "sync-note", role: "status", "data-sync-note": "" }, [state.notice]));
+    const list = el("div", { class: "sync-devices" });
+    const devices = [...state.devices].sort((a, b) => Number(!!b.self) - Number(!!a.self));
+    for (const device of devices) {
+      const row = deviceLine(device, null);
+      row.append(renameControl(row, device));
+      list.append(row);
     }
-    home.append(el("p", { class: "setting-help", "data-sync-linked": "" }, ["Your pages stay on your phones and computers."]));
     const mark = setMark(state.account);
-    if (mark) home.append(el("p", { class: "setting-help", "data-sync-set-mark": "" }, [`Set ${mark}`]));
-    home.append(el("p", { class: "setting-help" }, ["A page you delete is in Recently deleted. Restore puts it back."]));
-    if (state.saveError) {
-      home.append(el("p", { class: "sync-err", role: "alert", "data-sync-error": "" }, [state.saveError]));
-    }
     home.append(
-      el("label", { class: "sync-field" }, ["Name for these pages"]),
+      el("section", { class: "sync-section" }, [
+        el("h3", { "data-device-heading": "" }, ["Linked devices"]),
+        list,
+        el("p", { class: "sync-detail" }, ["Names change on all linked devices. Removing another device leaves its saved pages there."]),
+      ]),
+      el("h3", { class: "sync-section" }, ["Synced pages"]),
+      el("label", { class: "sync-field", for: "sync-set-name" }, ["Name for these pages"]),
       nameField("Name for these pages", state.vaultName, (name) => {
         const next = name || "My pages";
         if (next === state.vaultName) return;
@@ -3157,28 +3366,19 @@ export async function mountSync(api) {
           armSaving();
           schedule();
         }
-        draw();
+        paintStatus();
       }),
+      el("p", { class: "sync-detail" }, ["Pages under “On this device” stay local. Deleted pages go to Recently deleted."]),
+      ...(mark ? [el("p", { class: "sync-detail", "data-sync-set-mark": "" }, [`Set ${mark}`])] : []),
+      el("section", { class: "sync-section" }, [
+        el("h3", {}, ["This device"]),
+        el("p", { class: "sync-detail" }, ["Stop syncing here and keep your pages. Other devices stay linked."]),
+        quietLinks([["Turn sync off", () => { state.screen = "off-ask"; state.error = ""; draw(); }, state.busy || state.syncingNow]]),
+      ]),
     );
-    const list = el("div", { class: "sync-devices" });
-    const devices = [...state.devices].sort((a, b) => Number(!!b.self) - Number(!!a.self));
-    if (!devices.length) list.append(el("p", { class: "setting-help" }, [hereCap()]));
-    for (const device of devices) {
-      const row = deviceLine(device, null);
-      row.append(renameControl(row, device));
-      list.append(row);
-    }
-    if (others) {
-      list.append(el("p", { class: "setting-help" }, ["Remove stops that phone or computer from getting new changes. Pages it already saved stay readable on it. New edits stay with the phones and computers that are still linked. Rename changes the name on every phone and computer."]));
-    }
-    home.append(list);
-    const actions = actionButton(state.busy ? "Working…" : "Add a phone or computer", "primary", () => startInvite(), state.busy);
-    actions.append(quietLinks([
-      [state.syncingNow ? "Syncing…" : "Sync now", () => syncNow(), state.busy || state.syncingNow],
-      ["Turn sync off", () => { state.screen = "off-ask"; state.error = ""; draw(); }, state.busy],
-    ]));
-    home.append(actions);
+    home.querySelector(".sync-name").id = "sync-set-name";
     panel.append(home);
+    paintStatus();
   }
 
   async function copyWords() {
@@ -3223,6 +3423,10 @@ export async function mountSync(api) {
     });
   }
 
+  api.onPageWrite(() => {
+    if (chip.dataset.state === "offline") setChip("Offline", "offline");
+    else paintStatus();
+  });
   api.onEdit(() => {
     if (!state.account || !state.member) return;
     noteLocalEdit(state);
@@ -3375,15 +3579,22 @@ export async function mountSync(api) {
   function syncOpen() {
     return !panel.hidden && !!settingsRoot && !settingsRoot.hidden;
   }
-  function leaveJoined() {
-    if (state.screen !== "joined") return;
-    state.screen = "linked";
-    state.error = "";
-    tick();
-  }
   function onSyncVisibility() {
     const open = syncOpen();
-    if (syncShown && !open) leaveJoined();
+    if (syncShown && !open) {
+      document.querySelector("[data-settings-back]").setAttribute("aria-label", "Back to Settings");
+      comparison = null;
+      stopScan();
+      if (state.screen === "join-scan") state.screen = "join-type";
+      if (!state.busy && ["remove-ask", "off-ask"].includes(state.screen)) {
+        state.screen = "linked";
+        state.removing = null;
+        state.offFailed = false;
+        state.error = "";
+        schedule();
+      }
+      naming = false;
+    }
     if (!syncShown && open) draw();
     syncShown = open;
   }
@@ -3391,14 +3602,7 @@ export async function mountSync(api) {
   const watch = new MutationObserver(onSyncVisibility);
   if (settingsRoot) watch.observe(settingsRoot, { attributes: true, attributeFilter: ["hidden"] });
   watch.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
-  document.addEventListener("click", (event) => {
-    if (event.target.closest?.("[data-settings-tab='sync']")) draw();
-  });
-  window.addEventListener("resize", () => {
-    showPlaces();
-    if (panel.hidden || state.screen === "join-scan" || state.video) return;
-    draw();
-  });
+  window.addEventListener("resize", showPlaces);
 
   const card = new URLSearchParams(location.search).get("syncCard");
   if (card) showSyncCard(card);

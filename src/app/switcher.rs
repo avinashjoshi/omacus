@@ -67,6 +67,11 @@ impl OmacusApp {
         let mut hits = Vec::new();
         for (matches, title, jump) in [
             (settings_command(&q), "Settings", Jump::Settings),
+            (
+                q.len() >= 3 && "updates".starts_with(&q),
+                "Updates",
+                Jump::Updates,
+            ),
             (new_folder_command(&q), "New folder", Jump::NewFolder),
             (
                 move_folder_command(&q),
