@@ -31,6 +31,7 @@ final class Book {
     private static native byte[] answers(long handle, byte[] id, long revision);
 
     static final class Page {
+        static final String QUICK = "local-quick-calculation";
         final String id, text;
         final int start, end;
 
@@ -52,6 +53,7 @@ final class Book {
         }
 
         String title() {
+            if (QUICK.equals(id)) return "Quick calculation";
             int line = text.indexOf('\n');
             String first = text.substring(0, line < 0 ? text.length() : line).trim();
             return first.isEmpty() ? "Untitled page" : first;
@@ -60,13 +62,23 @@ final class Book {
 
     static final class State {
         final Map<String, Page> pages = new LinkedHashMap<>();
-        String active;
+        String active, returnTo;
 
         State() {}
 
         State(State current) {
             pages.putAll(current.pages);
             active = current.active;
+            returnTo = current.returnTo;
+        }
+
+        void openQuick() {
+            if (!Page.QUICK.equals(active)) returnTo = active;
+            active = Page.QUICK;
+            Page previous = pages.get(active);
+            String text = previous == null ? "" : previous.text;
+            if (!text.isEmpty() && !text.endsWith("\n")) text += "\n";
+            pages.put(active, new Page(active, text, text.length(), text.length()));
         }
 
         void add() {
@@ -80,6 +92,7 @@ final class Book {
     private final Map<String, String> applied = new HashMap<>();
     private long handle;
     private byte[] document;
+    private boolean saved;
 
     Book(File directory) {
         file = new File(directory, "notebook");
@@ -95,6 +108,7 @@ final class Book {
     }
 
     State load() throws IOException, JSONException {
+        saved = false;
         byte[] bytes;
         try {
             bytes = Files.readAllBytes(file.toPath());
@@ -125,6 +139,7 @@ final class Book {
                 state.pages.put(id, new Page(id, applied.get(id), range.getInt(1), range.getInt(2)));
             }
             require(state.pages.containsKey(state.active));
+            saved = true;
             return state;
         } catch (IOException | JSONException failure) {
             disconnect();
@@ -173,6 +188,7 @@ final class Book {
                 byte[] next = save(handle);
                 require(next != null && next.length > 0);
                 document = next;
+                saved = false;
             }
             return values;
         } catch (IOException | JSONException failure) {
@@ -186,7 +202,7 @@ final class Book {
         for (Page page : state.pages.values()) {
             pages.put(new JSONArray().put(page.id).put(page.start).put(page.end));
         }
-        byte[] metadata = new JSONObject().put("active", state.active)
+        byte[] metadata = new JSONObject().put("active", state.returnTo == null ? state.active : state.returnTo)
             .put("pages", pages).toString().getBytes(UTF_8);
         File pending = new File(file.getParentFile(), "notebook.tmp");
         try {
@@ -200,8 +216,14 @@ final class Book {
                 stream.getFD().sync();
             }
             if (!pending.renameTo(file)) throw new IOException("Could not replace notebook");
+            saved = true;
         } finally {
             if (pending.isFile()) pending.delete();
         }
+    }
+
+    byte[] savedDocument() throws IOException {
+        require(saved && document != null);
+        return document.clone();
     }
 }

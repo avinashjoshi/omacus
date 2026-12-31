@@ -21,12 +21,13 @@ out="$PWD/target/android/$abi"
 rm -rf "$out"
 mkdir -p "$out"/{classes,res/drawable-nodpi,assets,lib/"$abi"}
 "${target}30-clang" -std=c11 -Wall -Werror -shared -fPIC -I mobile/include \
-    android/bridge.c "target/android-rust/$target/debug/libomacus_mobile.a" \
+    android/bridge.c android/sync.c "target/android-rust/$target/debug/libomacus_mobile.a" \
     -Wl,--exclude-libs,ALL,--gc-sections,-z,defs,-z,max-page-size=16384 \
     -ldl -llog -lm -o "$out/lib/$abi/libnotebook.so"
 llvm-strip --strip-unneeded "$out/lib/$abi/libnotebook.so"
 
 cp assets/icon-256.png "$out/res/drawable-nodpi/icon.png"
+cp -R android/res/. "$out/res/"
 cp assets/fonts/{JetBrainsMono-Regular.ttf,Inter-Regular.ttf,OFL.txt,Inter-OFL.txt} "$out/assets/"
 python3 android/tokens.py "$out/res"
 aapt2 compile --dir "$out/res" -o "$out/resources.zip"

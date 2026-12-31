@@ -11,13 +11,59 @@ open apple/Omacus.xcodeproj
 Select **Omacus** and an iOS Simulator, then Run or Test. Repeat the prepare
 step after changing Rust or the color tokens. It makes the generated palette
 and links against the workspace’s debug static library, not a prebuilt download.
-For the device ABI, use `bash apple/prepare.sh iphoneos` instead; no signing
-team or distribution configuration is included.
+For a Debug device build use `bash apple/prepare.sh iphoneos`. For Release,
+pass `release` after `iphoneos` or `iphonesimulator`. Each SDK and profile
+links its own Rust library.
 
 On a clean disposable simulator, `RUNNER_TEMP=$(mktemp -d) bash apple/simulator.sh phone`
 runs the same tests as the PR workflow (`phone`, `pad` or `duo`). It selects
 an installed runtime, turns off the simulated hardware keyboard and exports
 test attachments. Tests write synthetic pages and use the simulator clipboard.
+
+## Device archive
+
+From a clean checkout, build the device library first. This is also how the
+pull request check builds the archive, without signing or uploading it:
+
+```sh
+bash apple/prepare.sh iphoneos release
+archive="$(mktemp -d)/Omacus.xcarchive"
+xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$archive" \
+  CODE_SIGNING_ALLOWED=NO OMACUS_BUNDLE_ID=org.example.Notebook \
+  MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=42 archive
+python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
+```
+
+For a signed archive use the approved Apple Developer team and the app’s
+registered ID. The widget ID is the app ID plus `.QuickWidget`. Both need
+matching provisioning on that team. Do **not** override
+`PRODUCT_BUNDLE_IDENTIFIER` or a single profile for both targets.
+Keep settings, signing material and archives outside the checkout. With
+`TEAM`, `APP_ID`, `VERSION` and an unused `BUILD` set privately, and Xcode
+configured for automatic signing:
+
+```sh
+bash apple/prepare.sh iphoneos release
+archive="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/Omacus-$BUILD.xcarchive"
+xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$archive" \
+  CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="${TEAM:?}" OMACUS_BUNDLE_ID="${APP_ID:?}" \
+  MARKETING_VERSION="${VERSION:?}" CURRENT_PROJECT_VERSION="${BUILD:?}" archive
+python3 apple/check_archive.py "$archive" "$APP_ID" "$VERSION" "$BUILD"
+open "$archive"
+```
+
+Keep the Xcode log private. In Organizer verify both IDs and the build number,
+then Validate App. For an approved internal beta use **Distribute App →
+TestFlight Internal Only**. No upload runs here. Confirm the App Store Connect
+record, tester access and export compliance separately. Sync uses Rust
+cryptography in addition to Apple frameworks; no exemption is assumed.
+
+The app icon is the 448px inner square of `assets/icon.svg` rendered at
+1024px on its solid background, without the desktop rim or rounded mask.
+WidgetKit uses the containing app’s identity; the widget view also includes
+`icon-256.png`.
 
 ## Foreground Sync
 

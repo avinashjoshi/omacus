@@ -9,12 +9,14 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -23,12 +25,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -40,10 +43,12 @@ public final class NotebookActivity extends Activity {
     private Editor editor;
     private LinearLayout sidebar, content, list;
     private TextView title, line;
-    private Button pages, copy, retry;
+    private Button back, pages, copy, retry;
     private Dialog picker;
     private int gap, inset, touch;
     private String selected;
+    private boolean openingQuick, keyboardPending;
+    private Runnable unregisterBack;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -64,7 +69,15 @@ public final class NotebookActivity extends Activity {
         retry = button("", v -> notebook.retry());
         retry.setTextColor(getColor(R.color.danger));
         root.addView(retry, MATCH_PARENT, WRAP_CONTENT);
-        content = new LinearLayout(this);
+        content = new LinearLayout(this) {
+            @Override protected void onMeasure(int width, int height) {
+                boolean wide = MeasureSpec.getSize(width) >= dp(680);
+                sidebar.setVisibility(wide ? VISIBLE : GONE);
+                pages.setVisibility(wide ? GONE : VISIBLE);
+                title.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
+                super.onMeasure(width, height);
+            }
+        };
         root.addView(content, MATCH_PARENT, MATCH_PARENT);
         sidebar = column();
         sidebar.setBackgroundColor(getColor(R.color.side));
@@ -79,6 +92,8 @@ public final class NotebookActivity extends Activity {
         LinearLayout page = column();
         content.addView(page, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         LinearLayout top = bar();
+        back = button("Back", v -> choose(notebook.state.returnTo));
+        top.addView(back);
         pages = button("Pages", v -> showPages());
         top.addView(pages);
         title = label("", R.dimen.type_title, R.color.fg);
@@ -92,11 +107,7 @@ public final class NotebookActivity extends Activity {
         divider(page);
         page.addView(actions());
         content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            boolean wide = r - l >= dp(680);
-            sidebar.setVisibility(wide ? VISIBLE : GONE);
-            pages.setVisibility(wide ? GONE : VISIBLE);
-            title.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
-            if (wide && picker != null) picker.dismiss();
+            if (sidebar.getVisibility() == VISIBLE && picker != null) picker.dismiss();
         });
         setContentView(root);
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -104,7 +115,59 @@ public final class NotebookActivity extends Activity {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         getWindow().getInsetsController().setSystemBarsAppearance(
             night == Configuration.UI_MODE_NIGHT_YES ? 0 : light, light);
+        if (saved == null) handleIntent(getIntent());
+        else keyboardPending = saved.getBoolean("keyboardPending");
         notebook.attach(render);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("keyboardPending", keyboardPending);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (!QuickWidget.ACTION.equals(intent.getAction()) || intent.getData() != null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (picker != null) picker.dismiss();
+        openingQuick = true;
+        keyboardPending = true;
+        notebook.openQuick();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) showKeyboardIfReady();
+    }
+
+    private void showKeyboardIfReady() {
+        if (!keyboardPending || !hasWindowFocus() || !editor.isShown()) return;
+        if (!editor.requestFocus()) return;
+        keyboardPending = false;
+        getWindow().getInsetsController().show(WindowInsets.Type.ime());
+    }
+
+    @Override public void onBackPressed() {
+        if (notebook.state != null && notebook.state.returnTo != null) choose(notebook.state.returnTo);
+        else super.onBackPressed();
+    }
+
+    private void showBack(boolean available) {
+        back.setVisibility(available ? VISIBLE : GONE);
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (available && unregisterBack == null) {
+            OnBackInvokedCallback callback = this::onBackPressed;
+            OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            unregisterBack = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        } else if (!available && unregisterBack != null) {
+            unregisterBack.run();
+            unregisterBack = null;
+        }
     }
 
     private LinearLayout actions() {
@@ -129,15 +192,18 @@ public final class NotebookActivity extends Activity {
         });
         answer.addView(copy);
         bar.addView(answer, flexible());
-        bar.addView(button("Done", v -> getWindow().getInsetsController().hide(WindowInsets.Type.ime())));
+        bar.addView(button("Done", v -> {
+            keyboardPending = false;
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+        }));
         return bar;
     }
 
     private void choose(String id) {
         if (picker != null) picker.dismiss();
         notebook.switchTo(id);
-        editor.requestFocus();
-        editor.post(() -> getSystemService(InputMethodManager.class).showSoftInput(editor, 0));
+        keyboardPending = true;
+        editor.post(this::showKeyboardIfReady);
     }
 
     private void showPages() {
@@ -191,7 +257,10 @@ public final class NotebookActivity extends Activity {
                 list.addView(row, MATCH_PARENT, WRAP_CONTENT);
             }
         }
-        editor.show(page);
+        showBack(notebook.state.returnTo != null);
+        editor.show(page, openingQuick);
+        openingQuick = false;
+        if (keyboardPending) editor.post(this::showKeyboardIfReady);
         String name = page.title();
         if (!name.contentEquals(title.getText())) {
             title.setText(name);
@@ -210,6 +279,7 @@ public final class NotebookActivity extends Activity {
 
     @Override protected void onDestroy() {
         notebook.detach(render);
+        if (unregisterBack != null) unregisterBack.run();
         if (picker != null) picker.dismiss();
         super.onDestroy();
     }

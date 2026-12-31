@@ -4,12 +4,14 @@ on:
     paths:
       - 'apple/**'
       - 'mobile/**'
+      - 'sync-web/**'
       - 'src/sync/parity/apple_peer.rs'
       - 'doc/**'
       - 'engine/**'
       - 'Cargo.*'
       - 'site/css/tokens.css'
       - 'assets/fonts/**'
+      - 'assets/icon-256.png'
       - '.github/workflows/apple.yml'
 
 permissions:
@@ -20,6 +22,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  archive:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Compile Rust for arm64 iOS
+        run: bash apple/prepare.sh iphoneos release
+      - name: Archive and check the unsigned app and widget
+        run: |
+          xcodebuild -version
+          sips -g hasAlpha apple/Omacus/Assets.xcassets/AppIcon.appiconset/AppIcon.png | grep 'hasAlpha: no'
+          archive="$RUNNER_TEMP/Omacus.xcarchive"
+          xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" \
+            CODE_SIGNING_ALLOWED=NO OMACUS_BUNDLE_ID=org.example.Notebook \
+            MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=42 archive
+          python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
+          test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
+      - name: Report device imports for privacy review
+        run: |
+          app="$RUNNER_TEMP/Omacus.xcarchive/Products/Applications/Omacus.app"
+          for binary in "$app/Omacus" "$app/PlugIns/QuickWidget.appex/QuickWidget"; do
+            echo "${binary##*/}"
+            nm -u "$binary" | awk '/_(f?stat|lstat|statfs|fstatfs|getattrlist|mach_absolute_time|NSUserDefaults)(\$|$)/'
+          done
+
   simulator:
     strategy:
       fail-fast: false

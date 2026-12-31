@@ -459,6 +459,8 @@ Use a scrolling sheet with one primary action. Compare digits and words on both 
 
 The small Apple widget is a single shortcut. Use the Omacus icon, accent compose symbol and “Quick calculation” in display type on the app background. Let the system set the margins and corners. Don’t show a page name, formula or answer, even in the gallery.
 
+The Android widget uses the same shortcut in a 2×2 Home screen tile. Use the app background, icon, accent compose symbol and a single label that fits the launcher’s grid. Keep the preview identical. Don’t put page names, expressions or results in the widget or its action.
+
 Open a fresh line on the same local Quick calculation page with the keyboard ready. Reuse an empty last line. Back returns to the previous page and caret. Keep Pages available and don’t replace a note with a matching first line.
 
 ### Empty states

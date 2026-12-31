@@ -2,3 +2,9 @@ xcuserdata/
 *.xcuserstate
 Generated/
 *.xcresult/
+*.xcarchive/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+*.local.xcconfig
