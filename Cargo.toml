@@ -1,5 +1,5 @@
 [workspace]
-members = ["engine", "web", "doc", "relay", "sync-web"]
+members = ["engine", "web", "doc", "relay", "sync-web", "mobile"]
 
 [workspace.package]
 version = "1.0.24"

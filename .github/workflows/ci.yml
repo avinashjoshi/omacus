@@ -82,6 +82,8 @@ jobs:
           cargo audit
       - &workspace
         run: cargo test --workspace --locked
+      - name: Offline notebook C API
+        run: bash mobile/tests/smoke.sh
       - &clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Answers checked against exact maths and unit definitions, not fend.

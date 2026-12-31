@@ -19,12 +19,14 @@ CRATES = {
     "omacus-web": ROOT / "web" / "Cargo.toml",
     "omacus-sync-web": ROOT / "sync-web" / "Cargo.toml",
     "omacus-doc": ROOT / "doc" / "Cargo.toml",
+    "omacus-mobile": ROOT / "mobile" / "Cargo.toml",
     "omacus-relay": ROOT / "relay" / "Cargo.toml",
 }
 LOCK_NAMES = (
     "omacus",
     "omacus-doc",
     "omacus-engine",
+    "omacus-mobile",
     "omacus-relay",
     "omacus-sync-web",
     "omacus-web",
@@ -104,7 +106,7 @@ def main() -> None:
             fail(f"{path.relative_to(ROOT)} does not report the crate version")
 
     prepare = (ROOT / ".github/scripts/prepare-release.sh").read_text()
-    for token in ("version.js", "version.json", "sw.js", "omacus-web", "omacus-sync-web", "omacus-engine"):
+    for token in ("version.js", "version.json", "sw.js", "omacus-web", "omacus-sync-web", "omacus-engine", "omacus-mobile"):
         if token not in prepare:
             fail(f"prepare-release.sh does not bump {token}")
 

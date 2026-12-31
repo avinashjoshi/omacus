@@ -2888,6 +2888,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "omacus-mobile"
+version = "1.0.24"
+dependencies = [
+ "omacus-doc",
+ "omacus-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "omacus-relay"
 version = "1.0.24"
 dependencies = [

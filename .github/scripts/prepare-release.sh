@@ -74,7 +74,7 @@ bump_text("site/app/version.js", f'export const APP_VERSION = "{current}"', f'ex
 bump_text("site/app/sw.js", f'const APP_VERSION = "{current}"', f'const APP_VERSION = "{new}"', "sw.js")
 bump_text("site/app/version.json", f'"version": "{current}"', f'"version": "{new}"', "version.json")
 
-packages = ["omacus", "omacus-doc", "omacus-engine", "omacus-relay", "omacus-sync-web", "omacus-web"]
+packages = ["omacus", "omacus-doc", "omacus-engine", "omacus-mobile", "omacus-relay", "omacus-sync-web", "omacus-web"]
 for name in packages:
     needle = f'name = "{name}"\nversion = "{current}"\n'
     count = locked.count(needle)
