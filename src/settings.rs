@@ -344,7 +344,9 @@ pub fn appearance(
         ui,
         theme,
         "Answer display",
-        &crate::help::keys("Every page, preview and PDF uses this layout. Shortcut: Ctrl+\\"),
+        &crate::help::keys(
+            "Default for pages, previews and PDFs. Choose a different layout in Page settings. Shortcut: Ctrl+\\",
+        ),
         |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SPACE_1;
@@ -399,6 +401,7 @@ fn sample(ui: &mut egui::Ui, theme: &Theme, engine: &omacus_engine::Engine, inli
                 ui.label(job);
                 let answer = egui::RichText::new(result)
                     .font(font.clone())
+                    .line_height(Some(font.size + SPACE_2))
                     .color(theme.accent);
                 if inline {
                     ui.label(answer);

@@ -116,6 +116,33 @@ fn text_rect(output: &egui::FullOutput, text: &str) -> Rect {
 }
 
 #[test]
+fn override_beats_the_app_default_at_restore_and_when_painting_answers() {
+    let note = format!(
+        "{}9 * 8",
+        "4 + 8 + 9 + 17 + 250 + 156 + 770 + 470 + 820 + 710 + 960 + 140 + 610 + 103 + 104\n"
+            .repeat(24)
+    );
+    let end = note.chars().count();
+    with_page(&note, end, |app| {
+        for inline in [true, false] {
+            app.settings.hide_answers = !inline;
+            app.store.views.inline.insert("trip".to_string(), inline);
+            app.restored.clear();
+            app.results = app.engine.eval_document(&note);
+            let output = paint(app, [], vec2(1600.0, 600.0));
+            let (clip, row) = editor_row(&output, &note, end);
+            assert!(clip.contains_rect(row));
+            let answer = text_rect(&output, "72");
+            if inline {
+                assert!(answer.left() < row.left() + 50.0);
+            } else {
+                assert!(answer.left() > row.left() + 500.0);
+            }
+        }
+    });
+}
+
+#[test]
 fn wide_answers_hold_their_edge_and_status_never_moves_the_note() {
     let text = "# Packing\n9 * 8\n6 * 7";
     with_page(text, 0, |app| {
