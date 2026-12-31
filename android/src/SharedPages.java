@@ -18,7 +18,8 @@ final class SharedPages {
     final Map<String, Book.Page> pages = new LinkedHashMap<>();
     private final Set<String> edited = ConcurrentHashMap.newKeySet();
     private Shared saved;
-    private boolean saving, requested, exchanging, exchanged, offline;
+    private boolean saving, requested, exchanging, exchanged;
+    private int exchangeError;
     boolean failed, review, stale;
     String active;
     int generation;
@@ -68,7 +69,7 @@ final class SharedPages {
     void exchange() {
         if (review || stale || exchanging || !linked()) return;
         requested = true;
-        offline = false;
+        exchangeError = 0;
         flush();
     }
 
@@ -92,6 +93,7 @@ final class SharedPages {
         Position prev = saved.position;
         Book.Page edit = draft();
         if (edit != null) {
+            if (position == null && !notebook.localSaved()) position = prev;
             persist(sync.save(saved, edit.id, edit.text, position));
         } else if (position == null ? prev != null && notebook.localSaved()
                 : prev == null || !active.equals(prev.id) || prev.start != page.start || prev.end != page.end) {
@@ -132,7 +134,7 @@ final class SharedPages {
             int code = status(error);
             stale = code == STALE;
             review = code == CONFLICT || code == REVIEW || stale;
-            offline = !review;
+            exchangeError = code;
         } else {
             for (String id : edited) {
                 if (!saved.pages.get(id).equals(next.pages.get(id))) stale = true;
@@ -160,7 +162,8 @@ final class SharedPages {
         if (saving || draft() != null) return "Saving…";
         if (review) return "Needs review";
         if (requested || exchanging) return "Syncing…";
-        if (offline) return saved.pending ? "Offline · Pending" : "Sync failed";
+        if (exchangeError == OFFLINE && saved.pending) return "Offline · Pending";
+        if (exchangeError != 0) return saved.pending ? "Pending · Sync failed" : "Sync failed";
         if (saved.pending) return "Pending";
         return exchanged ? "Exchanged" : "Saved here";
     }
@@ -171,7 +174,8 @@ final class SharedPages {
         if (review) return "Another version or a deletion needs review. Sync has stopped. Check your pages on the other device.";
         if (saving || draft() != null) return "Saving your changes on this device.";
         if (requested || exchanging) return "Exchanging shared pages…";
-        if (offline) return "Couldn’t exchange pages. Your changes are saved here. Check your connection and try again.";
+        if (exchangeError == PROTECTION) return "Couldn’t save the exchange. Your changes are still here. Try again.";
+        if (exchangeError != 0) return "Couldn’t exchange pages. Your changes are saved here. Check your connection and try again.";
         if (saved.pending) return "Saved on this device. Sync now to exchange your changes.";
         if (exchanged) return "Exchanged with the server. Other devices may not have received these changes yet.";
         return "Shared pages are saved here. Sync now to check for changes.";
@@ -182,6 +186,6 @@ final class SharedPages {
     }
 
     boolean retryExchange() {
-        return offline;
+        return exchangeError != 0;
     }
 }

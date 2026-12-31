@@ -297,7 +297,8 @@ public class NotebookActivity extends Activity {
         boolean blocked = notebook.protectedError || notebook.missing;
         boolean writeError = notebook.failed || shared.failed;
         retry.setVisibility(writeError || blocked ? VISIBLE : GONE);
-        retry.setText(notebook.missing ? "Shared page missing. Try again"
+        retry.setText(shared.stale ? "Not saved. Review changes"
+            : notebook.missing ? "Shared page missing. Try again"
             : notebook.protectedError ? "Couldn’t open Sync. Try again"
             : loaded ? "Not saved. Try again" : "Couldn’t open pages. Try again");
         retry.setOnClickListener(v -> {

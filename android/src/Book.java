@@ -133,6 +133,8 @@ final class Book {
     }
 
     State load() throws IOException, JSONException {
+        disconnect();
+        document = null;
         saved = false;
         byte[] bytes;
         try {

@@ -33,6 +33,7 @@ def stop():
 
 def wait(*labels, text=None, absent=None):
     end = time.monotonic() + 90
+    seen = []
     while time.monotonic() < end:
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if b"</hierarchy>" not in xml:
@@ -46,7 +47,8 @@ def wait(*labels, text=None, absent=None):
         if all(label in seen for label in labels) and absent not in seen:
             print("Found", labels, flush=True)
             return nodes
-    raise AssertionError(f"Missing expected screen {labels}")
+    missing = [label for label in labels if label not in seen]
+    raise AssertionError(f"Expected {labels}, missing {missing}, editor match required: {text is not None}")
 
 
 def click(label, index=0, *, text=None):
@@ -113,9 +115,16 @@ def edit_offline():
     wait("Shared · Pending", "Copy 432", text=draft + "4")
     if scale == 2:
         shell("wm", "user-rotation", "lock", 1)
-        wait("On this device", "Shared · Pending", text=draft + "4")
+        wait("Shared", "Shared · Pending", "Line 4", text=draft + "4")
+        key("DPAD_LEFT")
+        click("Done")
+        wait("On this device", "Shared · Pending", "Line 4", text=draft + "4")
         shell("wm", "user-rotation", "lock", 0)
         wait("Pages", "Shared · Pending", text=draft + "4")
+        type_text("0")
+        wait("Copy 3,672", text=draft + "04")
+        key("DEL", "DPAD_RIGHT")
+        wait("Copy 432", text=draft + "4")
     shell("cmd", "uimode", "night", "yes")
     click("Done", text=draft + "4")
     time.sleep(1)
@@ -156,11 +165,13 @@ def edit_offline():
 
 def protect():
     click("Trip")
-    wait("Shared · Exchanged")
+    wait("Shared · Exchanged", text="Trip\ntrain 8")
+    sealed = "no_backup/sync.v1"
+    shell("run-as", package, "cp", sealed, sealed + ".previous")
     shell("run-as", package, "mkdir", "no_backup/sync.tmp")
-    key("ENTER")
+    key("MOVE_END", *(["DEL"] * len("train 8")))
     type_text("11+6")
-    wait("Copy 17", "Not saved. Try again")
+    wait("Copy 17", "Not saved. Try again", text="Trip\n11+6")
     shell("run-as", package, "rmdir", "no_backup/sync.tmp")
     click("Not saved. Try again")
     wait("Shared · Pending", "Copy 17")
@@ -176,6 +187,17 @@ def protect():
     wait("Shared · Needs review", "Copy 17")
     desktop("finish")
     screen("sync-review")
+    stop()
+    shell("run-as", package, "mv", sealed, sealed + ".saved")
+    shell("run-as", package, "touch", sealed)
+    start()
+    wait("Couldn’t open Sync. Try again", "Open local pages", absent="New page")
+    shell("run-as", package, "mv", sealed + ".saved", sealed)
+    click("Couldn’t open Sync. Try again")
+    wait("Shared · Pending", "Copy 17", text="Trip\n11+6")
+    shell("run-as", package, "mv", sealed + ".previous", sealed)
+    type_text("+1")
+    wait("Not saved. Review changes", "Copy 18", text="Trip\n11+6+1")
     stop()
 
 
@@ -193,6 +215,10 @@ if __name__ == "__main__":
         join()
         edit_offline()
         protect()
+    except Exception:
+        screen("sync-failure")
+        raise
     finally:
         for port in (33541, 33542):
-            subprocess.run(["adb", "-e", "reverse", "--remove", f"tcp:{port}"])
+            if f"tcp:{port} ".encode() in adb("reverse", "--list"):
+                subprocess.run(["adb", "-e", "reverse", "--remove", f"tcp:{port}"])
