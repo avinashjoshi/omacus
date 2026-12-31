@@ -16,25 +16,9 @@ final class TypingTests: XCTestCase {
         editor.typeText("2")
         let current = app.buttons["copy-current"]
         XCTAssertTrue(current.waitForExistence(timeout: 10))
-        capture("typing")
-        if let hinge = XCUIDevice.shared.hinge {
-            let initial = hinge.angle
-            defer { hinge.angle = initial }
-            hinge.angle = .pi
-            let opened = try widthAfterTransition(editor)
-            capture("open")
-            hinge.angle = .pi / 2
-            _ = try widthAfterTransition(editor)
-            capture("partial")
-            hinge.angle = 0
-            let closed = try widthAfterTransition(editor)
-            capture("closed")
-            XCTAssertNotEqual(opened, closed)
-            hinge.angle = .pi
-            _ = try widthAfterTransition(editor)
-        }
         editor.typeText("4")
         XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 432", timeout: 10))
+        capture("typing")
         current.tap()
         XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 5))
         app.buttons["Done"].firstMatch.tap()
@@ -57,6 +41,42 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(answer.label, "Copy 432")
         answer.tap()
         capture("reading")
+    }
+
+    @MainActor
+    func testTypingThroughFold() throws {
+        continueAfterFailure = false
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("No hinge on this device") }
+        let app = XCUIApplication()
+        app.launch()
+        let editor = app.textViews["editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        app.buttons["New page"].tap()
+        editor.typeText("12")
+        app.buttons["Multiply"].tap()
+        editor.typeText("50\n18")
+        app.buttons["Multiply"].tap()
+        editor.typeText("2")
+        capture("fold-start")
+        hinge.angle = .pi
+        let opened = try widthAfterTransition(editor)
+        capture("open")
+        hinge.angle = .pi / 2
+        _ = try widthAfterTransition(editor)
+        capture("partial")
+        hinge.angle = 0
+        let closed = try widthAfterTransition(editor)
+        capture("closed")
+        XCTAssertNotEqual(opened, closed)
+        hinge.angle = .pi
+        _ = try widthAfterTransition(editor)
+        editor.typeText("4")
+        let current = app.buttons["copy-current"]
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 432", timeout: 10))
+        current.tap()
+        XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 5))
+        capture("reopened")
+        hinge.angle = 0
     }
 
     @MainActor

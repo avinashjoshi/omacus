@@ -28,7 +28,7 @@ PY
 
 run() {
   xcodebuild "${project[@]}" -destination "platform=iOS Simulator,id=$(<"$RUNNER_TEMP/destination")" \
-    -parallel-testing-enabled NO -quiet "$@"
+    -parallel-testing-enabled NO "$@"
 }
 
 project=(-project apple/Omacus.xcodeproj -scheme Omacus -derivedDataPath "$RUNNER_TEMP/build")
@@ -36,16 +36,17 @@ bundle="$RUNNER_TEMP/notebook.xcresult"
 
 case "${2:-all}" in
   select) destination "$1" ;;
-  build) run build-for-testing ;;
+  build) run -quiet build-for-testing ;;
   test) run test-without-building -resultBundlePath "$bundle" ;;
   export)
     if [[ -d "$bundle" ]]; then
+      xcrun xcresulttool get test-results summary --path "$bundle"
       xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/screens"
     fi ;;
   all)
     bash apple/prepare.sh
     destination "$1"
-    run build-for-testing
+    run -quiet build-for-testing
     trap 'bash apple/simulator.sh "$1" export' EXIT
     run test-without-building -resultBundlePath "$bundle" ;;
   *) exit 2 ;;

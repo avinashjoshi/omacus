@@ -44,7 +44,7 @@ jobs:
         timeout-minutes: 5
       - name: Test on Simulator
         run: bash apple/simulator.sh "${{ matrix.model }}" test
-        timeout-minutes: 8
+        timeout-minutes: 15
       - name: Export test attachments
         if: always()
         run: bash apple/simulator.sh "${{ matrix.model }}" export
