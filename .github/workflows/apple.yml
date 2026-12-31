@@ -45,13 +45,6 @@ jobs:
             MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=42 archive
           python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
           test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
-      - name: Report device imports for privacy review
-        run: |
-          app="$RUNNER_TEMP/Omacus.xcarchive/Products/Applications/Omacus.app"
-          for binary in "$app/Omacus" "$app/PlugIns/QuickWidget.appex/QuickWidget"; do
-            echo "${binary##*/}"
-            nm -u "$binary" | awk '/_(f?stat|lstat|statfs|fstatfs|getattrlist|mach_absolute_time|NSUserDefaults)(\$|$)/'
-          done
 
   simulator:
     strategy:

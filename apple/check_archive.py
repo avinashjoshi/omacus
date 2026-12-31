@@ -10,6 +10,24 @@ def info(bundle):
     return plistlib.loads((bundle / "Info.plist").read_bytes())
 
 
+def report_privacy_matches(binary, contents):
+    imports = subprocess.check_output(["nm", "-uj", binary], text=True).splitlines()
+    functions = {
+        "_stat", "_fstat", "_fstatat", "_lstat", "_getattrlist", "_getattrlistbulk",
+        "_fgetattrlist", "_getattrlistat", "_mach_absolute_time",
+        "_statfs", "_fstatfs", "_statvfs", "_fstatvfs",
+    }
+    hits = sorted(symbol for symbol in imports if symbol.split("$")[0] in functions)
+    markers = (
+        "creationDate", "modificationDate", "fileModificationDate", "contentModificationDate",
+        "systemUptime", "volumeAvailableCapacity", "volumeTotalCapacity", "systemFreeSize",
+        "systemSize", "activeInputModes", "UserDefaults",
+    )
+    lower = contents.lower()
+    hits.extend(name for name in markers if name.lower().encode() in lower)
+    print(f"{binary.name}: privacy API matches for review: {', '.join(hits) or 'none'}")
+
+
 def check_bundle(bundle, identifier, version, build, display_name):
     data = info(bundle)
     assert data["CFBundleIdentifier"] == identifier, f"{bundle.name}: wrong bundle ID"
@@ -28,7 +46,9 @@ def check_bundle(bundle, identifier, version, build, display_name):
     platforms = [line.split()[-1].upper() for line in commands.splitlines() if "platform " in line]
     assert platforms in (["IOS"], ["2"]), commands
     contents = binary.read_bytes()
-    for marker in (b"OMACUS_TEST_", b"SimulatorPeer", b"http://127.0.0.1", b"XCTest.framework"):
+    report_privacy_matches(binary, contents)
+    for marker in (b"OMACUS_TEST_", b"SimulatorPeer", b"http://127.0.0.1", b"XCTest.framework",
+                   b"/etc/localtime", b"/usr/share/zoneinfo"):
         assert marker not in contents, f"{bundle.name}: found {marker!r}"
     print(f"{bundle.name}: arm64 iOS, {version} ({build}), {display_name}")
     return data
