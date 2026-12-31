@@ -911,8 +911,9 @@ if (pkg) {
 
   // Put the answers column back, then open the rendered preview.
   await evalJson(`document.body.classList.remove("answers-inline")`);
+  await evalJson(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true }))`);
+  await waitFor(`document.querySelector('[data-page-preview]:not([hidden]) [data-action="print-preview"]:enabled')`);
   const preview = await evalJson(`(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true }));
     const root = document.querySelector("[data-page-preview]");
     const pill = root?.querySelector(".pill");
     const md = root?.querySelector(".md");
