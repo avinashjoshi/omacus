@@ -64,8 +64,8 @@ final class Editor extends EditText {
         });
     }
 
-    void show(Book.Page page) {
-        if (!page.id.equals(pageId)) {
+    void show(Book.Page page, boolean reopen) {
+        if (reopen || !page.id.equals(pageId)) {
             switching = true;
             pageId = page.id;
             setText(page.text);

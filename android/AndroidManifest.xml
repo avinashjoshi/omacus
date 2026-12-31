@@ -5,6 +5,7 @@
         android:theme="@style/Notebook" android:allowBackup="false"
         android:debuggable="true" android:extractNativeLibs="true">
         <activity android:name=".NotebookActivity" android:exported="true"
+            android:enableOnBackInvokedCallback="true"
             android:launchMode="singleTask" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard"
             android:windowSoftInputMode="adjustResize">
@@ -13,5 +14,12 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".QuickWidget" android:label="@string/quick"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick" />
+        </receiver>
     </application>
 </manifest>

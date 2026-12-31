@@ -22,7 +22,7 @@ final class Notebook {
     private final Runnable submit = this::flush;
     private Runnable listener;
     private long revision;
-    private boolean dirty, working;
+    private boolean dirty, working, pendingQuick;
     private long evaluated = -1;
     private String[] result;
 
@@ -56,7 +56,8 @@ final class Notebook {
                 Book.State loaded = book.load();
                 ui.post(() -> {
                     state = loaded;
-                    changed(true);
+                    if (pendingQuick) openQuick();
+                    else changed(true);
                 });
             } catch (IOException | JSONException error) {
                 ui.post(() -> {
@@ -72,8 +73,17 @@ final class Notebook {
     }
 
     void switchTo(String id) {
+        if (state.active.equals(id)) return;
+        state.returnTo = null;
         if (id == null) state.add();
         else state.active = id;
+        changed(true);
+    }
+
+    void openQuick() {
+        pendingQuick = state == null;
+        if (pendingQuick) return;
+        state.openQuick();
         changed(true);
     }
 

@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/quick" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget" android:padding="@dimen/space_3"
+    android:contentDescription="@string/quick">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="@dimen/space_6">
+        <ImageView android:layout_width="@dimen/space_6" android:layout_height="match_parent"
+            android:src="@drawable/icon" />
+        <ImageView android:layout_width="@dimen/space_5" android:layout_height="match_parent"
+            android:layout_gravity="end" android:src="@drawable/compose" />
+    </FrameLayout>
+    <TextView android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="start|bottom"
+        android:text="@string/quick" android:textColor="@color/fg"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="@dimen/type_caption"
+        android:autoSizeMaxTextSize="@dimen/type_display" android:maxLines="2"
+        android:importantForAccessibility="no" />
+</LinearLayout>
