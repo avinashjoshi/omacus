@@ -86,6 +86,7 @@ fn rail() -> &'static [Tab] {
 
 pub enum Action {
     Close,
+    SyncBack,
     /// Open the syntax examples as a new sheet to play with.
     OpenExamples,
     Later(String),
@@ -423,6 +424,7 @@ pub fn show(
     updates: &Updates,
     settings: &mut Settings,
     sync: &mut crate::sync::Session,
+    store: &crate::sheets::Store,
     search: &mut Option<String>,
 ) -> Option<Action> {
     let available = updates.available();
@@ -432,6 +434,7 @@ pub fn show(
         logo,
         update: available.is_some(),
         sync_step: sync.screen as u8,
+        sync_back: sync.can_go_back(),
         frozen: sync.frozen(),
     };
     let action = frame.show(ctx, tab, |ui, tab| {
@@ -452,7 +455,7 @@ pub fn show(
                 if sync.screen == crate::sync::Screen::Closed && sync.move_pending().is_none() {
                     sync.open_entry();
                 }
-                return crate::sync::embed(ui, theme, sync).map(Action::Unlock);
+                return crate::sync::embed(ui, theme, sync, store).map(Action::Unlock);
             }
             Tab::About => about(ui, theme, logo, tab),
             Tab::Keyboard => keyboard(ui, theme, search),
@@ -473,6 +476,7 @@ struct Window<'a> {
     logo: &'a Logo,
     update: bool,
     sync_step: u8,
+    sync_back: bool,
     frozen: bool,
 }
 
@@ -523,7 +527,10 @@ impl Window<'_> {
                             ui.set_width(size.x - if small { 0.0 } else { RAIL + 1.0 });
                             ui.set_height(size.y);
                             ui.vertical(|ui| {
-                                self.header(ui, tab, small);
+                                if self.header(ui, tab, small) {
+                                    action = Some(Action::SyncBack);
+                                    return;
+                                }
                                 let step = (*tab == Tab::Sync).then_some(self.sync_step);
                                 action = pane(ui, (*tab, step), small, |ui| body(ui, tab));
                             });
@@ -544,7 +551,8 @@ impl Window<'_> {
         action
     }
 
-    fn header(&self, ui: &mut egui::Ui, tab: &mut Tab, small: bool) {
+    fn header(&self, ui: &mut egui::Ui, tab: &mut Tab, small: bool) -> bool {
+        let mut sync_back = false;
         let inset = if small { SPACE_2 } else { SPACE_4 };
         let pad = if small { SPACE_4 } else { SPACE_5 };
         Frame::NONE
@@ -552,16 +560,21 @@ impl Window<'_> {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_2;
-                    if let Some(parent) = tab.back(small)
-                        && !self.frozen
+                    let nested = *tab == Tab::Sync && self.sync_back;
+                    if (nested || tab.back(small).is_some())
                         && ui
-                            .add(
+                            .add_enabled(
+                                !self.frozen,
                                 egui::Button::new(RichText::new("← Back").color(self.theme.accent))
                                     .frame(false),
                             )
                             .clicked()
                     {
-                        *tab = parent;
+                        if nested {
+                            sync_back = true;
+                        } else if let Some(parent) = tab.back(small) {
+                            *tab = parent;
+                        }
                     }
                     let title = RichText::new(tab.title())
                         .size(if small { TYPE_TITLE } else { TYPE_DISPLAY })
@@ -580,6 +593,7 @@ impl Window<'_> {
                 });
             });
         ui.separator();
+        sync_back
     }
 }
 

@@ -571,6 +571,32 @@ fn linked_pair(dir: &Path, origin: &str, code: &str) -> (Session, Session) {
 }
 
 #[test]
+fn server_receipt_requires_an_exchange_in_this_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, code) = start_relay();
+    let (desk, _phone) = linked_pair(dir.path(), &origin, &code);
+    assert!(desk.last_exchange().is_some());
+    drop(desk);
+    let mut desk = Session::open(dir.path().join("desk"), &origin);
+    desk.set_socket_live(true);
+    assert!(desk.last_exchange().is_none());
+    desk.set_origin("http://127.0.0.1:0");
+    assert!(desk.sync_now().is_err());
+    assert!(desk.last_exchange().is_none());
+    desk.set_origin(&origin);
+    desk.sync_now().unwrap();
+    let elapsed = desk.last_exchange().unwrap();
+    desk.set_origin("http://127.0.0.1:0");
+    assert!(desk.sync_now().is_err());
+    assert!(desk.last_exchange().unwrap() >= elapsed);
+    assert!(
+        desk.display_shell(&super::session::Work::Poll)
+            .last_exchange()
+            .is_some()
+    );
+}
+
+#[test]
 fn a_restarted_reader_can_write_the_page_it_pulled() {
     let dir = tempfile::tempdir().unwrap();
     let (origin, code) = start_relay();

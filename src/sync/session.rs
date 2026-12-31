@@ -28,8 +28,8 @@ pub const CLIPBOARD_SECS: u64 = 60;
 /// How long the server keeps an invite code.
 pub const INVITE_SECS: u64 = 5 * 60;
 pub const CLIPBOARD_NOTE: &str =
-    "A clipboard history may keep these words. Printing them, or writing them down, is safest.";
-pub const PARTIAL_NOTE: &str = "Some changes made after a phone or computer was removed may be missing. They were locked to phones and computers that are no longer linked. Pages already here were combined with the ones these words could open. Nothing was deleted.";
+    "Clipboard history may keep these words. Writing them down is safest.";
+pub const PARTIAL_NOTE: &str = "Recovery may be incomplete. Changes after a device was removed may be missing. Open Omacus on a linked device that still has your pages, then try Sync now.";
 
 pub const PARITY_ROWS: &[&str] = &[
     "explainer",
@@ -61,10 +61,10 @@ pub const PARITY_ROWS: &[&str] = &[
 ];
 
 pub const INTRO: &[&str] = &[
-    "Pages are encrypted on this computer before they leave. The server keeps them, and it cannot read them.",
-    "You get 12 recovery words. They are the only way back in if you lose every phone and computer. Write them down. Omacus does not keep a copy.",
-    "You link another phone or computer with a code. After that, your pages stay in step, even when one of them is offline.",
-    "Pages already in this window can come with you. They stay as files on this computer.",
+    "Pages are encrypted on this computer. The server cannot read them.",
+    "Choose which pages to include. Your pages stay as files on this computer.",
+    "Start a new set and save 12 recovery words. Invite required.",
+    "Use a code to link another phone or computer.",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,7 @@ pub enum Screen {
     Choice,
     Start,
     Words,
+    PrintWords,
     Check,
     Ready,
     Home,
@@ -92,6 +93,7 @@ pub enum Screen {
     Locked,
     Clash,
     Rename,
+    RenameVault,
     PassSet,
     PassEnter,
     Keyring,
@@ -271,7 +273,13 @@ impl Work {
             Work::LoadKey => "Opening the sync key…",
             Work::BeginSetup | Work::SubmitPass => "Checking the key store…",
             Work::PrepareKeyring => "Setting up the key store…",
-            Work::Approve => "Approving this phone…",
+            Work::ContinueAccess => "Checking your invite…",
+            Work::StartInvite => "Creating a one-time code…",
+            Work::SubmitJoin => "Asking to join…",
+            Work::Recover => "Opening your encrypted pages…",
+            Work::TurnOff => "Leaving the device list…",
+            Work::RemoveDevice(_) => "Updating the device list…",
+            Work::Approve => "Approving this device…",
             Work::SaveKey | Work::AcceptMatch | Work::Confirm | Work::Bring | Work::LeaveFiles => {
                 "Saving the sync key…"
             }
@@ -303,6 +311,7 @@ pub struct Session {
     words: Option<[String; 12]>,
     wrote: bool,
     pages_choice_from: Option<Screen>,
+    setup_route: Option<Screen>,
     asks: [u8; 3],
     picks: [Option<String>; 3],
     choices: Vec<Vec<String>>,
@@ -342,22 +351,20 @@ pub struct Session {
     removed: bool,
     dirty: bool,
     offline: bool,
+    last_exchange: Option<Instant>,
     busy: bool,
     saving_since: Option<Instant>,
     leader: Option<File>,
     pub notice: String,
     seen: Vec<String>,
     list_note: bool,
-    /// Screenshot seed. Empty during a real session.
     list_line: String,
-    /// Screenshot device rows. Empty during a real session.
-    preview_devices: Vec<DeviceRow>,
+    display_devices: Vec<DeviceRow>,
     /// Screenshot approve card. A real request still has to be readable.
     preview_readable: bool,
     /// Screenshot stand-in for a code or four words. Never a real secret.
     preview_masked: bool,
     clash: Option<Clash>,
-    pre_ids: Vec<String>,
     rename_id: String,
     rename_text: String,
     labels: Vec<BookDevice>,
@@ -450,6 +457,7 @@ impl Session {
             words: None,
             wrote: false,
             pages_choice_from: None,
+            setup_route: None,
             asks: [0; 3],
             picks: [None, None, None],
             choices: Vec::new(),
@@ -486,6 +494,7 @@ impl Session {
             removed: false,
             dirty: false,
             offline: false,
+            last_exchange: None,
             busy: false,
             saving_since: None,
             leader: None,
@@ -493,11 +502,10 @@ impl Session {
             seen: Vec::new(),
             list_note: false,
             list_line: String::new(),
-            preview_devices: Vec::new(),
+            display_devices: Vec::new(),
             preview_readable: false,
             preview_masked: false,
             clash: None,
-            pre_ids: Vec::new(),
             rename_id: String::new(),
             rename_text: String::new(),
             labels: Vec::new(),
@@ -595,6 +603,18 @@ impl Session {
     }
 
     pub fn resume(&mut self, mut worker: Session) {
+        if self.progress.is_empty()
+            && self.screen == Screen::Join
+            && matches!(worker.screen, Screen::Waiting | Screen::Match)
+        {
+            worker.choose_join();
+        }
+        if self.progress.is_empty()
+            && matches!(self.screen, Screen::Rename | Screen::RenameVault)
+            && self.screen == worker.screen
+        {
+            worker.rename_text = std::mem::take(&mut self.rename_text);
+        }
         if worker.account == self.account && worker.member {
             worker.apply_window_changes(std::mem::take(&mut self.window_changes));
         }
@@ -642,6 +662,17 @@ impl Session {
         shell.error = self.error.clone();
         shell.pass_locked = self.pass_locked;
         shell.offline = self.offline;
+        shell.last_exchange = self.last_exchange;
+        if work.quiet() && self.screen != Screen::Closed {
+            shell.display_devices = self.devices();
+            shell.rename_id.clone_from(&self.rename_id);
+            shell.rename_text.clone_from(&self.rename_text);
+            shell.list_note = self.list_note;
+            if self.list_note {
+                shell.list_line = self.list_change_sentence_now();
+            }
+            shell.clash.clone_from(&self.clash);
+        }
         shell.account = self.account.clone();
         shell.join_code = self.join_code.clone();
         // The invite screen stays up while a poll runs. Without the code the
@@ -720,6 +751,16 @@ impl Session {
             Work::Poll => self.poll(),
             Work::SyncNow => self.sync_now(),
         };
+        if self.screen == Screen::Choice
+            && let Some(route) = self.setup_route.take()
+        {
+            match route {
+                Screen::Start => self.choose_first(),
+                Screen::Join => self.choose_join(),
+                Screen::Recover => self.choose_recover(),
+                _ => {}
+            }
+        }
         if let Err(error) = result
             && error != "Enter a passphrase."
             && !keys::wants_key_setup(&error)
@@ -925,7 +966,7 @@ impl Session {
                 self.on = true;
                 self.member = true;
                 self.screen = Screen::Home;
-                self.preview_devices = Self::demo_devices();
+                self.display_devices = Self::demo_devices();
             }
             "join" => self.screen = Screen::Join,
             "approve" => {
@@ -946,7 +987,7 @@ impl Session {
                 self.screen = Screen::Waiting;
             }
             "remove" => {
-                self.preview_devices = Self::demo_devices();
+                self.display_devices = Self::demo_devices();
                 self.rename_id = "phone".into();
                 self.screen = Screen::RemoveAsk;
             }
@@ -962,7 +1003,7 @@ impl Session {
                 self.member = true;
                 self.list_note = true;
                 self.screen = Screen::Home;
-                self.preview_devices = Self::demo_devices();
+                self.display_devices = Self::demo_devices();
                 self.list_line = "Harbor phone is now on the list.".into();
             }
             "off" => self.screen = Screen::OffAsk,
@@ -996,6 +1037,7 @@ impl Session {
     }
 
     pub fn open_intro(&mut self) {
+        self.setup_route = None;
         self.error.clear();
         if self.pass_locked && self.pass_lock.is_none() {
             self.screen = Screen::PassEnter;
@@ -1006,6 +1048,13 @@ impl Session {
     }
 
     pub fn not_now(&mut self) {
+        self.phrase.zeroize();
+        self.pass_buf.zeroize();
+        self.pass_again.zeroize();
+        self.join_code.zeroize();
+        self.access.zeroize();
+        self.wipe_words();
+        self.setup_route = None;
         self.screen = Screen::Closed;
         self.pages_choice_from = None;
         // The reason a saved key did not open stays for the next visit.
@@ -1031,6 +1080,65 @@ impl Session {
         }
         self.screen = Screen::Choice;
         self.mark("choice");
+    }
+
+    pub fn start_setup(&mut self, route: Screen) {
+        self.setup_route = Some(route);
+        self.ask(Work::BeginSetup);
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Start
+                | Screen::Join
+                | Screen::Recover
+                | Screen::Words
+                | Screen::Check
+                | Screen::PrintWords
+                | Screen::PassSet
+                | Screen::Keyring
+                | Screen::PagesHere
+                | Screen::Rename
+                | Screen::RenameVault
+                | Screen::RemoveAsk
+                | Screen::OffAsk
+                | Screen::OffFailed
+                | Screen::Invite
+                | Screen::Scan
+        )
+    }
+
+    pub fn go_back(&mut self) {
+        if self.frozen {
+            return;
+        }
+        match self.screen {
+            Screen::Start | Screen::Join | Screen::Recover | Screen::Keyring => {
+                self.access.zeroize();
+                self.phrase.zeroize();
+                self.join_code.zeroize();
+                self.wipe_words();
+                if self.removed {
+                    self.screen = Screen::Removed;
+                } else {
+                    self.open_intro();
+                }
+            }
+            Screen::PassSet => self.back_from_pass(),
+            Screen::Words => self.screen = Screen::Start,
+            Screen::Check | Screen::PrintWords => self.screen = Screen::Words,
+            Screen::PagesHere => self.back_from_pages(),
+            Screen::Scan => self.type_instead(),
+            Screen::Rename
+            | Screen::RenameVault
+            | Screen::RemoveAsk
+            | Screen::OffAsk
+            | Screen::OffFailed
+            | Screen::Invite => self.show_home(),
+            _ => return,
+        }
+        self.error.clear();
     }
 
     /// The key store is running, or this test asked for the setup step.
@@ -1084,6 +1192,7 @@ impl Session {
     }
 
     pub fn choose_first(&mut self) {
+        self.wipe_words();
         self.error.clear();
         match Desk::start_new() {
             Ok(desk) => {
@@ -1101,6 +1210,7 @@ impl Session {
 
     pub fn choose_join(&mut self) {
         self.error.clear();
+        self.join_code.zeroize();
         self.screen = Screen::Join;
         self.mark("join");
     }
@@ -1244,6 +1354,15 @@ impl Session {
     }
 
     pub fn choose_setup_pages(&mut self, work: Work) {
+        self.error.clear();
+        if matches!(work, Work::Recover) {
+            let mut check = desk::check_phrase(&self.phrase);
+            check.normalized.zeroize();
+            if !check.ok {
+                self.error = check.message;
+                return;
+            }
+        }
         if !self.pages.is_empty() {
             self.pages_choice_from = Some(self.screen);
             self.screen = Screen::PagesHere;
@@ -1358,7 +1477,8 @@ impl Session {
     pub fn chip_hint(&self, now: Instant) -> String {
         match self.chip(now) {
             Chip::Hidden => String::new(),
-            Chip::Live => "These pages are live on your other devices.".into(),
+            Chip::Live if !self.notice.is_empty() => self.notice.clone(),
+            Chip::Live => "Connected to sync. Open Sync to check the last exchange.".into(),
             Chip::Syncing => {
                 if self.busy {
                     "Saving these pages.".into()
@@ -1366,7 +1486,7 @@ impl Session {
                     "Checking your other devices.".into()
                 }
             }
-            Chip::Offline => "Offline. Edits are saved on this computer.".into(),
+            Chip::Offline => "Offline. Changes can sync when you reconnect.".into(),
             Chip::Paused => PAUSED_HINT.into(),
             Chip::NotSaved => {
                 if self.error.is_empty() {
@@ -1534,6 +1654,7 @@ impl Session {
         qr::modules(&self.invite_link)
     }
 
+    #[cfg(test)]
     pub fn open_scan(&mut self) {
         self.screen = Screen::Scan;
         self.mark("scan");
@@ -1629,6 +1750,10 @@ impl Session {
         result
     }
 
+    pub fn last_exchange(&self) -> Option<Duration> {
+        self.last_exchange.map(|at| at.elapsed())
+    }
+
     pub fn poll(&mut self) -> Result<(), String> {
         self.observe_list();
         if self.screen == Screen::Waiting && !self.join_id.is_empty() {
@@ -1703,7 +1828,10 @@ impl Session {
             .and_then(Value::as_str)
             .unwrap_or("");
         match super::live::join_status(None, state) {
-            "open" if state == "pending" => return Ok(()),
+            "open" if state == "pending" => {
+                self.error.clear();
+                return Ok(());
+            }
             "rejected" => {
                 self.error = "That phone or computer said no.".into();
                 self.join_id.clear();
@@ -1733,6 +1861,7 @@ impl Session {
         let desk = self.desk.as_ref().ok_or("Sync is off.")?;
         self.client
             .signed(desk, "POST", &done, Some(json!({ "done": true })), &[])?;
+        self.error.clear();
         self.screen = Screen::Match;
         self.mark("approve");
         Ok(())
@@ -1956,7 +2085,7 @@ impl Session {
     }
 
     pub fn ask_remove(&mut self, id: &str) {
-        if self.devices().iter().any(|row| row.id == id && row.here) {
+        if !self.devices().iter().any(|row| row.id == id && !row.here) {
             return;
         }
         self.rename_id = id.to_string();
@@ -1964,6 +2093,9 @@ impl Session {
     }
 
     pub fn remove_device(&mut self, id: &str) -> Result<(), String> {
+        if !self.devices().iter().any(|row| row.id == id && !row.here) {
+            return Err("That device is no longer linked.".into());
+        }
         let bytes = wire::hex_id(id)?;
         {
             let desk = self.desk.as_mut().ok_or("Sync is off.")?;
@@ -1979,15 +2111,31 @@ impl Session {
     }
 
     pub fn begin_rename(&mut self, id: &str) {
+        let Some(row) = self.devices().into_iter().find(|row| row.id == id) else {
+            return;
+        };
         self.rename_id = id.to_string();
-        self.rename_text = self.device_name(id).unwrap_or_default();
+        self.rename_text = row.name;
         self.screen = Screen::Rename;
+    }
+
+    pub fn rename_vault(&mut self) {
+        self.rename_text.clone_from(&self.vault_name);
+        self.screen = Screen::RenameVault;
     }
 
     pub fn save_rename(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
-        if name.is_empty() {
-            return Ok(());
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("Enter a name.".into());
+        }
+        if self.screen == Screen::RenameVault {
+            self.set_vault_name(name);
+            self.show_home();
+            return self.push();
+        }
+        if !self.devices().iter().any(|row| row.id == self.rename_id) {
+            return Err("That device is no longer linked.".into());
         }
         let id = wire::hex_id(&self.rename_id).ok();
         if let Some(id) = id {
@@ -2093,6 +2241,8 @@ impl Session {
     }
 
     fn forget_local(&mut self) {
+        self.last_exchange = None;
+        self.notice.clear();
         let _ = keys::remove(&self.dir);
         self.pass_lock = None;
         self.pass_locked = false;
@@ -2163,6 +2313,7 @@ impl Session {
 
     pub fn recover(&mut self) -> Result<(), String> {
         self.error.clear();
+        self.notice.clear();
         self.ensure_pass()?;
         let check = desk::check_phrase(&self.phrase);
         if !check.ok {
@@ -2833,8 +2984,8 @@ impl Session {
     }
 
     pub fn devices(&self) -> Vec<DeviceRow> {
-        if !self.preview_devices.is_empty() {
-            return self.preview_devices.clone();
+        if !self.display_devices.is_empty() {
+            return self.display_devices.clone();
         }
         let Ok(rows) = self
             .desk
@@ -2959,6 +3110,7 @@ impl Session {
         };
         self.slots = planned.slots;
         self.note_written_objects(&reply);
+        self.last_exchange = Some(Instant::now());
         self.on = true;
         self.member = true;
         if self.leader.is_none() {
@@ -3087,6 +3239,7 @@ impl Session {
             .and_then(Value::as_u64)
             .filter(|revision| *revision > self.revision)
             .ok_or(COPY_UNREADABLE)?;
+        self.last_exchange = Some(Instant::now());
         Ok(reply.json)
     }
 
@@ -3122,6 +3275,7 @@ impl Session {
             &[("If-Match", format!("\"{}\"", self.revision))],
         )?;
         self.approval_sent = true;
+        self.last_exchange = Some(Instant::now());
         self.save_book();
         self.slots = planned.slots;
         self.revision = reply
@@ -3259,6 +3413,7 @@ impl Session {
         self.offline = false;
         self.error.clear();
         if mailbox.json.is_null() && conditional.is_some() {
+            self.last_exchange = Some(Instant::now());
             return Ok(());
         }
         let revision = mailbox
@@ -3267,6 +3422,7 @@ impl Session {
             .and_then(Value::as_u64)
             .ok_or(COPY_UNREADABLE)?;
         if !force && revision == self.revision {
+            self.last_exchange = Some(Instant::now());
             return Ok(());
         }
         let record = wire::unb64(
@@ -3307,6 +3463,7 @@ impl Session {
             self.revision = previous_revision;
             return Err(self.error.clone());
         }
+        self.last_exchange = Some(Instant::now());
         Ok(())
     }
 
@@ -3414,7 +3571,6 @@ impl Session {
             .iter()
             .filter_map(|id| self.pages.iter().find(|(page, _)| page == id).cloned())
             .collect();
-        self.pre_ids = self.pages.iter().map(|(id, _)| id.clone()).collect();
         self.doc = merged.doc;
         self.pages = kept.pages;
         self.vault_name = if merged.meta.vault_name.is_empty() {
@@ -3475,7 +3631,9 @@ impl Session {
             }
             self.set_member_flag(&id, false);
         }
-        self.notice_clash();
+        if joining {
+            self.notice_clash(&local_pages, &remote.pages);
+        }
         if self.clash.is_none() && !self.dirty {
             self.remember_base();
         }
@@ -3509,26 +3667,27 @@ impl Session {
         Ok(())
     }
 
-    fn notice_clash(&mut self) {
-        let mut seen: Vec<(String, String)> = Vec::new();
-        for (id, text) in &self.pages {
+    fn notice_clash(&mut self, local: &[(String, String)], remote: &[(String, String)]) {
+        self.clash = None;
+        for (id, text) in local {
             let title = crate::sheets::heading_of(text);
-            if title == "Untitled" {
+            if title == "Untitled"
+                || !self.meta_in_vault(id)
+                || self.locked.contains(id)
+                || remote.iter().any(|(other, _)| other == id)
+                || self.page_text(id) != Some(text.as_str())
+            {
                 continue;
             }
-            if let Some((other, _)) = seen.iter().find(|(_, name)| name == &title) {
-                let local = if self.pre_ids.contains(id) {
-                    id.clone()
-                } else {
-                    other.clone()
-                };
+            if remote.iter().any(|(other, body)| {
+                self.page_text(other).is_some() && crate::sheets::heading_of(body) == title
+            }) {
                 self.clash = Some(Clash {
                     title,
-                    local_id: local,
+                    local_id: id.clone(),
                 });
                 return;
             }
-            seen.push((id.clone(), title));
         }
     }
 
@@ -3627,6 +3786,7 @@ impl Session {
     }
 
     fn wipe_words(&mut self) {
+        self.wrote = false;
         if let Some(words) = &mut self.words {
             for word in words.iter_mut() {
                 word.zeroize();
@@ -4058,10 +4218,6 @@ impl Session {
 
     pub fn name_buf(&mut self) -> &mut String {
         &mut self.self_name
-    }
-
-    pub fn vault_buf(&mut self) -> &mut String {
-        &mut self.vault_name
     }
 
     pub fn rename_buf(&mut self) -> &mut String {
@@ -4851,6 +5007,107 @@ mod clip_tests {
 #[cfg(test)]
 mod list_note_tests {
     use super::*;
+
+    #[test]
+    fn invalid_recovery_stays_on_the_form_before_any_page_choice() {
+        let mut session = Session::blank(PathBuf::new(), "http://127.0.0.1:9");
+        session.pages.push(("lunch".into(), "Lunch\n8".into()));
+        session.choose_recover();
+        session.choose_setup_pages(Work::Recover);
+        assert_eq!(session.screen, Screen::Recover);
+        assert!(!session.error.is_empty());
+        assert!(session.take_pending().is_none());
+    }
+
+    #[test]
+    fn cancel_during_a_join_poll_does_not_open_the_arriving_match() {
+        let mut session = Session::blank(PathBuf::new(), "http://127.0.0.1:9");
+        session.screen = Screen::Waiting;
+        let mut shell = session.display_shell(&Work::Poll);
+        shell.choose_join();
+        session.screen = Screen::Match;
+        shell.resume(session);
+        assert_eq!(shell.screen, Screen::Join);
+        assert!(shell.join_buf().is_empty());
+    }
+
+    #[test]
+    fn setup_keeps_the_chosen_route_through_key_setup() {
+        for route in [Screen::Start, Screen::Join, Screen::Recover] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut session = Session::blank(dir.path().into(), "http://127.0.0.1:9");
+            session.testing_needs_key_setup();
+            session.start_setup(route);
+            let work = session.take_pending().unwrap();
+            session.run_work(work);
+            assert_eq!(session.screen, Screen::Keyring);
+            session.run_work(Work::PrepareKeyring);
+            assert_eq!(session.screen, route);
+            session.error = "Try again".into();
+            session.go_back();
+            assert_eq!(session.screen, Screen::Intro);
+            assert!(session.error.is_empty());
+        }
+    }
+
+    #[test]
+    fn new_words_need_a_new_acknowledgment_and_print_can_be_canceled() {
+        let mut session = Session::blank(PathBuf::new(), "http://127.0.0.1:9");
+        session.choose_first();
+        session.set_wrote(true);
+        session.screen = Screen::PrintWords;
+        session.go_back();
+        assert_eq!(session.screen, Screen::Words);
+        assert!(session.wrote());
+        session.choose_first();
+        session.go_check();
+        assert!(!session.wrote());
+        assert_eq!(session.screen, Screen::Start);
+    }
+
+    #[test]
+    fn device_actions_follow_ids_through_a_refresh() {
+        let mut session = Session::blank(PathBuf::new(), "http://127.0.0.1:9");
+        session.preview("home");
+        let rows = session.devices();
+        let here = rows.iter().find(|row| row.here).unwrap();
+        let other = rows.iter().find(|row| !row.here).unwrap();
+        session.ask_remove(&here.id);
+        assert_eq!(session.screen, Screen::Home);
+        session.begin_rename(&other.id);
+        let mut shell = session.display_shell(&Work::Poll);
+        assert_eq!(shell.devices().len(), 2);
+        *shell.rename_buf() = "Kitchen desk".into();
+        session.display_devices.reverse();
+        shell.resume(session);
+        assert_eq!(shell.rename_buf(), "Kitchen desk");
+        assert_eq!(shell.removing(), other.id);
+        shell.display_devices.retain(|row| row.here);
+        assert!(shell.save_rename("Kitchen desk").is_err());
+        shell.go_back();
+        shell.ask_remove(&other.id);
+        assert_eq!(shell.screen, Screen::Home);
+    }
+
+    #[test]
+    fn a_same_name_prompt_never_targets_one_of_two_remote_pages() {
+        let mut session = Session::blank(PathBuf::new(), "http://127.0.0.1:9");
+        let remote = vec![
+            ("one".into(), "Supplies\n23".into()),
+            ("two".into(), "Supplies\n14".into()),
+        ];
+        session.pages = remote.clone();
+        session.notice_clash(&[], &remote);
+        assert!(session.clash().is_none());
+        let local = vec![("here".into(), "Supplies\n9".into())];
+        session.pages.extend(local.clone());
+        session.set_member_flag("here", true);
+        session.notice_clash(&local, &remote);
+        assert_eq!(session.clash().unwrap().local_id, "here");
+        session.set_member_flag("here", false);
+        session.notice_clash(&local, &remote);
+        assert!(session.clash().is_none());
+    }
 
     #[test]
     fn the_first_list_is_quiet_and_a_later_change_is_not() {

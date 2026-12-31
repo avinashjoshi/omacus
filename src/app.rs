@@ -1764,6 +1764,8 @@ rental = rent + 50
             if dismiss {
                 if egui::Popup::is_any_open(ctx) {
                     egui::Popup::close_all(ctx);
+                } else if self.help == Some(help::Tab::Sync) && self.sync.can_go_back() {
+                    self.sync.go_back();
                 } else if help::compact(ctx.content_rect().size())
                     && !self.sync.frozen()
                     && let Some(parent) = self.help.and_then(|tab| tab.back(true))
@@ -2581,6 +2583,7 @@ rental = rent + 50
             &self.updates,
             &mut self.settings,
             &mut self.sync,
+            &self.store,
             &mut self.shortcut_search,
         );
         let dismissed = before != sync::Screen::Closed && self.sync.screen == sync::Screen::Closed;
@@ -2589,6 +2592,7 @@ rental = rent + 50
             Some(help::Action::Close) => {
                 self.dismiss_sync_window();
             }
+            Some(help::Action::SyncBack) => self.sync.go_back(),
             Some(help::Action::Unlock(id)) => {
                 if let Some(i) = self.store.sheets.iter().position(|sheet| sheet.id == id) {
                     self.store.select(i);
@@ -3147,6 +3151,9 @@ rental = rent + 50
         let Some(work) = work else {
             return;
         };
+        if matches!(work, sync::Work::BeginSetup) && !self.sync.active() {
+            self.sync.adopt(local_pages(&self.store));
+        }
         let shell = self.sync.display_shell(&work);
         let mut job = std::mem::replace(&mut self.sync, shell);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -6741,7 +6748,7 @@ fn sync_origin() -> String {
 
 fn local_pages(store: &Store) -> sync::LocalPages {
     let doc = store
-        .directory()
+        .library_root()
         .and_then(|dir| std::fs::read(dir.join("library.automerge")).ok())
         .unwrap_or_else(|| omacus_doc::Library::new().save());
     sync::LocalPages {
