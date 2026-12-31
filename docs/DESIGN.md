@@ -323,7 +323,16 @@ In the web app a question opens high on the screen, under the bar, so the keyboa
 Do: one question, two actions.
 Don't: a third button that repeats Cancel, or a dialog wider than the sentence needs. 380px is enough for replace and handle. 340px is enough for delete.
 
-Pick one line uses the same frame at 380px. It shows the two copies of one line and two actions: Keep this line, then Use the other line. A locked page asks Pick one copy and does not show the locked text.
+### Web page decisions
+
+Go to page (Ctrl/Cmd+J) searches titles, folders, handles and text. A result shows its location, handle and matching line, with the match in the accent. The selected result follows the arrow keys. Enter opens it. Shift+Enter previews it and Back returns to the result. The vault filter affects only the switcher. Concealed pages have no searchable body or handle.
+
+Preview & share uses the page named in the bar, even from another page’s row. The document and sharing options sit side by side, or stack in one scroll on a phone. Back returns to the editor, row or search. Snapshot copies plain text with answers. Editable link previews only the text in the link. List linked pages separately, never in the printed page. A received link starts disconnected; review matching local pages before connecting or saving. Unsaved edits stay in the tab through reload.
+
+A deleted preview offers Back, Restore and Delete forever… only. The question names the page and starts on Cancel. Resolve changes shows the affected page and both alternatives, with nearby lines for context. Keep both saves a separate page when there’s one unprotected line to decide. Decide later or Escape leaves changes pending and Review changes brings them back. A locked page shows neither copy’s contents.
+
+Do: keep focus and shortcuts inside the decision. Keep the selected result in view and leave the editor’s selection alone.
+Don’t: let the page underneath own a command, assume a matching handle means the same source, or resolve a conflict on dismissal.
 
 Web Settings has its own full-height phone layout (see Web Settings below). The heading and Close stay on screen in every section.
 
@@ -512,7 +521,7 @@ Don't: give it a kicker or a serif headline, name a phone brand, say "PWA", or p
 
 ### Preview and PDF typography
 
-The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
+The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button on desktop. The web app has a quiet Back button and makes Copy the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
 
 A fenced code block in the on-screen preview uses the hover fill, the border token, an 8px radius, and the monospace face, with 8px of side padding and 6px above and below. A long line wraps. Print and PDF use the paper fill and Courier, above, not the screen accent.
 
