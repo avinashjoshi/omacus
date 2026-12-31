@@ -215,6 +215,24 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 568, height: 320 }
   });
 }
 
+test("repeated lines never get a guessed conflict location or answer", async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const { docApply, docMergeDisk, docSnapshot } = await import("./pkg/omacus_web.js");
+    const { doc, pages } = await window.library.snapshot();
+    const base = docApply(doc, "spring", "# Budget\n20 * 8\n// Later\n20 * 9");
+    const merged = docMergeDisk(base, "spring", "# Budget\n20 * 8\n// Later\n20 * 8", "# Budget\n20 * 8\n// Later\n20 * 7");
+    await window.library.apply(merged, pages.map(([id]) => [id, docSnapshot(merged, id)]), pages, [], []);
+  });
+  await expect(page.locator("[data-pick-ours]")).toHaveText("20 * 8");
+  await expect(page.locator("[data-pick-detail]")).not.toContainText("Line");
+  await expect(page.locator("[data-pick-impact]")).toBeEmpty();
+  await page.locator("[data-pick-other]").click();
+  await expect(page.locator("[data-pick]")).toBeHidden();
+  await page.locator("[data-id=spring] .side-name").click();
+  await expect(page.locator(".cm-line").last()).toContainText("20 * 7");
+});
+
 test("deferred choices survive reopening and Keep both creates a separate page", async ({ page }) => {
   await open(page);
   await page.evaluate(async () => {

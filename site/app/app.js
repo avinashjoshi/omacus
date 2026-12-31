@@ -1744,10 +1744,11 @@ function openPick(conflict) {
   $("[data-pick-impact]").textContent = "";
   pickBoth.hidden = true;
   if (!sealed) {
-    const ours = docSnapshot(docBytes, page).split("\n");
-    const other = docSnapshot(docPick(docBytes, page, conflict.line_id, true), page).split("\n");
-    const at = ours.findIndex((line, i) => line !== other[i]);
-    if (at >= 0) {
+    const ours = shownPlain(page).split("\n");
+    const at = ours.indexOf(conflict.ours);
+    if (at >= 0 && at === ours.lastIndexOf(conflict.ours)) {
+      const other = ours.slice();
+      other[at] = conflict.theirs;
       el.pickDetail.textContent += ` · Line ${at + 1} changed in two places.`;
       $("[data-pick-before]").textContent = ours[at - 1] || "";
       $("[data-pick-after]").textContent = ours[at + 1] || "";
@@ -1767,9 +1768,9 @@ function openPick(conflict) {
         $("[data-pick-impact]").textContent = `Using the other line changes the answer on line ${i + 1} from ${a} to ${b}.`;
         break;
       }
-      pickBoth.hidden = pendingConflicts.filter(row => row.page_id === page).length !== 1
-        || !!coveringLock(state.tree, page) || isLock(state.texts.get(page));
     }
+    pickBoth.hidden = at < 0 || pendingConflicts.filter(row => row.page_id === page).length !== 1
+      || !!coveringLock(state.tree, page) || isLock(state.texts.get(page));
   }
   $("[data-pick-consequence]").textContent = (sealed
     ? "Choosing a copy replaces the other one."
