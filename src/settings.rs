@@ -344,7 +344,9 @@ pub fn appearance(
         ui,
         theme,
         "Answer display",
-        &crate::help::keys("Every page, preview and PDF uses this layout. Shortcut: Ctrl+\\"),
+        &crate::help::keys(
+            "Default for pages, previews and PDFs. Choose a different layout in Page settings. Shortcut: Ctrl+\\",
+        ),
         |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SPACE_1;
