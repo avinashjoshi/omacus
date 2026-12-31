@@ -1882,12 +1882,13 @@ impl Store {
             .sheets
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.dirty)
+            .filter(|(_, s)| s.dirty || (restarting && s.unlocked))
             .map(|(i, _)| i)
             .collect();
         for idx in dirty {
             let id = self.sheets[idx].id.clone();
             if !self.refresh_seal(&id) && restarting {
+                self.sheets[idx].dirty = true;
                 first_error.get_or_insert("A locked page was left unsaved.".into());
                 continue;
             }
@@ -3660,6 +3661,7 @@ mod tests {
         let key = store.page_keys.remove(&id).unwrap();
         store.current().text.push('3');
         store.current().mark_dirty();
+        store.save().unwrap();
         assert!(store.save_before_restart().is_err());
         assert!(store.has_unsaved());
         assert_eq!(store.current().text, "123");
