@@ -28,6 +28,10 @@ omacus-doc = { path = "../doc" }
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zeroize = "1.9.1"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDate", "NSTimeZone"] }
+
 # `getrandom` on wasm32 needs the browser's crypto. The feature is target-gated
 # so the desktop build does not pull in wasm-bindgen.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

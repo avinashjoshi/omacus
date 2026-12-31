@@ -32,6 +32,28 @@ final class NotebookTests: XCTestCase {
         XCTAssertNil(answers.value(1, in: state))
     }
 
+    func testLocalClockUsesDeviceOffsetOnTheRequestedDate() async throws {
+        let library = Library(url: url)
+        var state = try await library.open()
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.timeZone = .autoupdatingCurrent
+        var lines: [String] = []
+        var expected: [String] = []
+        for day in ["2024-01-15", "2024-07-15"] {
+            let noon = try XCTUnwrap(ISO8601DateFormatter().date(from: "\(day)T12:00:00Z"))
+            lines.append("\(day) noon UTC in local")
+            local.dateFormat = "h:mm a xxx"
+            expected.append(local.string(from: noon))
+            local.dateFormat = "yyyy-MM-dd h:mma"
+            lines.append("\(local.string(from: noon)) local in UTC")
+            expected.append("12:00 PM UTC")
+        }
+        state.pages[0].text = lines.joined(separator: "\n")
+        let answers = try await library.calculate(state)
+        XCTAssertEqual(answers.lines.map { $0?.components(separatedBy: ",").first }, expected)
+    }
+
     func testBadLibraryIsNotReset() async throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
