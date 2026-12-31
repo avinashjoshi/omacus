@@ -33,7 +33,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - run: bash apple/simulator.sh "${{ matrix.model }}"
+      - name: Compile Rust for arm64 iOS Simulator
+        run: bash apple/prepare.sh
+        timeout-minutes: 8
+      - name: Select an installed runtime
+        run: bash apple/simulator.sh "${{ matrix.model }}" select
+        timeout-minutes: 2
+      - name: Build app and tests
+        run: bash apple/simulator.sh "${{ matrix.model }}" build
+        timeout-minutes: 5
+      - name: Test on Simulator
+        run: bash apple/simulator.sh "${{ matrix.model }}" test
+        timeout-minutes: 8
+      - name: Export test attachments
+        if: always()
+        run: bash apple/simulator.sh "${{ matrix.model }}" export
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

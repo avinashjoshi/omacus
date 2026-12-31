@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-xcodebuild -version
-xcodebuild -showsdks
-xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
-python3 - "$RUNNER_TEMP/devices.json" "$1" <<'PY' > "$RUNNER_TEMP/destination"
+destination() {
+  xcodebuild -version
+  xcodebuild -showsdks
+  xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+  python3 - "$RUNNER_TEMP/devices.json" "$1" <<'PY' > "$RUNNER_TEMP/destination"
 import json
 import sys
 
@@ -21,13 +22,31 @@ for runtime, entries in sorted(devices.items(), reverse=True):
             sys.exit()
 sys.exit(f"No {sys.argv[2]} destination: {list(devices)}")
 PY
-id=$(<"$RUNNER_TEMP/destination")
-defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-xcrun simctl bootstatus "$id" -b
-bash apple/prepare.sh
+  defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+  xcodebuild "${project[@]}" -showdestinations
+}
+
+run() {
+  xcodebuild "${project[@]}" -destination "platform=iOS Simulator,id=$(<"$RUNNER_TEMP/destination")" \
+    -parallel-testing-enabled NO -quiet "$@"
+}
+
 project=(-project apple/Omacus.xcodeproj -scheme Omacus -derivedDataPath "$RUNNER_TEMP/build")
-xcodebuild "${project[@]}" -showdestinations
 bundle="$RUNNER_TEMP/notebook.xcresult"
-trap 'if [[ -d "$bundle" ]]; then xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/screens" || true; fi' EXIT
-xcodebuild "${project[@]}" -destination "platform=iOS Simulator,id=$id" \
-  -parallel-testing-enabled NO -resultBundlePath "$bundle" -quiet test
+
+case "${2:-all}" in
+  select) destination "$1" ;;
+  build) run build-for-testing ;;
+  test) run test-without-building -resultBundlePath "$bundle" ;;
+  export)
+    if [[ -d "$bundle" ]]; then
+      xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/screens"
+    fi ;;
+  all)
+    bash apple/prepare.sh
+    destination "$1"
+    run build-for-testing
+    trap 'bash apple/simulator.sh "$1" export' EXIT
+    run test-without-building -resultBundlePath "$bundle" ;;
+  *) exit 2 ;;
+esac
