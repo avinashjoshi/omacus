@@ -8,14 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		06782225CC481126083CC1C3 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19340A091309BF92F24EC5D0 /* Theme.swift */; };
-		1E47A093EB5012DE5DBDB912 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3A50C03E81D42F2E7CB888BA /* JetBrainsMono-Regular.ttf */; };
-		38A3018AEB9B832A890409CF /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80822827276980A5C94DCCBB /* Workspace.swift */; };
-		8998BC055DA9C1DE48337A48 /* Regions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B9BFDF0ABE0AEC335B276F /* Regions.swift */; };
-		A7B82585CE6C3835D6FABFEA /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E70585B8FFF40DACB2C3ED /* Library.swift */; };
 		192EA245DB083732CBC90210 /* ForegroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90211 /* ForegroundSync.swift */; };
 		192EA245DB083732CBC90212 /* SyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90213 /* SyncStore.swift */; };
 		192EA245DB083732CBC90214 /* SyncRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90215 /* SyncRelay.swift */; };
 		192EA245DB083732CBC90216 /* SyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90217 /* SyncTests.swift */; };
+		1E47A093EB5012DE5DBDB912 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3A50C03E81D42F2E7CB888BA /* JetBrainsMono-Regular.ttf */; };
+		38A3018AEB9B832A890409CF /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80822827276980A5C94DCCBB /* Workspace.swift */; };
+		8998BC055DA9C1DE48337A48 /* Regions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B9BFDF0ABE0AEC335B276F /* Regions.swift */; };
+		A7B82585CE6C3835D6FABFEA /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E70585B8FFF40DACB2C3ED /* Library.swift */; };
 		AF9821B277946211D75911B5 /* NotebookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA84F5E4C5A3A0C022A57210 /* NotebookTests.swift */; };
 		B609EDE7C09CB992368E7760 /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CD921C790F382B83C900868E /* Inter-Regular.ttf */; };
 		C271BB865547A6EACCBC552F /* TypingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42E67EE56D9A872FA112E64B /* TypingTests.swift */; };

@@ -80,9 +80,9 @@ final class SyncTests: XCTestCase {
         let local = Library(url: localURL)
         var book = try await local.open()
         book.pages = [Page(id: "ferry", text: "Ferry\n5 × 6"), Page(id: "private_note", text: "Milk 14")]
-        try await local.save(book)
+        book.pages.append(Page(id: "local-quick-calculation", text: "4 + 3"))
+        let offline = try await local.save(book)
         let file = try Data(contentsOf: localURL)
-        let offline = try await local.offlineBook(book)
         let phone = ForegroundSync(store: store, loopback: invite.port)
         let pending = try await phone.request(code: invite.code, name: "Simulator")
         let waiting = try await phone.approved(pending.id)
@@ -98,6 +98,10 @@ final class SyncTests: XCTestCase {
         try await expect(.mismatch) {
             let wrong = PairingMatch(numbers: "wrong", words: match.words)
             _ = try await phone.confirm(pending.id, matching: wrong, offline: offline, selected: [])
+        }
+        try await expect(.invalid) {
+            _ = try await phone.confirm(pending.id, matching: match, offline: offline,
+                                        selected: ["local-quick-calculation"])
         }
         XCTAssertTrue(try store.read() == nil)
         let joined = try await phone.confirm(pending.id, matching: match, offline: offline,

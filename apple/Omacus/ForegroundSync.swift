@@ -152,6 +152,7 @@ actor ForegroundSync {
     func confirm(_ id: UUID, matching match: PairingMatch, offline: Data,
                  selected: [String]) throws -> SharedNotebook {
         try Task.checkCancellation()
+        guard !selected.contains("local-quick-calculation") else { throw SyncFailure.invalid }
         guard let pairing, pairing.id == id, unsaved == nil, try store.read() == nil else {
             throw SyncFailure.stale
         }

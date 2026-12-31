@@ -179,22 +179,20 @@ actor Library {
         }
     }
 
-    func offlineBook(_ state: Notebook) throws -> Data {
-        try withBook(state) { book in
+    @discardableResult
+    func save(_ state: Notebook) throws -> Data {
+        let bytes = try withBook(state) { book in
             if let bytes = book.encoded { return bytes }
             let bytes = try take(omacus_save(book.pointer))
             book.encoded = bytes
             return bytes
         }
-    }
-
-    func save(_ state: Notebook) throws {
-        let bytes = try offlineBook(state)
         let envelope = Envelope(book: bytes, active: state.page.id, selections: state.selections)
         let data = try PropertyListEncoder().encode(envelope)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         committed = bytes
+        return bytes
     }
 }

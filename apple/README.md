@@ -19,15 +19,10 @@ runs the same tests as the PR workflow (`phone`, `pad` or `duo`). It selects
 an installed runtime, turns off the simulated hardware keyboard and exports
 test attachments. Tests write synthetic pages and use the simulator clipboard.
 
-The library is one protected, atomically replaced property list in Application
-Support. The Rust book holds the pages; the envelope adds the active page ID
-and UTF-16 selections. The notebook remains local unless the person explicitly
-joins Sync. There is no pairing or shared editor UI yet.
-The app copies the normal formatted Omacus answer, not a Swift calculation.
-
 ## Integrating foreground Sync
 
-Use `ForegroundSync.shared` from the main model. It runs each call serially
+There is no pairing or shared editor UI yet. Use `ForegroundSync.shared`
+from the main model. It runs each call serially
 off the UI thread. Never put the checkpoint, invite or proof in view state,
 logs, clipboard history, `Notebook.plist`, a widget or a backup.
 
@@ -38,8 +33,9 @@ logs, clipboard history, `Notebook.plist`, a widget or a backup.
    `match.words` for comparison and poll `approved(id)` while foregrounded
    (under the 30-second heartbeat). Use `cancel(id)` when dismissed.
 3. Only on a confirmed match, pass `confirm(id, matching: ..., offline: ...,
-   selected: ...)` the bytes from `Library.offlineBook` for the reviewed
-   revision and just the selected IDs (default `[]`). This copies selected
+   selected: ...)` the offline bytes returned by `Library.save` for the
+   reviewed revision and just the selected IDs (default `[]`). Never
+   offer the reserved local Quick calculation page. This copies selected
    text, not local history. Keep the original local pages. On first save
    failure, retry `saveConfirmation(id)` before any exchange, or cancel.
 4. Keep shared and local selection, calculation state and undo histories
@@ -64,3 +60,10 @@ For the desktop exchange, after `prepare.sh` and the `phone select` and
 The fixture runs `phone test` and requires the simulator to complete the
 loopback handshake, two-way exchange and conflict/deletion checks. Other
 destinations test protected storage without starting a desktop peer.
+
+## Local editor
+
+The library is one protected, atomically replaced property list in Application
+Support. The Rust book holds the pages; the envelope adds the active page ID
+and UTF-16 selections. No account, sync, exchange-rate download or widget.
+The app copies the normal formatted Omacus answer, not a Swift calculation.
