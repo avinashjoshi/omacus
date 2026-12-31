@@ -1,5 +1,19 @@
 # Android foreground Sync
 
+In **Pages → Sync**, enter the one-time code from a linked device. Check
+the six digits and four words there and here, approve there, then confirm
+the match here. Local pages start unchecked. Each checked page becomes
+an independent shared copy. Quick calculation is never offered. New pages
+are local. This version can’t add pages to an already linked notebook.
+
+Choose a page under **Shared**. Tap the page heading for **Sync now**.
+**Pending** means saved on this device, not yet exchanged. **Exchanged**
+doesn’t mean another device has received the edit. Sync runs when joining
+and on request; opening the app and typing don’t contact the relay.
+Keep the app open to retry a failed save. Unsaved edits are in memory
+only. Stale writes, conflicting text and deletions stop for review; there
+is no conflict resolution screen yet.
+
 `ForegroundSync.get(context)` is the in-process client, not an Android
 background service. It owns a serial worker and has no timer, Activity or
 widget dependency. Observe each `CompletableFuture` on the main executor
@@ -66,4 +80,9 @@ library. Only its manifest permits cleartext to `127.0.0.1`. The Rust desktop
 fixture and relay bind loopback. ADB reverse maps the disposable ports,
 removes the relay route for the offline process and restores it for retry.
 The test force-stops between phases and ends by corrupting the test copy and
-deleting the test key. Destroy the emulator afterwards.
+deleting the test key. It then clears the fixture and drives the installed
+editor with a second desktop peer. The fixture substitutes a sample code
+and comparison on screen and compares the real values only in memory.
+It checks opt-in transfer, force-stop and reopen with the route removed,
+clipboard paste, Quick and Back, two-way exchange, save retry and review.
+Destroy the emulator afterwards.

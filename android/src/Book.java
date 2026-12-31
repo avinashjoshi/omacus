@@ -107,7 +107,34 @@ final class Book {
         return new JSONObject(new String(bytes, UTF_8));
     }
 
+    static final class Calculator {
+        private long handle;
+        private final byte[] id = "current".getBytes(UTF_8);
+
+        String[] evaluate(String text, long revision) throws IOException, JSONException {
+            if (handle == 0) {
+                handle = open(null);
+                require(handle != 0 && write(handle, id, null));
+            }
+            require(UTF_8.newEncoder().canEncode(text) && write(handle, id, text.getBytes(UTF_8)));
+            return values(handle, "current", revision);
+        }
+    }
+
+    private static String[] values(long handle, String id, long revision) throws IOException, JSONException {
+        JSONObject result = json(answers(handle, id.getBytes(UTF_8), revision));
+        require(result.getString("id").equals(id) && result.getLong("revision") == revision);
+        JSONArray lines = result.getJSONArray("lines");
+        String[] values = new String[lines.length()];
+        for (int i = 0; i < values.length; i++) {
+            if (!lines.isNull(i)) values[i] = lines.getString(i);
+        }
+        return values;
+    }
+
     State load() throws IOException, JSONException {
+        disconnect();
+        document = null;
         saved = false;
         byte[] bytes;
         try {
@@ -177,13 +204,7 @@ final class Book {
                 applied.put(page.id, page.text);
                 changed = true;
             }
-            JSONObject result = json(answers(handle, state.active.getBytes(UTF_8), revision));
-            require(result.getString("id").equals(state.active) && result.getLong("revision") == revision);
-            JSONArray lines = result.getJSONArray("lines");
-            String[] values = new String[lines.length()];
-            for (int i = 0; i < values.length; i++) {
-                if (!lines.isNull(i)) values[i] = lines.getString(i);
-            }
+            String[] values = values(handle, state.active, revision);
             if (changed) {
                 byte[] next = save(handle);
                 require(next != null && next.length > 0);

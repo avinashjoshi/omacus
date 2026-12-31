@@ -2,9 +2,10 @@
 
 Debug app for Android 11 (API 30) and newer. Native Android views, the
 SDK command-line tools and a small JNI adapter to the existing
-[mobile library](../mobile/README.md). The editor stays offline. The APK has
-Internet permission for the [foreground Sync client](SYNC.md), but no Sync screens or
-automatic network activity. No WebView, live rates or release target.
+[mobile library](../mobile/README.md). The editor works offline. Pages → Sync
+can join an existing notebook through the [foreground Sync client](SYNC.md).
+Network work runs during setup and on request, not on launch or a timer.
+No WebView, live rates or release target.
 
 ## Build on Linux x86-64
 

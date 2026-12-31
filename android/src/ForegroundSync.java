@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -19,7 +20,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-final class ForegroundSync {
+class ForegroundSync {
     static {
         System.loadLibrary("notebook");
     }
@@ -60,7 +61,7 @@ final class ForegroundSync {
     static final class Invitation {
         final String numbers, words;
 
-        private Invitation(JSONObject comparison) throws JSONException {
+        Invitation(JSONObject comparison) throws JSONException {
             numbers = comparison.getString("numbers");
             words = comparison.getString("words");
         }
@@ -291,8 +292,19 @@ final class ForegroundSync {
     }
 
     CompletableFuture<Shared> exchange(Shared expected) {
+        return exchange(expected, Collections.emptySet());
+    }
+
+    CompletableFuture<Shared> exchange(Shared expected, Set<String> editedDuringExchange) {
         return update(expected, (session, data, position) -> {
             check(sync(session, relay));
+            if (!editedDuringExchange.isEmpty()) {
+                Shared incoming = new Shared(json(snapshot(session)), position);
+                for (String id : editedDuringExchange) {
+                    if (!expected.pages.get(id).equals(incoming.pages.get(id)))
+                        throw new Failure(CONFLICT);
+                }
+            }
             return commit(session, position, null);
         });
     }

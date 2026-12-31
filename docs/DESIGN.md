@@ -447,6 +447,12 @@ Use JetBrains Mono at 16sp in the editor. Align answers to the first baseline of
 Do: keep the active page, selection and keyboard focus through a resize. Copy the current line’s complete display string, including units.
 Don’t: keep an old answer available during an edit, identify a page by its title, or open a blank page over an unreadable file.
 
+### Android Sync
+
+Put Sync below the page list. Group Shared and On this device separately in both the phone picker and the wide sidebar. Once linked, show the location below the title in the same 48dp bar. Tap the heading for status and Sync now. Keep “Pending” distinct from “Exchanged”: an exchange does not confirm receipt on another device.
+
+Use one scrolling panel with a single primary action. Show the six digits and four words until both devices agree. Show a preview of each local page with an empty checkbox and explain that the originals stay local. Never offer Quick calculation. Wait for the protected notebook before showing an editor, even on a Quick launch. Ask before opening local pages if the last shared page is unavailable.
+
 ### Apple Sync
 
 Keep Sync at the foot of Pages. Group Shared and On this device separately. Use the page name and a quieter location in one 44pt bar. Tap the status for details and a foreground exchange. A saved draft, a pending change and a server exchange are different. Don’t claim delivery.

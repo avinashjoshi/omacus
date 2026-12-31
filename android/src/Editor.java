@@ -20,7 +20,7 @@ final class Editor extends EditText {
     private final TextPaint ink;
     private final int inset;
     private String pageId;
-    private boolean switching;
+    private boolean switching, shared;
     private int column;
     private int[] starts = {0};
 
@@ -37,7 +37,7 @@ final class Editor extends EditText {
             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
-            if (TextUtils.indexOf(source, '\r', start, end) < 0) return null;
+            if (switching || TextUtils.indexOf(source, '\r', start, end) < 0) return null;
             return source.subSequence(start, end).toString().replace("\r\n", "\n").replace('\r', '\n');
         }});
         setHint("18 × 24");
@@ -59,7 +59,7 @@ final class Editor extends EditText {
                 for (int i = 1; i < starts.length; i++) {
                     starts[i] = text.indexOf('\n', starts[i - 1]) + 1;
                 }
-                if (!switching) notebook.edit(text, getSelectionStart(), getSelectionEnd());
+                if (bound()) notebook.edit(text, getSelectionStart(), getSelectionEnd());
             }
         });
     }
@@ -68,6 +68,7 @@ final class Editor extends EditText {
         if (reopen || !page.id.equals(pageId)) {
             switching = true;
             pageId = page.id;
+            shared = notebook.sharing();
             setText(page.text);
             setSelection(page.start, page.end);
             switching = false;
@@ -77,9 +78,14 @@ final class Editor extends EditText {
         invalidate();
     }
 
+    private boolean bound() {
+        return !switching && pageId != null && isAttachedToWindow() && notebook.ready()
+            && shared == notebook.sharing() && pageId.equals(notebook.current().id);
+    }
+
     @Override protected void onSelectionChanged(int start, int end) {
         super.onSelectionChanged(start, end);
-        if (!switching && pageId != null && start >= 0 && end >= 0) {
+        if (bound() && start >= 0 && end >= 0) {
             notebook.edit(getText().toString(), start, end);
         }
     }
