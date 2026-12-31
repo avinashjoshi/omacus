@@ -38,12 +38,23 @@ fn android_foreground_peer() {
     receipt
         .recv_timeout(Duration::from_secs(5))
         .expect("Android did not complete desktop exchange");
+    let (control, relay, receipt) = peer(Client::AndroidUi);
+    let result = Command::new("python3")
+        .arg("android/tests/shared.py")
+        .args([control.to_string(), relay.to_string()])
+        .status()
+        .unwrap();
+    assert!(result.success());
+    receipt
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Android editor did not complete desktop exchange");
 }
 
 enum Client {
     Apple,
     AppleUi,
     Android,
+    AndroidUi,
 }
 
 fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
@@ -57,6 +68,10 @@ fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
         let (mut desktop, _reader) = linked_pair(dir.path(), &origin, &access);
         let actions: &[&str] = if matches!(client, Client::AppleUi) {
             &["start", "match", "approve", "return", "edited"]
+        } else if matches!(client, Client::AndroidUi) {
+            &[
+                "start", "match", "approve", "return", "edited", "conflict", "delete", "finish",
+            ]
         } else {
             &[
                 "redirect", "large", "start", "match", "approve", "return", "check", "conflict",
@@ -117,7 +132,12 @@ fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
                 }
                 "edited" => {
                     desktop.sync_now().unwrap();
-                    assert!(desktop.page_text("ferry") == Some("Ferry\n5 × 6\n18 × 24"));
+                    let expected = if matches!(client, Client::AndroidUi) {
+                        "Ferry\n5 × 6\n12 * 50\n18 * 24"
+                    } else {
+                        "Ferry\n5 × 6\n18 × 24"
+                    };
+                    assert!(desktop.page_text("ferry") == Some(expected));
                     assert!(desktop.page_text("private_note").is_none());
                     assert!(desktop.page_text("local-quick-calculation").is_none());
                     json!({})

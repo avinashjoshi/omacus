@@ -3,7 +3,13 @@
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:allowBackup="false" android:debuggable="true"
-        android:extractNativeLibs="true" android:networkSecurityConfig="@xml/loopback" />
+        android:theme="@style/Notebook" android:extractNativeLibs="true" android:networkSecurityConfig="@xml/loopback">
+        <activity android:name="com.omacus.notebook.SharedTestActivity" android:exported="true"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleTask" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize"/>
+    </application>
     <instrumentation android:name="com.omacus.notebook.SyncTest"
         android:targetPackage="com.omacus.syncfixture" />
 </manifest>

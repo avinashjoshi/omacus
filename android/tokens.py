@@ -10,10 +10,10 @@ for theme, folder in [("light", "values"), ("dark", "values-night")]:
     output.mkdir(exist_ok=True)
     with (output / "theme.xml").open("w") as file:
         print("<resources>", file=file)
-        for role in ["bg", "side", "fg", "dim", "line", "accent", "sel", "danger"]:
-            print(f'<color name="{role}">{colors[role]}</color>', file=file)
+        for role in ["bg", "side", "fg", "dim", "line", "accent", "on-accent", "sel", "danger"]:
+            print(f'<color name="{role.replace("-", "_")}">{colors[role]}</color>', file=file)
         if theme == "light":
-            for name, value in re.findall(r"--(space-\d|type-\w+|radius-sm): ([\d.]+)px;", css):
+            for name, value in re.findall(r"--(space-\d|type-\w+|radius-sm|radius-md): ([\d.]+)px;", css):
                 unit = "sp" if name.startswith("type") else "dp"
                 print(f'<dimen name="{name.replace("-", "_")}">{value}{unit}</dimen>', file=file)
         parent = "Material.Light" if theme == "light" else "Material"
