@@ -1,0 +1,48 @@
+# Android notebook
+
+Offline debug app for Android 11 (API 30) and newer. Native Android views, the
+SDK command-line tools and a small JNI adapter to the existing
+[mobile library](../mobile/README.md). No WebView, network permission, account,
+sync, live rates or release target.
+
+## Build on Linux x86-64
+
+Use JDK 21, stable Rust with rustup, Python 3, zip and the Android SDK.
+Set `ANDROID_HOME` to the SDK directory. From the repo root:
+
+```sh
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+rustup target add x86_64-linux-android
+bash android/build.sh
+```
+
+The script builds the locked Rust workspace package at optimization level 1,
+links the archive with NDK Clang, generates day/night resources from the web
+tokens and packages the Java classes with aapt2 and D8. It uses the standard
+local Android debug key (creating it if absent). The APK is
+`target/android/x86_64/omacus-debug.apk`. For the arm64 build, install the
+`aarch64-linux-android` Rust target and run `bash android/build.sh arm64-v8a`.
+
+## Test
+
+Use **one disposable emulator**, API 35 x86_64, with no prior app install.
+The [PR workflow](../.github/workflows/android.yml) creates one on Linux with
+KVM. Once booted and unlocked, run `python3 android/smoke.py`. It installs the
+debug APK, changes emulator settings (size, density, rotation, dark mode),
+types synthetic notes, copies and pastes a result, force-stops and reopens the
+app, blocks a write, and tests retry and an unreadable file. Destroy that
+emulator afterwards. Screens go to `target/android/screens/`.
+
+## Local data
+
+One process-wide notebook serializes Rust and file work off the UI thread.
+Text and selection changes coalesce; leaving the activity submits pending
+work. Results apply only to their page and revision. Each save replaces
+`no_backup/notebook` with one synced temporary file in the same private
+directory: format version and metadata length (big-endian 32-bit), JSON with
+page order, active ID and UTF-16 selections, then the opaque Rust save.
+Only a missing file starts a new notebook. A failed write leaves edits in
+memory for retry. Killing the process before a write commits can lose those
+uncommitted edits. This is sandboxed local data, not a separately encrypted
+vault. A debug build permits `adb run-as`; use synthetic notes only.

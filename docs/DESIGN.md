@@ -14,6 +14,7 @@ The code is the source of truth. The guide describes it. If they disagree, chang
 | Desktop frames, buttons, switches, egui visuals | `src/design.rs` |
 | Website and web shell | `site/css/tokens.css`, imported first by `site/css/site.css` |
 | Apple notebook | `apple/Omacus/Theme.swift`, with light and dark app colors generated from `site/css/tokens.css` by `apple/palette.py` |
+| Android notebook | `android/tokens.py` generates Android day and night resources, spacing, radii and type from `site/css/tokens.css` |
 | Which app theme is on | `documentElement.dataset.appTheme` (`light`, `dark`, `paper`, `dusk`) |
 
 `site/app/app.js` does not set color literals. It sets `data-app-theme`, and reads `--app-bg` for the theme-color when a theme is chosen, so the status bar is the same solid colour as the page. Auto keeps the light and dark `theme-color` tags. Built-in palettes in `tokens.css` are checked against `src/theme.rs` by `tests/check_design.py` (borders included). A hardcoded `Color32::from_rgb(…)` or `hex("#…")` outside `src/theme.rs`, or a hex color in any other file under `site/**/*.css`, fails CI. A justified exception is a `design-allow` comment on that line, or a path in `tests/design-allow.txt`.
@@ -436,6 +437,15 @@ The notebook keeps one text view as the window changes size. On a narrow screen,
 Use the space the system leaves available. Keep the whole editor and its answers on one side of an active fold. On an open, flat screen there’s no seam. Don’t change the selection, undo history or keyboard focus to show the list when the window grows.
 
 Set formulas and answers in 16pt JetBrains Mono with a shared right edge, up to 832pt from the start of the notebook. Allocate at least 44pt for each touch row. A wrapped answer gets extra space within its row. Tap the answer to copy it. While editing, keep the line number, Multiply, scrollable current answer and Done above the keyboard. Copy the displayed number and units without the equals sign. Never leave an old value available after typing.
+
+### Android notebook
+
+One native text field stays in place as the window changes size. Pages opens a local list on a phone. At 680dp the same pages sit beside the editor in a 240dp sidebar. Use the first line as a label, the selection wash and the 3×16 bar for the open page, and at least 48dp for touch actions. New page goes straight to typing.
+
+Use JetBrains Mono at 16sp in the editor. Align answers to the first baseline of each expression, including wrapped lines. A long answer can shorten in that column; the scrollable Copy action above the keyboard shows the full value. Use Inter for controls, the accent for actions and results, and the danger color with words for a failed save.
+
+Do: keep the active page, selection and keyboard focus through a resize. Copy the current line’s complete display string, including units.
+Don’t: keep an old answer available during an edit, identify a page by its title, or open a blank page over an unreadable file.
 
 ### Apple Sync
 

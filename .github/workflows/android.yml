@@ -1,0 +1,70 @@
+name: Android notebook
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'mobile/**'
+      - 'doc/**'
+      - 'engine/**'
+      - 'sync-web/**'
+      - 'Cargo.*'
+      - 'site/css/tokens.css'
+      - 'assets/fonts/**'
+      - 'assets/icon-256.png'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-linux-android
+      - name: Install SDK components
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' \
+            emulator platform-tools 'system-images;android-35;google_apis;x86_64' >/dev/null
+      - name: Build and test on API 35
+        run: |
+          sudo chmod 666 /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb start-server
+          echo no | avdmanager create avd -n notebook -k 'system-images;android-35;google_apis;x86_64' -d pixel_6
+          test -f "$ANDROID_AVD_HOME/notebook.ini"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/emulator/emulator" -avd notebook -no-window -no-snapshot -noaudio \
+            -no-boot-anim -gpu swiftshader_indirect -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb -e emu kill || true' EXIT
+          trap 'grep -Ei "error|fatal|warning|panic|failed|unknown option" "$RUNNER_TEMP/emulator.log" | tail -30' ERR
+          until adb -e shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            kill -0 "$pid"
+            test "$SECONDS" -lt 240
+            sleep 2
+          done
+          bash android/build.sh
+          adb -e shell input keyevent KEYCODE_WAKEUP
+          adb -e shell wm dismiss-keyguard
+          python3 android/smoke.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: android-screens
+          path: target/android/screens/
+          retention-days: 3
