@@ -114,7 +114,10 @@ async function shot(page, name) {
   if (test.info().project.name !== "chromium") return;
   mkdirSync(SHOTS, { recursive: true });
   await maskSecrets(page);
-  await page.screenshot({ path: `${SHOTS}/${name}.png` });
+  await page.screenshot({
+    path: `${SHOTS}/${name}.png`,
+    mask: [page.locator(".sync-qr, .sync-invite-code, .sync-code, [data-access-code], [data-join-code]")],
+  });
 }
 
 async function expectHomeGaps(page) {
@@ -125,10 +128,11 @@ async function expectHomeGaps(page) {
     const box = (node) => node.getBoundingClientRect();
     const name = document.querySelector("[data-sync-set] > input.sync-name");
     const devices = [...document.querySelectorAll(".sync-device")];
-    const add = document.querySelector("[data-sync-set] > .sync-actions .btn");
+    const add = document.querySelector("[data-sync-add]");
     const off = document.querySelector("[data-sync-set] .sync-link.sync-off");
-    // Sync now sits between the button and Turn sync off.
-    const now = document.querySelector("[data-sync-set] > .sync-actions .sync-link:not(.sync-off)");
+    const now = document.querySelector("[data-sync-now]");
+    const sections = document.querySelectorAll("[data-sync-set] > .sync-section");
+    const scope = document.querySelector("[data-page-scope]");
     const quiet = document.querySelector(".sync-quiet");
     const title = document.querySelector(".sync-device-name b");
     const text = quiet.firstChild;
@@ -142,40 +146,42 @@ async function expectHomeGaps(page) {
     const dot = glyph(dotAt, dotAt + 1);
     const rest = glyph(dotAt + 2, dotAt + 6);
     return {
-      nameToList: box(devices[0]).top - box(name).bottom,
-      listToAdd: box(add).top - box(devices.at(-1)).bottom,
-      addToOff: box(now).left - box(add).right,
-      nowToOff: box(off).left - box(now).right,
+      scopeToActions: box(now).top - box(scope).bottom,
+      actionsToList: box(sections[0]).top - box(add).bottom,
+      listToName: box(name).top - box(devices.at(-1)).bottom,
+      nameToOff: box(off).top - box(name).bottom,
       nowLabel: now.textContent.trim(),
-      // On a phone the two links do not fit beside the button, and sit under it.
-      under: box(now).top >= box(add).bottom - 1,
-      addToLinks: box(now).top - box(add).bottom,
-      linksInset: box(now).left - box(add).left,
-      nowToOffOverlap: Math.min(box(off).bottom, box(now).bottom) - Math.max(box(off).top, box(now).top),
-      addToOffOverlap: Math.min(box(off).bottom, box(add).bottom) - Math.max(box(off).top, box(add).top),
+      addLabel: add.textContent.trim(),
+      offLabel: off.textContent.trim(),
+      under: box(add).top >= box(now).bottom - 1,
+      nowToAdd: box(add).left - box(now).right,
+      gap: box(add).top - box(now).bottom,
+      inset: box(now).left - box(add).left,
+      overlap: Math.min(box(add).bottom, box(now).bottom) - Math.max(box(add).top, box(now).top),
       beforeDot: dot.left - box(title).right,
       afterDot: rest.left - dot.right,
       quiet: quiet.textContent,
       whiteSpace: getComputedStyle(quiet).whiteSpace,
     };
   });
-  expect(gaps.nameToList).toBeGreaterThan(14);
-  expect(gaps.nameToList).toBeLessThan(18);
-  expect(gaps.listToAdd).toBeGreaterThan(14);
-  expect(gaps.listToAdd).toBeLessThan(18);
+  expect(gaps.scopeToActions).toBeGreaterThan(14);
+  expect(gaps.scopeToActions).toBeLessThan(22);
+  expect(gaps.actionsToList).toBeGreaterThan(14);
+  expect(gaps.actionsToList).toBeLessThan(20);
+  expect(gaps.listToName).toBeGreaterThan(16);
+  expect(gaps.nameToOff).toBeGreaterThan(16);
   expect(gaps.nowLabel).toBe("Sync now");
+  expect(gaps.addLabel).toBe("Add a phone or computer");
+  expect(gaps.offLabel).toBe("Turn sync off");
   if (gaps.under) {
-    expect(gaps.addToLinks).toBeGreaterThan(4);
-    expect(gaps.addToLinks).toBeLessThan(28);
-    expect(Math.abs(gaps.linksInset)).toBeLessThan(4);
+    expect(gaps.gap).toBeGreaterThan(4);
+    expect(gaps.gap).toBeLessThan(20);
+    expect(Math.abs(gaps.inset)).toBeLessThan(4);
   } else {
-    expect(gaps.addToOff).toBeGreaterThan(4);
-    expect(gaps.addToOff).toBeLessThan(20);
-    expect(gaps.addToOffOverlap).toBeGreaterThan(8);
+    expect(gaps.nowToAdd).toBeGreaterThan(4);
+    expect(gaps.nowToAdd).toBeLessThan(20);
+    expect(gaps.overlap).toBeGreaterThan(8);
   }
-  expect(gaps.nowToOff).toBeGreaterThan(4);
-  expect(gaps.nowToOff).toBeLessThan(24);
-  expect(gaps.nowToOffOverlap).toBeGreaterThan(8);
   expect(gaps.beforeDot).toBeGreaterThan(2);
   expect(gaps.afterDot).toBeGreaterThan(2);
   expect(gaps.quiet).toBe(phone ? " · this phone" : " · this computer");
@@ -353,7 +359,8 @@ test("an invite notices a join within 5 seconds", async ({ browser }) => {
       if (!(await heading.count())) return "no heading";
       return `waiting: ${(await heading.first().innerText()).trim()}`;
     }, { timeout: 60_000 }).toBe("ready");
-    await expect(phoneA.getByText("Synced just now")).toBeVisible();
+    await expect(phoneA.locator("[data-exchange]")).toHaveText(/\d+:\d+/);
+    await expect(phoneA.locator("[data-page-scope]")).toContainText("Other devices may still be catching up");
     await shot(phoneA, "sync-ready-desktop-light");
     await theme(phoneA, "dark");
     await shot(phoneA, "sync-ready-desktop-dark");
@@ -421,9 +428,16 @@ test("an invite notices a join within 5 seconds", async ({ browser }) => {
     await expect(phoneA.getByRole("heading", { name: "Is this Harbor phone?" })).toBeVisible({ timeout: 5000 });
     await phoneA.getByRole("button", { name: "Yes, approve it" }).click();
     await expect(phoneB.getByRole("heading", { name: "Do these match?" })).toBeVisible({ timeout: 30000 });
+    await expect(phoneA.getByRole("heading", { name: "Compare with Harbor phone" })).toBeVisible();
+    for (const selector of [".sync-code", ".sync-words"]) {
+      const first = await phoneA.locator(selector).textContent();
+      const second = await phoneB.locator(selector).textContent();
+      expect(Boolean(first) && first === second).toBe(true);
+    }
     await phoneB.getByRole("button", { name: "These match" }).click();
     await expect(phoneB.getByRole("heading", { name: "Pages already on this computer" })).toBeVisible();
     await expect(phoneB.getByRole("button", { name: "Bring these pages into sync" })).toBeVisible();
+    await expect(phoneB.getByText(/out of sync on the other device/)).toBeVisible();
     await phoneB.getByRole("button", { name: "Leave them on this computer" }).click();
     await expect(phoneB.getByRole("heading", { name: "Sync is on", exact: true })).toBeVisible({ timeout: 30000 });
   } finally {

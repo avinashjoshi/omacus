@@ -3011,6 +3011,63 @@ body.answers-inline .md .pill {
 
 .sync-panel .settings-group .sync-actions .btn {
   width: auto;
+  min-height: var(--hit);
+  font-size: var(--type-body);
+}
+
+.sync-panel [data-sync-linked] {
+  font: 400 var(--type-body) / 1.5 var(--sans);
+  color: var(--app-dim);
+}
+
+.sync-panel .sync-detail {
+  margin: var(--space-1) 0;
+  font: 400 var(--type-body) / 1.4 var(--sans);
+  color: var(--app-dim);
+}
+
+.sync-panel .sync-times {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-2);
+}
+
+.sync-times dd {
+  margin: 0;
+  color: var(--app-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-card:has([data-settings-back]:not([hidden])) .sync-back {
+  display: none;
+}
+
+.sync-panel [data-sync-progress] {
+  color: var(--app-fg);
+}
+
+.sync-panel .sync-section {
+  border-top: 1px solid var(--app-line);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.sync-panel .sync-section h3,
+.sync-panel h3.sync-section {
+  margin-bottom: var(--space-2);
+  font: 600 var(--type-title) / 1.4 var(--sans);
+}
+
+.sync-panel .sync-section .sync-links,
+.sync-panel .sync-actions .sync-links {
+  justify-content: flex-start;
+  margin: 0;
+}
+
+.sync-panel .sync-section .sync-link {
+  color: var(--app-accent);
+  font: 500 var(--type-body) / 1.4 var(--sans);
 }
 
 .sync-list-notice {
@@ -3119,16 +3176,16 @@ body.answers-inline .md .pill {
 .sync-card {
   display: flex;
   flex-direction: row;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: var(--space-3);
   width: 100%;
-  margin: 0 0 8px;
-  padding: 12px;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-3);
   border: 1px solid var(--app-line);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--app-bg);
   color: var(--app-fg);
-  font: 400 13.5px / 1.3 var(--sans);
+  font: 400 var(--type-body) / 1.4 var(--sans);
   text-align: left;
   cursor: pointer;
 }
@@ -3137,12 +3194,12 @@ body.answers-inline .md .pill {
   display: grid;
   flex: none;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: var(--space-6);
+  height: var(--space-6);
   border-radius: var(--radius-sm);
-  background: var(--app-hover);
-  color: var(--app-fg);
-  font: 400 17px / 1 var(--sans);
+  background: var(--app-side);
+  color: var(--app-accent);
+  font: 400 var(--type-display) / 1 var(--sans);
 }
 
 .sync-card-copy {
@@ -3152,13 +3209,13 @@ body.answers-inline .md .pill {
 
 .sync-card-copy b {
   display: block;
-  margin: 0 0 2px;
-  font: 700 13.5px / 1.3 var(--sans);
+  margin: 0 0 var(--space-1);
+  font: 600 var(--type-body) / 1.3 var(--sans);
 }
 
 .sync-card-copy span {
   color: var(--app-dim);
-  font: 400 12px / 1.4 var(--sans);
+  font: 400 var(--type-body) / 1.4 var(--sans);
 }
 
 .sync-card-chev {
@@ -3191,7 +3248,7 @@ body.answers-inline .md .pill {
 }
 
 .sync-link {
-  min-height: 0;
+  min-height: var(--hit);
   padding: 0;
   border: 0;
   background: none;
@@ -3586,31 +3643,43 @@ body.answers-inline .md .pill {
   gap: var(--space-2);
 }
 
+.sync-panel .sync-device .btn:not(.primary) {
+  min-height: var(--hit);
+  color: var(--app-fg);
+  background: var(--app-bg);
+  font-size: var(--type-body);
+}
+
+.sync-panel .sync-device .btn:not(.primary):hover {
+  background: var(--app-hover);
+}
+
 .sync-devices {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .sync-device {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-2);
   min-height: 0;
   margin: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--app-line);
-  border-radius: var(--radius-sm);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--app-line);
   background: var(--app-bg);
   color: var(--app-fg);
-  font: 400 13px / 1.3 var(--sans);
+  font: 400 var(--type-body) / 1.4 var(--sans);
 }
 
 .sync-device-name {
   display: flex;
   align-items: baseline;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 /* A name with a line under it, for when the device was last opened. */
@@ -3624,7 +3693,7 @@ body.answers-inline .md .pill {
 .sync-device b {
   display: inline;
   color: var(--app-fg);
-  font: 600 13px / 1.3 var(--sans);
+  font: 600 var(--type-body) / 1.3 var(--sans);
 }
 
 .sync-dot {
@@ -3642,7 +3711,7 @@ body.answers-inline .md .pill {
 }
 
 .sync-panel [data-sync-set] > .sync-name {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-2);
 }
 
 .sync-panel [data-sync-set] > .sync-actions {
@@ -3651,12 +3720,6 @@ body.answers-inline .md .pill {
 
 /* When another device last opened the pages. Under its name, quiet. */
 .sync-opened {
-  color: var(--app-comment);
-  font: 400 12px / 1.3 var(--sans);
-}
-
-.sync-when {
-  flex: none;
   color: var(--app-comment);
   font: 400 12px / 1.3 var(--sans);
 }

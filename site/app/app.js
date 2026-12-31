@@ -898,7 +898,16 @@ function showSettingsTab(name, resizing = false) {
   (settingsBack.hidden ? current : settingsBack).focus();
 }
 
-settingsBack.addEventListener("click", () => showSettingsTab());
+function backFromSync() {
+  const back = $("#panel-sync:not([hidden]) :is(.sync-back, [data-sync-cancel])");
+  if (!back) return false;
+  back.click();
+  return true;
+}
+
+settingsBack.addEventListener("click", () => {
+  if (!backFromSync()) showSettingsTab();
+});
 $("[data-show-updates]").addEventListener("click", () => showSettingsTab("updates"));
 settingsNav.addEventListener("keydown", event => {
   const buttons = settingsTabs.filter(button => !button.hidden);
@@ -1508,10 +1517,26 @@ function noteSyncEdit() {
   else syncTouched();
 }
 
+const pageWrites = new Map();
+let refreshPageStatus;
+
+function syncPageStatus() {
+  const id = state.active;
+  const write = pageWrites.get(id);
+  return { id, pending: pendingSave?.id === id || write?.pending, saved: write?.saved };
+}
+
 function saveSheet(id) {
   if (id === "shared" || !id || !state.texts.has(id)) return Promise.resolve(false);
   const merged = mergeTabPage(id);
   const saved = store.set("page:" + id, state.texts.get(id));
+  const write = { pending: true };
+  pageWrites.set(id, write);
+  saved.then(ok => {
+    write.pending = false;
+    write.saved = ok ? Date.now() : false;
+    if (state.active === id && pageWrites.get(id) === write) refreshPageStatus?.();
+  });
   const noted = noteDocPage(id, merged);
   noteSyncEdit();
   return Promise.all([saved, noted]).then(([ok]) => ok);
@@ -5569,6 +5594,7 @@ addEventListener("keydown", (e) => {
     }
     if (el.settings && !el.settings.hidden) {
       if (!$("[data-reset-confirmation]").hidden) action("cancel-reset");
+      else if (backFromSync()) return;
       else if (!settingsBack.hidden) showSettingsTab();
       else closeSettings();
       return;
@@ -6472,6 +6498,8 @@ async function start() {
       openSettings: (tab) => openSettings(tab),
       closeSettings: () => closeSettings(),
       snapshot: takeSyncSnapshot,
+      pageStatus: syncPageStatus,
+      onPageWrite: fn => { refreshPageStatus = fn; },
       acknowledgeFolderDeletes,
       apply: applyRemoteLibrary,
       bytesToB64,
