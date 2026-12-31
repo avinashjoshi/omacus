@@ -1,6 +1,7 @@
-//! C entry points for the serial, offline API in `include/omacus_mobile.h`.
+//! C entry points for the serial native API in `include/omacus_mobile.h`.
 
 pub mod sync;
+mod sync_bridge;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -315,7 +316,8 @@ unsafe extern "C" fn omacus_free_reply(reply: Reply) {
     let Bytes { data, len } = reply.bytes;
     if !data.is_null() {
         let bytes = ptr::slice_from_raw_parts_mut(data.cast_mut(), len);
-        drop(unsafe { Box::from_raw(bytes) });
+        let mut bytes = unsafe { Box::from_raw(bytes) };
+        zeroize::Zeroize::zeroize(&mut *bytes);
     }
 }
 

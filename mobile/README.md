@@ -36,11 +36,12 @@ Run `cargo test -p omacus-mobile` and, on Linux, `bash mobile/tests/smoke.sh`.
 The latter builds and links a C caller, saves two pages, then checks them
 again in a second process.
 
-## Foreground sync (Rust only)
+## Foreground sync
 
 `omacus_mobile::sync` is a separate owner for a shared notebook. It does not
-change an offline book or add sync to the C API or Swift app. Run it on one
-serial background worker, not the editor thread.
+change an offline book. The `omacus_pair_*` and `omacus_sync_*` calls in
+`include/omacus_mobile.h` expose it separately. Run them on one serial
+background worker, not the editor thread.
 
 1. Supply a `Relay` callback that sends each request to the same trusted
    origin, with its exact path, method, headers and body bytes. Never follow
@@ -62,7 +63,8 @@ serial background worker, not the editor thread.
    atomically replace the whole checkpoint under authenticated platform
    encryption. Keep it out of logs, UI state, offline saves and backups.
    `Session::reopen` takes only previously authenticated plaintext. Retain
-   the last good save on failure; never reset it. No platform store ships here.
+   the last good save on failure; never reset it. See `apple/README.md` for
+   the Apple host and simulator test.
 
 Each `sync` reads the signed v2 record and all its encrypted objects before
 publishing any changes. This restores the current object revisions and key
