@@ -23,6 +23,9 @@ use omacus_engine::lock::{self, ContentKey, Wrap};
 use omacus_engine::xref;
 use serde::{Deserialize, Serialize};
 
+mod organization;
+pub use organization::{LayoutUndo, Organization, Views};
+
 pub struct Sheet {
     pub id: String,
     pub text: String,
@@ -257,6 +260,7 @@ pub struct FolderInfo {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
+    views: Views,
     order: Vec<String>,
     active: String,
     cursors: HashMap<String, usize>,
@@ -311,6 +315,7 @@ enum DeletedItem {
 }
 
 pub struct Store {
+    pub views: Views,
     dir: Option<PathBuf>,
     pub sheets: Vec<Sheet>,
     /// Sidebar order. Pages not listed here are appended at the root on load.
@@ -471,6 +476,7 @@ impl Store {
         let mut store = Self {
             dir,
             active: 0,
+            views: state.views,
             sidebar: state.sidebar.unwrap_or(true),
             sidebar_width: state
                 .sidebar_width
@@ -564,7 +570,12 @@ impl Store {
     }
 
     pub fn side_entries(&self) -> Vec<SideEntry> {
-        side_entries(&self.tree)
+        if self.views.alphabetical.is_empty() {
+            return side_entries(&self.tree);
+        }
+        let mut tree = self.tree.clone();
+        self.sort_view(&mut tree);
+        side_entries(&tree)
     }
 
     /// Folders a page can move into, in sidebar order.
@@ -674,12 +685,11 @@ impl Store {
     /// A new page at the top of `parent` (`None` is the root). `false` when that
     /// folder is locked and not unlocked.
     pub fn new_sheet_in(&mut self, parent: Option<&str>, text: &str) -> bool {
+        if parent.is_some_and(|id| self.folder_name(id).is_none()) {
+            return false;
+        }
         let id = self.unused_id();
-        let parent = parent.filter(|id| self.folder_name(id).is_some());
         let mut sheet = plain_sheet(id.clone(), text.to_string());
-        let handle = self.fresh_handle(&sheet.heading());
-        self.handles.insert(id.clone(), handle.clone());
-        sheet.handle = handle;
         if sheet.sealed.is_none()
             && let Some(folder) = parent.and_then(|id| self.covering_folder(id))
         {
@@ -696,8 +706,15 @@ impl Store {
             sheet.unlocked = true;
         }
         if insert_node(&mut self.tree, parent, 0, Node::Page { id: id.clone() }).is_err() {
-            self.tree.insert(0, Node::Page { id: id.clone() });
+            return false;
         }
+        let handle = if sheet.locked() {
+            self.fresh_handle(LOCKED_TITLE)
+        } else {
+            self.fresh_handle(&sheet.heading())
+        };
+        self.handles.insert(id.clone(), handle.clone());
+        sheet.handle = handle;
         self.sheets.push(sheet);
         self.align_sheets();
         self.active = self.sheets.iter().position(|s| s.id == id).unwrap_or(0);
@@ -707,7 +724,6 @@ impl Store {
 
     /// A folder at the top of `parent`. `None` when that parent is already nested.
     pub fn create_folder(&mut self, parent: Option<&str>) -> Option<String> {
-        let parent = parent.filter(|id| self.folder_name(id).is_some());
         if !self.can_nest_folder(parent) {
             return None;
         }
@@ -755,6 +771,28 @@ impl Store {
     /// Delete a folder. Every page inside it, including in a nested folder, moves
     /// to Recently deleted. Returns the folder's name.
     pub fn delete_folder(&mut self, id: &str) -> Option<String> {
+        self.folder_name(id)?;
+        let ids = self.pages_in_folder(id);
+        self.save().ok()?;
+        if self.pages_in_folder(id) != ids {
+            return None;
+        }
+        if let Some(dir) = &self.dir {
+            let trash = dir.with_file_name("trash");
+            std::fs::create_dir_all(&trash).ok()?;
+            let mut moved = Vec::new();
+            for page in &ids {
+                let source = dir.join(format!("{page}.txt"));
+                let target = trash.join(format!("{page}.txt"));
+                if target.exists() || std::fs::rename(&source, &target).is_err() {
+                    for (from, to) in moved {
+                        let _ = std::fs::rename(from, to);
+                    }
+                    return None;
+                }
+                moved.push((target, source));
+            }
+        }
         let active_id = self.sheets.get(self.active).map(|s| s.id.clone());
         let (parent, at, node) = take_node(&mut self.tree, id)?;
         let Node::Folder { name, .. } = &node else {
@@ -762,10 +800,6 @@ impl Store {
             return None;
         };
         let name = name.clone();
-        let ids = page_ids_in(&node);
-        for id in &ids {
-            self.refresh_seal(id);
-        }
         let mut kept = Vec::new();
         let mut removed = Vec::new();
         for sheet in self.sheets.drain(..) {
@@ -776,11 +810,11 @@ impl Store {
             }
         }
         removed.sort_by_key(|sheet| ids.iter().position(|id| id == &sheet.id).unwrap_or(0));
-        for sheet in &removed {
-            // `refresh_seal` already ran while the pages were still in `self.sheets`.
-            self.trash_sheet(sheet);
-        }
         self.sheets = kept;
+        for page in &ids {
+            self.drop_doc_page(page);
+        }
+        self.persist_library();
         self.deleted = Some(Deleted {
             parent,
             at,
@@ -902,8 +936,13 @@ impl Store {
     }
 
     /// Move the open page up or down among the pages and folders beside it.
+    #[cfg(test)]
     pub fn move_active(&mut self, step: isize) {
-        let Some(id) = self.sheets.get(self.active).map(|s| s.id.clone()) else {
+        self.move_sibling(self.active, step);
+    }
+
+    pub fn move_sibling(&mut self, index: usize, step: isize) {
+        let Some(id) = self.sheets.get(index).map(|s| s.id.clone()) else {
             return;
         };
         let Some((parent, at, _)) = locate(&self.tree, &id) else {
@@ -916,11 +955,6 @@ impl Store {
         }
         if swap_siblings(&mut self.tree, parent.as_deref(), at, dest as usize) {
             self.align_sheets();
-            self.active = self
-                .sheets
-                .iter()
-                .position(|s| s.id == id)
-                .unwrap_or(self.active);
             self.state_dirty = true;
         }
     }
@@ -1880,7 +1914,21 @@ impl Store {
             self.active = self.sheets.iter().position(|s| s.id == active).unwrap_or(0);
             return self.save().and(first_error.map_or(Ok(()), Err));
         }
+        if let Err(e) = self.write_state() {
+            first_error.get_or_insert(e);
+        } else {
+            self.state_dirty = false;
+        }
+        self.persist_library();
+        first_error.map_or(Ok(()), Err)
+    }
+
+    fn write_state(&self) -> Result<(), String> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
         let state = State {
+            views: self.views.clone(),
             order: page_ids(&self.tree),
             active: self.sheets[self.active].id.clone(),
             cursors: self
@@ -1895,14 +1943,9 @@ impl Store {
             purged_trash: self.purged_trash.clone(),
             seeded: self.seeded,
         };
-        if let Ok(json) = serde_json::to_vec_pretty(&state)
-            && let Err(e) = write_atomic(&dir.with_file_name("state.json"), &json)
-        {
-            first_error.get_or_insert(format!("state.json: {e}"));
-        }
-        self.state_dirty = false;
-        self.persist_library();
-        first_error.map_or(Ok(()), Err)
+        let json = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
+        write_atomic(&dir.with_file_name("state.json"), &json)
+            .map_err(|e| format!("state.json: {e}"))
     }
 
     /// Same-line conflicts waiting for a choice. Empty until the document exists.
@@ -2578,13 +2621,6 @@ impl Deleted {
 
 fn page_ids(nodes: &[Node]) -> Vec<String> {
     page_ids_in_nodes(nodes)
-}
-
-fn page_ids_in(node: &Node) -> Vec<String> {
-    match node {
-        Node::Page { id } => vec![id.clone()],
-        Node::Folder { children, .. } => page_ids_in_nodes(children),
-    }
 }
 
 fn page_ids_in_nodes(nodes: &[Node]) -> Vec<String> {

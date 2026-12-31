@@ -250,6 +250,7 @@ fn append(job: &mut LayoutJob, text: &str, look: Look) {
         FontFamily::Monospace
     };
     let mut format = TextFormat::simple(FontId::new(look.size, family), look.color);
+    format.line_height = Some(look.size + crate::theme::token::SPACE_2);
     format.italics = look.italic;
     job.append(text, 0.0, format);
 }

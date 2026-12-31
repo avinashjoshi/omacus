@@ -2402,10 +2402,16 @@ impl Session {
     }
 
     pub fn set_place(&mut self, page: &str, folder: Option<&str>) {
+        self.set_places([(page, folder)]);
+    }
+
+    pub fn set_places<'a>(&mut self, moves: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) {
         if let Ok(mut lib) = omacus_doc::Library::load(&self.doc)
             .or_else(|_| Ok::<_, String>(omacus_doc::Library::new()))
         {
-            lib.set_place(page, folder);
+            for (page, folder) in moves {
+                lib.set_place(page, folder);
+            }
             self.doc = lib.save();
         }
         self.dirty = true;

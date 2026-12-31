@@ -27,11 +27,16 @@ use crate::update::{self, Method, State, Updates};
 use omacus_engine::{self as engine, Engine, Kind, LineResult, complete};
 use zeroize::Zeroize;
 
+mod options;
+use options::{Options, Panel};
+
 const FONT_SIZE: f32 = 16.0;
 const GAP: f32 = theme::token::SPACE_6;
+const READING_WIDTH: f32 = 832.0;
 /// Collapsed sidebar: an expand button, + and the logo, not an overlay tab. Its
 /// logo sits where the open sidebar's is, 24 points in.
 const SIDEBAR_RAIL: f32 = 48.0;
+const MIN_NOTE: f32 = 420.0;
 /// The sidebar's top row is as tall as ⋯ above the sheet, and level with it.
 const BAR_ROW: f32 = 28.0;
 /// Sidebar buttons are this square, centered over the rows' ⋯.
@@ -196,18 +201,16 @@ enum SheetAction {
     /// Rename the variable under the caret. F2.
     Rename,
     /// Rendered markdown, with each answer in brackets. Ctrl+P.
-    Preview,
+    Preview(usize),
     /// Edit the page's `@handle` name.
     Handle(usize),
     /// A folder at the root, or inside `Some` folder when that isn't already nested.
     NewFolderAt(Option<String>),
-    /// A page at the top of a folder. `None` is the root.
-    NewIn(Option<String>),
+    Options(Panel, String),
     MoveTo(usize),
     /// Ask before a page joins My pages, or leaves them on this computer.
     SyncSet(usize, bool),
     ToggleFolder(String),
-    RenameFolder(String),
     DeleteFolder(String),
     LockPage(usize),
     LockFolder(String),
@@ -253,22 +256,15 @@ struct DropTarget<'a> {
     expand_id: &'a mut Option<String>,
 }
 
-/// A folder whose name is being typed in a real text field.
-#[derive(Clone)]
-struct FolderRename {
-    id: String,
-    text: String,
-    /// Select the whole name on the next frame, so typing replaces it.
-    select_all: bool,
-}
-
 enum PendingDelete {
     Page(String),
-    Folder(String),
+    Folder { id: String, pages: Vec<String> },
 }
 
 /// A message at the bottom of the window.
 struct Toast {
+    layout: Option<crate::sheets::LayoutUndo>,
+    cross: bool,
     text: String,
     at: Instant,
     /// Offers Undo for a deleted sheet, or for a page moved between sets.
@@ -297,6 +293,8 @@ impl Toast {
         Self {
             text: text.into(),
             at: Instant::now(),
+            layout: None,
+            cross: false,
             undo: false,
             sync_move: false,
             error: false,
@@ -493,13 +491,11 @@ pub struct OmacusApp {
     page_find: crate::page_find::PageFind,
     side_query: String,
     side_scroll: SideScroll,
+    side_drawer: bool,
     side_trash_open: bool,
     /// A page or folder waiting for a delete confirmation. Escape cancels.
     pending_delete: Option<PendingDelete>,
-    /// Page id whose Move-to-folder list is open.
-    move_page: Option<String>,
-    /// Folder rename field. The sheet keeps focus; keystrokes land here.
-    rename_folder: Option<FolderRename>,
+    options: Option<Options>,
     /// Collapsed folder id a drag has been hovering, and since when.
     drag_expand: Option<(String, Instant)>,
     /// Trash id shown read-only. Clicking a deleted sheet opens this; it does not restore.
@@ -521,8 +517,6 @@ pub struct OmacusApp {
     rename: Option<RenameSession>,
     /// Enter was pressed in the rename field this frame.
     rename_commit: bool,
-    /// Enter was pressed in the folder-name field this frame.
-    rename_folder_commit: bool,
     /// Open a rename on this char index once the editor has been shown.
     rename_at: Option<usize>,
     /// Char index the context menu was opened on.
@@ -551,6 +545,7 @@ pub struct OmacusApp {
     /// Sheets whose saved cursor has been put back this session.
     restored: HashSet<String>,
     reveal_while_calculating: Option<egui::Id>,
+    visible_caret: Option<(egui::Id, Vec2)>,
     pending_navigation: Vec<egui::Event>,
     focus_editor: bool,
     title: String,
@@ -705,7 +700,6 @@ impl OmacusApp {
             hover: HoverCache::default(),
             rename: None,
             rename_commit: false,
-            rename_folder_commit: false,
             rename_at: None,
             rename_menu_at: None,
             ref_prompt: None,
@@ -720,6 +714,7 @@ impl OmacusApp {
             pending_cursor: None,
             restored: HashSet::new(),
             reveal_while_calculating: None,
+            visible_caret: None,
             pending_navigation: Vec::new(),
             focus_editor: true,
             title: String::new(),
@@ -764,10 +759,10 @@ impl OmacusApp {
             page_find: crate::page_find::PageFind::default(),
             side_query: String::new(),
             side_scroll: SideScroll::default(),
+            side_drawer: false,
             side_trash_open: false,
             pending_delete: None,
-            move_page: None,
-            rename_folder: None,
+            options: None,
             drag_expand: None,
             preview: None,
             trash_purge: None,
@@ -1104,33 +1099,16 @@ rental = rent + 50
                 return;
             }
             SheetAction::NewFolderAt(parent) => {
-                if let Some(id) = self.store.create_folder(parent.as_deref()) {
-                    let text = self
-                        .store
-                        .folder_name(&id)
-                        .unwrap_or_else(|| "New folder".into());
-                    self.rename_folder = Some(FolderRename {
-                        id,
-                        text,
-                        select_all: true,
-                    });
-                    self.switcher = None;
-                    self.popup = None;
-                    self.focus_editor = false;
-                    self.touched();
-                }
+                self.open_options(Panel::NewFolder, parent.unwrap_or_default());
                 return;
             }
-            SheetAction::NewIn(parent) => {
-                if !self.try_new_page(Some(parent)) {
-                    return;
-                }
+            SheetAction::Options(panel, id) => {
+                self.open_options(panel, id);
+                return;
             }
             SheetAction::MoveTo(i) => {
-                if let Some(id) = self.store.sheets.get(i).map(|s| s.id.clone()) {
-                    self.move_page = Some(id);
-                    self.switcher = None;
-                    self.popup = None;
+                if let Some(sheet) = self.store.sheets.get(i) {
+                    self.open_options(Panel::Move, sheet.id.clone());
                 }
                 return;
             }
@@ -1147,27 +1125,29 @@ rental = rent + 50
                 self.touched();
                 return;
             }
-            SheetAction::RenameFolder(id) => {
-                let text = self.store.folder_name(&id).unwrap_or_default();
-                self.rename_folder = Some(FolderRename {
-                    id,
-                    text,
-                    select_all: true,
-                });
-                self.switcher = None;
-                self.popup = None;
-                self.focus_editor = false;
-                return;
-            }
             SheetAction::DeleteFolder(id) => {
-                self.pending_delete = Some(PendingDelete::Folder(id));
+                if let Err(error) = self.check_folder_delete(&id) {
+                    self.toast = Some(Toast::error(error));
+                    return;
+                }
+                self.pending_delete = Some(PendingDelete::Folder {
+                    pages: self.store.pages_in_folder(&id),
+                    id,
+                });
                 self.switcher = None;
                 self.popup = None;
                 return;
             }
             SheetAction::Move(i, step) => {
-                self.store.select(i);
-                self.store.move_active(step);
+                if self.sorted_parent(&self.store.sheets[i].id) {
+                    self.toast = Some(Toast::info(
+                        "Choose Manual in Folder settings to reorder pages.",
+                    ));
+                    return;
+                }
+                self.store.move_sibling(i, step);
+                self.touched();
+                return;
             }
             SheetAction::Copy(i) => {
                 if self.refuse_locked(i) {
@@ -1202,6 +1182,9 @@ rental = rent + 50
                 return;
             }
             SheetAction::Handle(i) => {
+                if self.refuse_locked(i) {
+                    return;
+                }
                 if let Some(sheet) = self.store.sheets.get(i) {
                     self.handle_edit = Some(HandleEdit {
                         id: sheet.id.clone(),
@@ -1229,13 +1212,14 @@ rental = rent + 50
                 self.popup = None;
                 return;
             }
-            SheetAction::Preview => {
-                if self
-                    .store
-                    .concealed(&self.store.sheets[self.store.active].id)
-                {
+            SheetAction::Preview(i) => {
+                if self.store.concealed(&self.store.sheets[i].id) {
                     self.toast = Some(Toast::info("Unlock this page to preview or print it."));
                     return;
+                }
+                if self.store.active != i {
+                    self.apply(SheetAction::Select(i));
+                    self.page_preview = false;
                 }
                 self.page_preview = !self.page_preview;
                 self.popup = None;
@@ -1338,6 +1322,8 @@ rental = rent + 50
 
     fn lock_everything(&mut self) {
         self.store.lock_now();
+        self.options = None;
+        self.handle_edit = None;
         self.gate_password.clear();
         self.gate_error.clear();
         self.page_preview = false;
@@ -1362,6 +1348,29 @@ rental = rent + 50
 
     /// Move a page or folder. A closed locked folder refuses plaintext dropped into it.
     fn place_page(&mut self, id: &str, spot: Place) {
+        let parent = match &spot {
+            Place::Before(sibling) | Place::After(sibling) => self.store.folder_of(sibling),
+            Place::Into(folder) => Some(folder.clone()),
+            Place::RootEnd => None,
+        };
+        if let Err(error) = self.store.check_destination(id, parent.as_deref()) {
+            self.toast = Some(Toast::error(error));
+            return;
+        }
+        if self.sync.grouped()
+            && self.store.idx(id).is_some()
+            && parent.is_some()
+            && !self.sync.in_set(id)
+        {
+            self.toast = Some(Toast::info("Move this page to the synced vault first."));
+            return;
+        }
+        if self.sorted_parent(id) && self.store.folder_of(id) == parent {
+            self.toast = Some(Toast::info(
+                "Choose Manual in Folder settings to reorder pages.",
+            ));
+            return;
+        }
         let folder = match &spot {
             Place::Into(folder) => Some(Some(folder.clone())),
             Place::RootEnd => Some(None),
@@ -1540,7 +1549,11 @@ rental = rent + 50
 
     /// Keys are consumed here, before the editor sees them.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.reset_asked || self.backup_to_restore.is_some() {
+        if self.options.is_some()
+            || (egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)))
+            || self.reset_asked
+            || self.backup_to_restore.is_some()
+        {
             return;
         }
         // The password dialog wants the keystrokes, including Esc to close.
@@ -1582,6 +1595,7 @@ rental = rent + 50
                     ctx.memory_mut(|m| m.request_focus(help::shortcut_search_id()));
                 }
                 Shortcut::FindPage => {
+                    self.side_drawer = false;
                     self.page_find.open = true;
                     self.page_find.focus = true;
                     self.page_find.reveal = true;
@@ -1620,9 +1634,19 @@ rental = rent + 50
             }
         }
         if toggle_answers {
-            self.settings.hide_answers = !self.settings.hide_answers;
-            self.persist_settings();
-            self.toast = Some(Toast::info(if self.settings.hide_answers {
+            let id = &self.store.sheets[self.store.active].id;
+            if let Some(inline) = self.store.views.inline.get(id) {
+                let mut views = self.store.views.clone();
+                views.inline.insert(id.clone(), !inline);
+                if let Err(error) = self.store.save_views(views) {
+                    self.toast = Some(Toast::error(error));
+                    return;
+                }
+            } else {
+                self.settings.hide_answers = !self.settings.hide_answers;
+                self.persist_settings();
+            }
+            self.toast = Some(Toast::info(if self.inline_answers() {
                 "Answers sit after each line"
             } else {
                 "Answers are in the column"
@@ -1696,26 +1720,6 @@ rental = rent + 50
                 None => return,
             }
         }
-        if self.move_page.is_some() {
-            if dismiss {
-                self.move_page = None;
-                self.focus_editor = true;
-            }
-            return;
-        }
-        if self.rename_folder.is_some() {
-            // Leave text, paste, arrows, and selection keys for the text field.
-            // Enter and Escape are the only keys this dialog handles itself.
-            let key = ctx.input_mut(|i| take_name_field_key(&mut i.events));
-            if dismiss || key == Some(NameFieldKey::Cancel) {
-                self.rename_folder = None;
-                self.rename_folder_commit = false;
-                self.focus_editor = true;
-            } else if key == Some(NameFieldKey::Confirm) {
-                self.rename_folder_commit = true;
-            }
-            return;
-        }
         if self.trash_purge.is_some() {
             if dismiss {
                 self.trash_purge = None;
@@ -1734,7 +1738,8 @@ rental = rent + 50
             return;
         }
         if self.pending_delete.is_some() {
-            let confirm = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            let confirm = matches!(self.pending_delete, Some(PendingDelete::Page(_)))
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
             if dismiss {
                 self.pending_delete = None;
                 self.focus_editor = true;
@@ -1773,6 +1778,10 @@ rental = rent + 50
                     self.dismiss_sync_window();
                 }
             }
+            return;
+        }
+        if self.side_drawer && dismiss {
+            self.toggle_sidebar(ctx);
             return;
         }
         if self.page_preview && dismiss {
@@ -1892,20 +1901,23 @@ rental = rent + 50
             self.apply_shortcut(a);
         }
         if sidebar {
-            self.store.toggle_sidebar();
-            self.touched();
+            self.toggle_sidebar(ctx);
         }
         if copy_last
             && let Some((idx, display)) = answer_to_copy(&self.results, self.results_exact, None)
         {
             ctx.copy_text(display.to_string());
             self.copied = Some((idx, Instant::now()));
-            self.toast = Some(Toast::info(format!("Copied {display}")));
+            self.toast = Some(Toast::info("Answer copied"));
+            ctx.request_repaint_after(COPIED_FOR);
         }
     }
 
     fn apply_shortcut(&mut self, action: SheetAction) {
         let navigate = matches!(action, SheetAction::Select(_) | SheetAction::New);
+        if navigate {
+            self.side_drawer = false;
+        }
         self.apply(action);
         if !navigate || !self.focus_editor || self.switcher.is_some() || self.naming() {
             return;
@@ -1963,9 +1975,21 @@ rental = rent + 50
                 self.toast = Some(Toast::undo(format!("Deleted \u{201c}{title}\u{201d}")));
                 self.sheet_switched();
             }
-            Some(PendingDelete::Folder(id)) => {
-                let pages = self.store.pages_in_folder(&id);
+            Some(PendingDelete::Folder { id, pages }) => {
+                if let Err(error) = self.check_folder_delete(&id) {
+                    self.toast = Some(Toast::error(error));
+                    return;
+                }
+                if self.store.pages_in_folder(&id) != pages {
+                    self.toast = Some(Toast::error(
+                        "The folder changed. Nothing was deleted.".into(),
+                    ));
+                    self.focus_editor = true;
+                    return;
+                }
                 let Some(name) = self.store.delete_folder(&id) else {
+                    self.toast = Some(Toast::error("Couldn’t move the folder’s pages to Recently deleted. Check your storage and try again.".into()));
+                    self.focus_editor = true;
                     return;
                 };
                 for page in pages {
@@ -2979,11 +3003,21 @@ rental = rent + 50
                             } else {
                                 theme.foreground
                             };
-                            ui.label(
+                            let label = egui::Label::new(
                                 egui::RichText::new(text.as_str())
                                     .size(13.0)
                                     .color(color.gamma_multiply(fade)),
                             );
+                            if undo {
+                                ui.scope(|ui| {
+                                    ui.set_max_width(
+                                        ctx.content_rect().width() - theme::token::HIT * 4.0,
+                                    );
+                                    ui.add(label.truncate()).on_hover_text(&text);
+                                });
+                            } else {
+                                ui.add(label);
+                            }
                             if undo {
                                 let button = egui::Button::new(
                                     egui::RichText::new("Undo")
@@ -3013,13 +3047,15 @@ rental = rent + 50
             self.toast = Some(Toast::error(e));
         }
         if undone {
-            self.toast = None;
-            if sync_move {
+            let toast = self.toast.take().unwrap();
+            if let Some(undo) = toast.layout {
+                self.undo_layout(&undo);
+            } else if sync_move {
                 if let Some((id, inside)) = self.sync_undo.take() {
                     self.sync.set_in_set(&id, inside);
                     self.sync.ask(sync::Work::SyncNow);
                 }
-            } else if self.cross_undo.is_some() {
+            } else if toast.cross {
                 self.restore_cross_undo();
             } else {
                 let before: HashSet<_> = self
@@ -3248,40 +3284,72 @@ rental = rent + 50
         });
     }
 
-    fn sync_bar_on(&self) -> bool {
-        self.sync.screen != sync::Screen::Closed
-            || self.sync.grouped()
-            || self.sync.chip(Instant::now()).label().is_some()
+    fn sheet_identity(&self, ui: &egui::Ui, mut space: Rect) {
+        use theme::token::*;
+        let page = &self.store.sheets[self.store.active];
+        let name = page.heading();
+        let font = FontId::proportional(TYPE_LABEL);
+        if space.width() >= 12.0 * HIT
+            && let Some(folder) = self
+                .store
+                .folder_of(&page.id)
+                .and_then(|id| self.store.folder_name(&id))
+        {
+            let parent = ui.fonts_mut(|fonts| {
+                fonts.layout_job(sidebar_label_job(
+                    &folder,
+                    font.clone(),
+                    self.theme.dim,
+                    space.width() / 3.0,
+                ))
+            });
+            let x = space.left() + parent.size().x + SPACE_3;
+            ui.painter().galley(
+                pos2(space.left(), space.center().y - parent.size().y / 2.0),
+                parent,
+                self.theme.dim,
+            );
+            ui.painter().text(
+                pos2(x, space.center().y),
+                Align2::CENTER_CENTER,
+                "/",
+                font.clone(),
+                self.theme.dim,
+            );
+            space.set_left(x + SPACE_3);
+        }
+        let title = ui.fonts_mut(|fonts| {
+            fonts.layout_job(sidebar_label_job(
+                &name,
+                font,
+                self.theme.foreground,
+                space.width(),
+            ))
+        });
+        if title.elided {
+            ui.interact(space, ui.scope_id().with("page-name"), Sense::hover())
+                .on_hover_text(name);
+        }
+        ui.painter().galley(
+            pos2(space.left(), space.center().y - title.size().y / 2.0),
+            title,
+            self.theme.foreground,
+        );
     }
 
-    fn sync_title(&mut self, ui: &mut egui::Ui) {
+    fn sync_status(&mut self, ui: &egui::Ui, row: Rect) {
         let theme = &self.theme;
-        let heading = self
-            .store
-            .sheets
-            .get(self.store.active)
-            .map(|sheet| sheet.heading())
-            .unwrap_or_default();
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
-        ui.painter().text(
-            pos2(row.left() + 8.0, row.center().y),
-            Align2::LEFT_CENTER,
-            heading,
-            FontId::proportional(theme::token::TYPE_LABEL),
-            theme.foreground,
-        );
         let chip = self.sync.chip(Instant::now());
-        let mut open_sync = false;
         if let Some(label) = chip.label() {
             let ink = if chip == sync::Chip::NotSaved {
                 theme.danger()
             } else {
                 theme.foreground
             };
-            let dot = if chip == sync::Chip::NotSaved {
-                theme.danger()
-            } else {
-                theme.defined
+            let dot = match chip {
+                sync::Chip::NotSaved => theme.danger(),
+                sync::Chip::Offline | sync::Chip::Paused => theme.dim,
+                _ => theme.defined,
             };
             let galley = ui.painter().layout_no_wrap(
                 label.to_string(),
@@ -3290,8 +3358,8 @@ rental = rent + 50
             );
             let width = galley.size().x + 28.0;
             let chip = Rect::from_min_size(
-                pos2(row.right() - width - 8.0, row.center().y - 14.0),
-                vec2(width, 28.0),
+                pos2(row.right() - width, row.top()),
+                vec2(width, row.height()),
             );
             ui.painter().rect_filled(
                 chip,
@@ -3326,18 +3394,8 @@ rental = rent + 50
                 } else {
                     self.sync.open_from_status(now);
                 }
-                open_sync = true;
+                self.open_sync_tab();
             }
-        }
-        ui.painter().line_segment(
-            [
-                pos2(row.left(), row.bottom()),
-                pos2(row.right(), row.bottom()),
-            ],
-            egui::Stroke::new(1.0, theme.border()),
-        );
-        if open_sync {
-            self.open_sync_tab();
         }
     }
 
@@ -3494,15 +3552,12 @@ rental = rent + 50
         }
     }
 
-    /// ⋯ above the sheet, lined up with the answers: the actions for this sheet (share,
-    /// copy, move, delete) without a right-click.
     fn sheet_bar(&mut self, ui: &mut egui::Ui) {
+        use theme::token::*;
         let theme = self.theme.clone();
         let i = self.store.active;
         let mut action = None;
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-        // Framed, like the web app's: the one control above the sheet. Its right edge
-        // lines up with the answers, which leave room for the scrollbar.
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_ROW), Sense::hover());
         let dots_rect = Rect::from_center_size(
             pos2(row.right() - SCROLLBAR_ROOM - 15.0, row.center().y),
             vec2(30.0, 30.0),
@@ -3525,16 +3580,18 @@ rental = rent + 50
         for dx in [-6.0, 0.0, 6.0] {
             painter.circle_filled(dots_rect.center() + vec2(dx, 0.0), 2.0, color);
         }
-        let (first, last) = self.store.at_sibling_edge(i);
-        let page_menu = self.page_menu(i);
-        let in_set = self
-            .store
-            .sheets
-            .get(i)
-            .and_then(|sheet| self.sync.grouped().then(|| self.sync.in_set(&sheet.id)));
-        menu.show(|ui| sheet_menu(ui, i, !first, !last, page_menu, in_set, &mut action));
+        menu.show(|ui| self.page_options(ui, i, false, &mut action));
         dots.on_hover_text("Share, copy and more");
-        ui.add_space(2.0);
+        let mut space = row;
+        space.set_right(dots_rect.left() - SPACE_2);
+        self.sync_status(ui, space);
+        space.set_right(space.right() - HIT * 4.0 - SPACE_2);
+        ui.painter().hline(
+            row.expand(SPACE_5).x_range(),
+            row.bottom() + SPACE_2,
+            egui::Stroke::new(1.0, theme.border()),
+        );
+        ui.add_space(SPACE_4);
 
         if let Some(a) = action {
             self.apply(a);
@@ -3542,9 +3599,10 @@ rental = rent + 50
                 self.focus_editor = !self.page_find.focus;
             }
         }
+        if !self.page_find.open || space.width() < HIT * 13.0 {
+            self.sheet_identity(ui, space);
+        }
         if self.page_find.open {
-            let mut space = row;
-            space.set_right(dots_rect.left() - theme::token::SPACE_2);
             let sheet = &self.store.sheets[self.store.active];
             show_page_find(
                 ui,
@@ -3593,6 +3651,37 @@ rental = rent + 50
         }
     }
 
+    fn narrow(&self, ctx: &egui::Context) -> bool {
+        ctx.content_rect().width() < self.store.sidebar_width + MIN_NOTE
+    }
+
+    fn toggle_sidebar(&mut self, ctx: &egui::Context) {
+        if self.narrow(ctx) {
+            self.side_drawer = !self.side_drawer;
+            if self.side_drawer {
+                self.popup = None;
+                self.focus_editor = false;
+                if let Some(id) = self.editor_id {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
+                return;
+            }
+        } else {
+            self.store.toggle_sidebar();
+            self.touched();
+        }
+        self.focus_editor = !self.page_find.open;
+        if self.focus_editor
+            && let Some(id) = self.editor_id
+        {
+            ctx.memory_mut(|memory| {
+                if !memory.has_focus(id) {
+                    memory.request_focus(id);
+                }
+            });
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
         let mut action = None;
@@ -3619,8 +3708,7 @@ rental = rent + 50
             .on_hover_text("Collapse sidebar (Ctrl+B)")
             .clicked()
         {
-            self.store.toggle_sidebar();
-            self.touched();
+            self.toggle_sidebar(ui.ctx());
         }
         let picker_rect =
             Rect::from_min_max(row.min, pos2(icon_slot(row, 0).left() - 4.0, row.bottom()));
@@ -3633,7 +3721,7 @@ rental = rent + 50
         let galley = ui.ctx().fonts_mut(|f| {
             f.layout_job(sidebar_label_job(
                 label,
-                FontId::proportional(theme::token::TYPE_BODY),
+                FontId::proportional(theme::token::TYPE_LABEL),
                 theme.foreground,
                 (picker_rect.width() - 32.0).max(20.0),
             ))
@@ -3693,7 +3781,7 @@ rental = rent + 50
                 self.open_sync_tab();
             }
         });
-        ui.add_space(theme::token::SPACE_2);
+        ui.add_space(theme::token::SPACE_3);
         let (tools_row, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), theme::token::HIT),
             Sense::hover(),
@@ -3726,9 +3814,6 @@ rental = rent + 50
             }
             if (!grouped || self.side_scope != SidePass::Here) && ui.button("New folder").clicked()
             {
-                if grouped {
-                    self.side_scope = SidePass::Vault;
-                }
                 action = Some(SheetAction::NewFolderAt(None));
             }
         });
@@ -3778,7 +3863,7 @@ rental = rent + 50
                 self.side_query.clear();
             }
         }
-        ui.add_space(theme::token::SPACE_2);
+        ui.add_space(theme::token::SPACE_3);
 
         let entries = if self.side_query.trim().is_empty() {
             self.store.side_entries()
@@ -3844,21 +3929,27 @@ rental = rent + 50
                     SideKind::Folder { .. } => continue,
                 };
                 if query.is_empty() || label.to_lowercase().contains(&query) {
-                    rows.push((row_id, entry));
+                    let empty = matches!(&entry.kind, SideKind::Folder { id, collapsed: false, .. } if self.store.contents(id).is_empty());
+                    rows.push((row_id, entry, empty));
                 }
             }
             sections.push((pass, rows));
         }
         let mut area = egui::ScrollArea::vertical();
-        let row_ids = sections
-            .iter()
-            .flat_map(|(_, rows)| rows.iter().map(|(id, _)| *id));
+        let row_ids = sections.iter().flat_map(|(_, rows)| {
+            rows.iter().flat_map(|(id, _, empty)| {
+                [*id, id.with("new"), id.with("bring")]
+                    .into_iter()
+                    .take(if *empty { 3 } else { 1 })
+            })
+        });
         if let Some(offset) = self.side_scroll.take_adjustment(row_ids) {
             area = area.vertical_scroll_offset(offset);
         }
         let mut position = 0;
         let output = area
             .auto_shrink([false, false])
+            .min_scrolled_height(SIDEBAR_ROW)
             .max_height((ui.available_height() - 38.0 - theme::token::HIT - 8.0).max(0.0))
             .show(ui, |ui| {
                 for (pass, rows) in sections {
@@ -3875,7 +3966,7 @@ rental = rent + 50
                         ui.add_space(4.0);
                     }
                     let shown = rows.len();
-                    for (row_id, entry) in rows {
+                    for (row_id, entry, empty) in rows {
                         let top = ui.next_widget_position().y;
                         if top < ui.clip_rect().bottom() && top + SIDEBAR_ROW > ui.clip_rect().top()
                         {
@@ -3885,7 +3976,7 @@ rental = rent + 50
                         let indent = if pass == SidePass::Here {
                             0.0
                         } else {
-                            entry.depth as f32 * 14.0
+                            entry.depth as f32 * theme::token::SPACE_4
                         };
                         match &entry.kind {
                             SideKind::Folder {
@@ -3905,7 +3996,7 @@ rental = rent + 50
                                         chevron: Some(*collapsed),
                                         drag: true,
                                         lock: self.store.folder_lock(folder_id),
-                                        bright: false,
+                                        bright: true,
                                     },
                                 );
                                 resp.dnd_set_drag_payload(DragPayload {
@@ -3919,34 +4010,12 @@ rental = rent + 50
                                 );
                                 let menu = egui::Popup::menu(&dots);
                                 let open = menu.is_open();
-                                if resp.hovered() || dots.hovered() || open {
-                                    dots_button(ui, &dots, &theme, open);
-                                }
-                                let can_nest = self.store.can_nest_folder(Some(folder_id));
-                                let flock = self.store.folder_lock(folder_id);
-                                let any_open = self.store.any_unlocked();
-                                let folder_id = folder_id.clone();
-                                menu.show(|ui| {
-                                    folder_menu(
-                                        ui,
-                                        &folder_id,
-                                        can_nest,
-                                        flock,
-                                        any_open,
-                                        &mut action,
-                                    );
-                                });
+                                self.mark_target(ui, &resp, &dots, folder_id, open);
+                                menu.show(|ui| self.folder_options(ui, folder_id, &mut action));
                                 let pick = resp.clicked() && !dots.clicked();
-                                dots.on_hover_text("Rename, or delete the folder");
+                                dots.on_hover_text("Folder options");
                                 resp.context_menu(|ui| {
-                                    folder_menu(
-                                        ui,
-                                        &folder_id,
-                                        can_nest,
-                                        flock,
-                                        any_open,
-                                        &mut action,
-                                    );
+                                    self.folder_options(ui, folder_id, &mut action)
                                 });
                                 if pick {
                                     action = Some(SheetAction::ToggleFolder(folder_id.clone()));
@@ -3954,7 +4023,7 @@ rental = rent + 50
                                 self.note_drop(
                                     ui,
                                     &resp,
-                                    &folder_id,
+                                    folder_id,
                                     DropTarget {
                                         folder: true,
                                         collapsed: *collapsed,
@@ -3962,6 +4031,30 @@ rental = rent + 50
                                         expand_id: &mut expand_id,
                                     },
                                 );
+                                if empty {
+                                    ui.indent(row_id, |ui| {
+                                        for (panel, text) in [
+                                            (Panel::NewPage, "New page…"),
+                                            (Panel::Bring, "Move a page here…"),
+                                        ] {
+                                            let button = egui::Button::new(
+                                                egui::RichText::new(text)
+                                                    .color(theme.accent)
+                                                    .size(theme::token::TYPE_BODY),
+                                            )
+                                            .min_size(vec2(ui.available_width(), SIDEBAR_ROW))
+                                            .frame(false)
+                                            .truncate();
+                                            if ui.add(button).clicked() {
+                                                action = Some(SheetAction::Options(
+                                                    panel,
+                                                    folder_id.clone(),
+                                                ));
+                                            }
+                                            position += 1;
+                                        }
+                                    });
+                                }
                             }
                             SideKind::Page { id } => {
                                 let Some(&i) = indexes.get(id) else {
@@ -3970,9 +4063,6 @@ rental = rent + 50
                                 let heading =
                                     headings.get(id).map(String::as_str).unwrap_or("Untitled");
                                 let active = i == self.store.active && viewing.is_none();
-                                let (first, last) = self.store.at_sibling_edge(i);
-                                let page_menu = self.page_menu(i);
-                                let in_set = grouped.then_some(pass == SidePass::Vault);
                                 let resp = sidebar_row(
                                     ui,
                                     &theme,
@@ -3999,28 +4089,14 @@ rental = rent + 50
                                 );
                                 let menu = egui::Popup::menu(&dots);
                                 let open = menu.is_open();
-                                if active || resp.hovered() || dots.hovered() || open {
-                                    dots_button(ui, &dots, &theme, open);
-                                }
-                                menu.show(|ui| {
-                                    sheet_menu(ui, i, !first, !last, page_menu, in_set, &mut action)
-                                });
+                                self.mark_target(ui, &resp, &dots, id, open);
+                                menu.show(|ui| self.page_options(ui, i, true, &mut action));
                                 let pick = resp.clicked() && !dots.clicked();
-                                dots.on_hover_text("Share, copy and more");
+                                dots.on_hover_text("Page options");
                                 if pick {
                                     action = Some(SheetAction::Select(i));
                                 }
-                                resp.context_menu(|ui| {
-                                    sheet_menu(
-                                        ui,
-                                        i,
-                                        !first,
-                                        !last,
-                                        page_menu,
-                                        in_set,
-                                        &mut action,
-                                    );
-                                });
+                                resp.context_menu(|ui| self.page_options(ui, i, true, &mut action));
                                 self.note_drop(
                                     ui,
                                     &resp,
@@ -4228,7 +4304,12 @@ rental = rent + 50
             }
         }
 
-        ui.add_space(4.0);
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            ui.next_widget_position().y,
+            egui::Stroke::new(1.0, theme.border()),
+        );
+        ui.add_space(theme::token::SPACE_1);
         let count = self
             .trash
             .iter()
@@ -4272,9 +4353,13 @@ rental = rent + 50
         self.sidebar_footer(ui, &theme);
 
         if let Some(a) = action {
+            if matches!(a, SheetAction::Select(_) | SheetAction::New) {
+                self.side_drawer = false;
+            }
             self.apply(a);
         }
         if let Some(id) = preview {
+            self.side_drawer = false;
             self.open_preview(id);
         }
         if let Some(id) = restore {
@@ -4390,7 +4475,7 @@ rental = rent + 50
                 &self.theme,
                 FontId::monospace(FONT_SIZE),
             );
-            job.wrap.max_width = editor_width(ui);
+            job.wrap.max_width = editor_width(ui, self.inline_answers());
             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let row = galley.pos_from_cursor(CCursor::new(page.cursor));
             let bottom = (row.bottom() + ui.spacing().item_spacing.y).min(galley.size().y);
@@ -4403,18 +4488,26 @@ rental = rent + 50
     fn sheet(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
         let font = FontId::monospace(FONT_SIZE);
-        // Each line's answer width, swatch included, for placing it after the text.
+        let inline = self.inline_answers();
+        let editor_width = editor_width(ui, inline);
         let idle = self.edited_at.elapsed();
         let cursor_line = self.cursor_line;
-        let (row_height, answers) = ui.ctx().fonts_mut(|f| {
-            let answers: Vec<Option<f32>> = self
+        if let Some(remaining) = HINT_IDLE.checked_sub(idle)
+            && cursor_line
+                .and_then(|line| self.results.get(line))
+                .is_some_and(|r| r.hint)
+        {
+            ui.ctx().request_repaint_after(remaining);
+        }
+        let (min_rows, answers) = ui.ctx().fonts_mut(|f| {
+            let answers: Vec<_> = self
                 .results
                 .iter()
                 .enumerate()
                 .map(|(line, r)| {
                     if r.hint && !r.stale && r.note.is_some() {
                         let editing = cursor_line == Some(line);
-                        return name_hint_visible(editing, idle).then_some(16.0);
+                        return name_hint_visible(editing, idle).then_some(Answer::Hint);
                     }
                     let text = match (&r.kind, r.note.as_deref()) {
                         (Kind::Value, _) if !r.display.is_empty() => r.display.clone(),
@@ -4426,21 +4519,24 @@ rental = rent + 50
                     } else {
                         0.0
                     };
-                    Some(
-                        f.layout_no_wrap(text, font.clone(), Color32::WHITE)
-                            .size()
-                            .x
-                            + swatch,
-                    )
+                    let mut job = egui::text::LayoutJob::simple(
+                        text,
+                        font.clone(),
+                        Color32::PLACEHOLDER,
+                        editor_width - swatch,
+                    );
+                    job.wrap.break_anywhere = job.text.starts_with('-');
+                    let galley = f.layout_job(job);
+                    Some(Answer::Text { galley, swatch })
                 })
                 .collect();
-            (f.row_height(&font), answers)
+            let rows = (ui.available_height() / f.row_height(&font))
+                .floor()
+                .max(1.0);
+            (rows as usize, answers)
         });
 
-        // Lines use the full width. An answer sits at the end of its line's last row,
-        // or, when that row leaves no room, on a row of its own just below.
-        let editor_width = editor_width(ui);
-        let min_rows = (ui.available_height() / row_height).floor().max(1.0) as usize;
+        let row_height = font.size + theme::token::SPACE_2;
 
         let page = self.store.current();
         let editor_id = sheet_editor_id(&page.id);
@@ -4462,7 +4558,7 @@ rental = rent + 50
         }
 
         // One editor per sheet, so each keeps its own cursor and undo history.
-        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _: f32| {
             let mut job = self
                 .highlighted
                 .as_deref()
@@ -4471,12 +4567,15 @@ rental = rent + 50
                 .unwrap_or_else(|| {
                     highlight::layout(buf.as_str(), &self.vars, &theme, font.clone())
                 });
-            job.wrap.max_width = wrap_width;
+            job.wrap.max_width = editor_width;
             let galley = ui.fonts_mut(|f| f.layout_job(job));
             self.highlighted = Some(Arc::clone(&galley.job));
-            make_room_for_answers(galley, &answers, wrap_width, row_height)
+            make_room_for_answers(galley, &answers, editor_width, row_height)
         };
         let before_edit = self.store.sheets[self.store.active].text.clone();
+        let held_selection = TextEdit::load_state(ui.ctx(), editor_id)
+            .and_then(|state| state.cursor.char_range())
+            .filter(|range| !range.is_empty());
         let highlights = self
             .page_find
             .open
@@ -4485,12 +4584,20 @@ rental = rent + 50
             .id(editor_id)
             .font(font.clone())
             .frame(Frame::NONE)
-            .desired_width(editor_width)
+            .desired_width(ui.available_width() - SCROLLBAR_ROOM)
             .desired_rows(min_rows)
             .event_filter(sheet_event_filter(self.switcher.is_some()))
             .layouter(&mut layouter)
             .show(ui);
         let response = &output.response.response;
+        if let Some(range) = held_selection
+            && !response.has_focus()
+            && !response.changed()
+        {
+            let mut state = output.state.clone();
+            state.cursor.set_char_range(Some(range));
+            state.store(ui.ctx(), editor_id);
+        }
 
         self.editor_id = Some(response.id);
         if self.demo_rename {
@@ -4509,7 +4616,11 @@ rental = rent + 50
                 self.toast = Some(Toast::info("Put the cursor on a variable name."));
             }
         }
-        let follow = self.reveal_while_calculating.take() == Some(response.id)
+        let viewport = vec2(editor_width, ui.clip_rect().height());
+        let resized = self
+            .visible_caret
+            .is_some_and(|(id, size)| id == response.id && size != viewport);
+        let follow = (self.reveal_while_calculating.take() == Some(response.id) || resized)
             && self.pending_cursor.is_none()
             && !ui.input(|i| {
                 i.pointer.any_pressed()
@@ -4589,7 +4700,7 @@ rental = rent + 50
                     jump.then_some(egui::Align::Center),
                 ));
             }
-        } else if follow && let Some(range) = output.cursor_range {
+        } else if follow && let Some(range) = output.state.cursor.char_range() {
             reveal.get_or_insert((range.primary, None));
         }
         if let Some((cursor, align)) = reveal {
@@ -4607,10 +4718,20 @@ rental = rent + 50
         }
 
         let changed = response.changed();
+        self.visible_caret = output.state.cursor.char_range().and_then(|range| {
+            let rect = output
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(output.galley_pos.to_vec2());
+            ui.clip_rect()
+                .intersects(rect)
+                .then_some((response.id, viewport))
+        });
         if changed {
             self.store.current().mark_dirty();
             self.edited_at = Instant::now();
             self.evaluate_edit();
+            self.reveal_while_calculating = Some(response.id);
             self.touched();
             let after_edit = self.store.current().text.clone();
             self.note_definition_edit(&before_edit, &after_edit);
@@ -4700,14 +4821,14 @@ rental = rent + 50
         if self.store.current().text.trim().is_empty() {
             let mut job = egui::text::LayoutJob::default();
             job.append(
-                empty_sheet_hint(self.store.sidebar),
+                empty_sheet_hint(self.store.sidebar && !self.narrow(ui.ctx())),
                 0.0,
                 egui::TextFormat::simple(
                     FontId::proportional(theme::token::TYPE_LABEL),
                     theme.text_secondary(),
                 ),
             );
-            job.wrap.max_width = (response.rect.width() - 8.0).max(40.0);
+            job.wrap.max_width = editor_width - theme::token::SPACE_2;
             let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
             ui.painter().galley(
                 response.rect.left_top() + vec2(2.0, 2.0),
@@ -4718,8 +4839,6 @@ rental = rent + 50
 
         // Paint each answer at the end of its line, or on the row made for it below.
         // The column keeps them on the right; hiding it sits each one after the text.
-        let column_right = ui.max_rect().right() - SCROLLBAR_ROOM;
-        let inline = self.settings.hide_answers;
         let origin = output.galley_pos;
         let mut line = 0;
         let rows = &output.galley.rows;
@@ -4728,28 +4847,38 @@ rental = rent + 50
             if !last_of_line {
                 continue;
             }
-            if let Some(Some(width)) = answers.get(line) {
-                let dropped = answer_drops(row.rect().max.x, *width, editor_width);
-                // A heading is taller than a normal row, so the answer sits on the
-                // row itself (or in the gap just below it) rather than a fixed step.
-                let content_h = row.rect().height().max(row_height);
-                let (y, h) = if dropped {
-                    (origin.y + row.pos.y + content_h, row_height)
-                } else {
-                    (origin.y + row.pos.y, content_h)
-                };
-                let anchor = if inline {
-                    let left = if dropped {
-                        origin.x
-                    } else {
-                        origin.x + row.rect().max.x + GAP
-                    };
-                    AnswerAnchor::Left(left)
-                } else {
-                    AnswerAnchor::Right(column_right)
-                };
-                if y + h >= ui.clip_rect().top() && y <= ui.clip_rect().bottom() {
-                    self.paint_result(ui, line, anchor, y, h, &font);
+            if let Some(Some(answer)) = answers.get(line) {
+                let source = row.rect();
+                let rect = answer
+                    .rect(source, editor_width, inline, row_height)
+                    .translate(origin.to_vec2());
+                if follow
+                    && self.cursor_line == Some(line)
+                    && response.has_focus()
+                    && !self.page_find.open
+                    && rect.top() >= origin.y + source.bottom()
+                {
+                    let pair = rect.union(source.translate(origin.to_vec2()));
+                    if pair.height() + theme::token::SPACE_2 < viewport.y {
+                        ui.scroll_to_rect(pair, None);
+                    }
+                }
+                if ui.is_rect_visible(rect) {
+                    let start = origin.x + source.right() + theme::token::SPACE_2;
+                    let end = rect.left() - theme::token::SPACE_2;
+                    if !inline
+                        && self.cursor_line == Some(line)
+                        && response.has_focus()
+                        && rect.top() < origin.y + source.bottom()
+                        && end - start >= GAP
+                    {
+                        ui.painter().hline(
+                            start..=end,
+                            rect.bottom() - theme::token::SPACE_1,
+                            egui::Stroke::new(1.0, theme.border()),
+                        );
+                    }
+                    self.paint_result(ui, line, answer, rect, &font);
                 }
             }
             line += 1;
@@ -4763,87 +4892,52 @@ rental = rent + 50
         &mut self,
         ui: &egui::Ui,
         line: usize,
-        anchor: AnswerAnchor,
-        y: f32,
-        h: f32,
+        answer: &Answer,
+        bounds: Rect,
         font: &FontId,
     ) {
         let Some(result) = self.results.get(line) else {
             return;
         };
         let theme = &self.theme;
-        // No answer, but a reason ("Can't divide by zero"): shown quietly, not copyable.
-        if let (Kind::Error, Some(note), false) =
-            (&result.kind, result.note.as_deref(), result.stale)
-        {
-            if result.hint {
-                let editing = self.cursor_line == Some(line);
-                if !name_hint_visible(editing, self.edited_at.elapsed()) {
-                    if let Some(left) = HINT_IDLE.checked_sub(self.edited_at.elapsed()) {
-                        ui.ctx().request_repaint_after(left);
-                    }
-                    return;
-                }
-                let center = match anchor {
-                    AnswerAnchor::Right(right) => pos2(right - 8.0, y + h / 2.0),
-                    AnswerAnchor::Left(left) => pos2(left + 8.0, y + h / 2.0),
-                };
-                ui.painter().circle_filled(center, 3.0, theme.comment);
-                let rect = Rect::from_center_size(center, vec2(16.0, h));
-                let resp = ui.interact(
-                    rect,
+        let Answer::Text { galley, swatch } = answer else {
+            if result.hint
+                && !result.stale
+                && let Some(note) = &result.note
+            {
+                ui.painter()
+                    .circle_filled(bounds.center(), 3.0, theme.comment);
+                ui.interact(
+                    bounds,
                     ui.scope_id().with(("name-hint", line)),
                     Sense::hover(),
-                );
-                resp.on_hover_text(note);
-                return;
+                )
+                .on_hover_text(note);
             }
-            let galley = ui
-                .ctx()
-                .fonts_mut(|f| f.layout_no_wrap(note.to_string(), font.clone(), theme.comment));
-            let size = galley.size();
-            let x = match anchor {
-                AnswerAnchor::Right(right) => right - size.x,
-                AnswerAnchor::Left(left) => left,
-            };
-            ui.painter()
-                .galley(pos2(x, y + (h - size.y) / 2.0), galley, theme.comment);
+            return;
+        };
+        let text_pos = pos2(
+            bounds.left() + swatch,
+            bounds.center().y - galley.size().y / 2.0,
+        );
+        if result.kind == Kind::Error {
+            if !result.stale && result.note.as_deref() == Some(galley.text()) {
+                ui.painter().galley(text_pos, galley.clone(), theme.comment);
+            }
             return;
         }
-        if result.kind != Kind::Value || result.display.is_empty() {
+        if result.kind != Kind::Value || result.display != galley.text() {
             return;
         }
         let copied = self
             .copied
             .is_some_and(|(l, t)| l == line && t.elapsed() < COPIED_FOR);
-        let text = if copied {
-            "copied".to_string()
-        } else {
-            result.display.clone()
-        };
-
         let color = if copied || result.stale {
             theme.dim
         } else {
             theme.accent
         };
-        let galley = ui
-            .ctx()
-            .fonts_mut(|f| f.layout_no_wrap(text, font.clone(), color));
-        let size = galley.size();
-        // A colour answer gets a swatch of it, left of the text.
-        let swatch = result.color.filter(|_| !copied);
-        let extra = if swatch.is_some() {
-            swatch_room(font)
-        } else {
-            0.0
-        };
-        let content_left = match anchor {
-            AnswerAnchor::Right(right) => right - size.x - extra,
-            AnswerAnchor::Left(left) => left,
-        };
-        let rect = Rect::from_min_size(pos2(content_left, y), vec2(size.x + extra, h))
-            .expand2(vec2(6.0, 1.0));
+        let rect = bounds.expand2(vec2(6.0, 1.0));
         if let Some((_, display)) = answer_to_copy(&self.results, self.results_exact, Some(line)) {
             let response = ui.interact(rect, ui.scope_id().with(("result", line)), Sense::click());
             if response.hovered() {
@@ -4854,14 +4948,17 @@ rental = rent + 50
             if response.clicked() {
                 ui.ctx().copy_text(display.to_string());
                 self.copied = Some((line, Instant::now()));
-                self.toast = Some(Toast::info(format!("Copied {display}")));
+                self.toast = Some(Toast::info("Answer copied"));
+                self.focus_editor = true;
                 ui.ctx().request_repaint_after(COPIED_FOR);
             }
         }
-        if let Some([r, g, b]) = swatch {
+        if let Some([r, g, b]) = result.color {
             let side = font.size * 0.8;
-            let square =
-                Rect::from_min_size(pos2(content_left, y + (h - side) / 2.0), vec2(side, side));
+            let square = Rect::from_min_size(
+                pos2(bounds.left(), bounds.center().y - side / 2.0),
+                vec2(side, side),
+            );
             ui.painter()
                 .rect_filled(square, CornerRadius::same(3), Color32::from_rgb(r, g, b));
             ui.painter().rect_stroke(
@@ -4871,11 +4968,7 @@ rental = rent + 50
                 egui::StrokeKind::Inside,
             );
         }
-        ui.painter().galley(
-            pos2(content_left + extra, y + (h - size.y) / 2.0),
-            galley,
-            color,
-        );
+        ui.painter().galley(text_pos, galley.clone(), color);
     }
 
     /// Pins a popup or hover card for `OMACUS_SCREENSHOT_HELP`. The editor clears
@@ -4996,7 +5089,7 @@ rental = rent + 50
     fn naming(&self) -> bool {
         self.rename.is_some()
             || self.rename_at.is_some()
-            || self.rename_folder.is_some()
+            || self.options.is_some()
             || self.handle_edit.is_some()
     }
 
@@ -5012,7 +5105,6 @@ rental = rent + 50
                 || self.help.is_some()
                 || self.page_preview
                 || self.pending_delete.is_some()
-                || self.move_page.is_some()
                 || self.lock_ask.is_some(),
         }
     }
@@ -5553,7 +5645,10 @@ rental = rent + 50
         if current_text_changed {
             self.push_editor_undo(ctx, &before_text);
         } else {
-            self.toast = Some(Toast::undo(done.blurb.clone()));
+            self.toast = Some(Toast {
+                cross: true,
+                ..Toast::undo(done.blurb.clone())
+            });
         }
         self.trash_at = None;
         self.evaluate();
@@ -5596,7 +5691,11 @@ rental = rent + 50
         let Some(edit) = &self.handle_edit else {
             return;
         };
-        let Some(index) = self.store.idx(&edit.id) else {
+        let Some(index) = self
+            .store
+            .idx(&edit.id)
+            .filter(|_| !self.store.concealed(&edit.id))
+        else {
             self.handle_edit = None;
             self.handle_commit = false;
             self.focus_editor = true;
@@ -5807,8 +5906,7 @@ rental = rent + 50
             .on_hover_text(format!("Expand sidebar ({})", help::keys("Ctrl+B")))
             .clicked()
         {
-            self.store.toggle_sidebar();
-            self.touched();
+            self.toggle_sidebar(ui.ctx());
         }
     }
 
@@ -5827,7 +5925,7 @@ rental = rent + 50
             (self.store.current().text.clone(), self.results.clone())
         };
         let title = crate::sheets::heading_of(&text);
-        let column = !self.settings.hide_answers;
+        let column = !self.inline_answers();
         let ready = self.preview.is_some() || self.results_exact;
         if let Some(action) = preview::show(ui, &theme, &text, &results, column, ready) {
             match action {
@@ -5924,7 +6022,7 @@ rental = rent + 50
     fn begin_export(&mut self, title: &str, blocks: Vec<omacus_engine::markdown::Block>) {
         let dir = self.export_dir();
         let path = pdf::export_path(&dir, title);
-        let column = !self.settings.hide_answers;
+        let column = !self.inline_answers();
         let file_name = path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
@@ -6026,17 +6124,22 @@ rental = rent + 50
                 };
                 (
                     self.store.sheets[i].title(),
-                    "It's moved to Recently deleted, in the sidebar and the page switcher.",
+                    "It's moved to Recently deleted, in the sidebar and the page switcher."
+                        .to_owned(),
                 )
             }
-            PendingDelete::Folder(id) => {
+            PendingDelete::Folder { id, pages } => {
                 let Some(name) = self.store.folder_name(id) else {
                     self.pending_delete = None;
                     return;
                 };
                 (
                     name,
-                    "Pages inside move to Recently deleted, where they can be restored.",
+                    format!(
+                        "{} {} will move to Recently deleted. The folder itself won’t be kept.",
+                        pages.len(),
+                        if pages.len() == 1 { "page" } else { "pages" }
+                    ),
                 )
             }
         };
@@ -6058,7 +6161,12 @@ rental = rent + 50
                 ui.label(egui::RichText::new(detail).size(13.0).color(theme.dim));
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    delete = design::danger(ui, &theme, "Delete").clicked();
+                    let label = if matches!(pending, PendingDelete::Folder { .. }) {
+                        "Delete folder and pages"
+                    } else {
+                        "Delete"
+                    };
+                    delete = design::danger(ui, &theme, label).clicked();
                     cancel = design::quiet(ui, &theme, "Cancel").clicked();
                 });
             });
@@ -6331,160 +6439,6 @@ rental = rent + 50
         }
     }
 
-    fn show_move(&mut self, ctx: &egui::Context) {
-        let Some(page_id) = self.move_page.clone() else {
-            return;
-        };
-        if self.store.sheets.iter().all(|s| s.id != page_id) {
-            self.move_page = None;
-            return;
-        }
-        let theme = self.theme.clone();
-        let folders = self.store.folders();
-        let current = self.store.folder_of(&page_id);
-        let mut picked: Option<Option<String>> = None;
-        let mut cancel = false;
-        let frame = design::dialog_pad(&theme, Margin::symmetric(16, 14));
-        let modal = egui::Modal::new(egui::Id::unique("omacus-move"))
-            .frame(frame)
-            .backdrop_color(design::backdrop(&theme))
-            .show(ctx, |ui| {
-                ui.set_width(300.0);
-                ui.label(
-                    egui::RichText::new("Move to folder")
-                        .size(theme::token::TYPE_TITLE)
-                        .color(theme.foreground),
-                );
-                ui.add_space(8.0);
-                let root_label = if current.is_none() {
-                    "No folder  ·  current"
-                } else {
-                    "No folder"
-                };
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(root_label)
-                                .size(13.5)
-                                .color(theme.foreground),
-                        )
-                        .min_size(vec2(ui.available_width(), theme::token::HIT)),
-                    )
-                    .clicked()
-                {
-                    picked = Some(None);
-                }
-                if folders.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new("No folders yet. Create one from the sidebar.")
-                            .size(12.5)
-                            .color(theme.comment),
-                    );
-                }
-                for folder in &folders {
-                    let here = current.as_deref() == Some(folder.id.as_str());
-                    let name = if here {
-                        format!("{}  ·  current", folder.name)
-                    } else {
-                        folder.name.clone()
-                    };
-                    ui.add_space(2.0);
-                    let pad = (folder.depth.saturating_sub(1) as f32) * 14.0;
-                    ui.horizontal(|ui| {
-                        if pad > 0.0 {
-                            ui.add_space(pad);
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(name).size(13.5).color(theme.foreground),
-                                )
-                                .min_size(vec2(ui.available_width(), theme::token::HIT)),
-                            )
-                            .clicked()
-                        {
-                            picked = Some(Some(folder.id.clone()));
-                        }
-                    });
-                }
-                ui.add_space(8.0);
-                cancel = design::quiet(ui, &theme, "Cancel").clicked();
-            });
-        if modal.should_close() {
-            cancel = true;
-        }
-        if let Some(parent) = picked {
-            let moving = current.as_deref() != parent.as_deref();
-            if moving {
-                let spot = match parent {
-                    Some(id) => Place::Into(id),
-                    None => Place::RootEnd,
-                };
-                self.place_page(&page_id, spot);
-            }
-            self.move_page = None;
-            self.focus_editor = true;
-        } else if cancel {
-            self.move_page = None;
-            self.focus_editor = true;
-        }
-    }
-
-    fn show_rename(&mut self, ctx: &egui::Context) {
-        let Some(rename) = self.rename_folder.clone() else {
-            return;
-        };
-        let theme = self.theme.clone();
-        let mut shown = rename.text.clone();
-        let select_all = rename.select_all;
-        let mut cancel = false;
-        let frame = design::dialog_pad(&theme, Margin::symmetric(16, 14));
-        let modal = egui::Modal::new(egui::Id::unique("omacus-rename-folder"))
-            .frame(frame)
-            .backdrop_color(design::backdrop(&theme))
-            .show(ctx, |ui| {
-                ui.set_width(300.0);
-                ui.label(
-                    egui::RichText::new("Rename folder")
-                        .size(theme::token::TYPE_TITLE)
-                        .color(theme.foreground),
-                );
-                ui.add_space(8.0);
-                // A focused field. The page editor has given up the keyboard,
-                // and only Enter and Escape are taken before this runs.
-                let chars = shown.chars().count();
-                let out = TextEdit::singleline(&mut shown)
-                    .id(egui::Id::unique("omacus-folder-name"))
-                    .font(FontId::proportional(15.0))
-                    .desired_width(f32::INFINITY)
-                    .show(ui);
-                place_name_caret(ui.ctx(), &out, chars, select_all);
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Enter keeps the name. Esc cancels.")
-                        .size(12.0)
-                        .color(theme.comment),
-                );
-                ui.add_space(8.0);
-                cancel = design::quiet(ui, &theme, "Cancel").clicked();
-            });
-        if let Some(rename) = &mut self.rename_folder {
-            rename.text = shown;
-            rename.select_all = false;
-        }
-        let commit = std::mem::take(&mut self.rename_folder_commit);
-        if modal.should_close() || cancel {
-            self.rename_folder = None;
-            self.rename_folder_commit = false;
-            self.focus_editor = true;
-        } else if commit && let Some(rename) = self.rename_folder.take() {
-            self.store.rename_folder(&rename.id, &rename.text);
-            self.touched();
-            self.focus_editor = true;
-        }
-    }
-
     fn show_purge(&mut self, ctx: &egui::Context) {
         let Some(target) = &self.trash_purge else {
             return;
@@ -6575,20 +6529,31 @@ impl eframe::App for OmacusApp {
         self.e2e_frame(&ctx);
         self.handle_shortcuts(&ctx);
 
-        if self.store.sidebar {
-            let frame = Frame::NONE.fill(self.theme.sidebar).inner_margin(Margin {
-                left: 10,
-                right: 10,
-                top: 8,
-                bottom: 14,
-            });
+        let bounds = ui.max_rect();
+        let narrow = self.narrow(&ctx);
+        if !narrow && self.side_drawer {
+            self.side_drawer = false;
+            self.focus_editor = true;
+        }
+        let side_frame = Frame::NONE
+            .fill(self.theme.sidebar)
+            .inner_margin(Margin::same(theme::token::SPACE_2 as i8));
+        let drawer = self.side_drawer;
+        if drawer {
+            egui::Panel::left("page-drawer")
+                .resizable(false)
+                .exact_size((bounds.width() - SIDEBAR_RAIL).min(SIDEBAR_MAX))
+                .show_separator_line(false)
+                .frame(side_frame)
+                .show(ui, |ui| self.sidebar(ui));
+        } else if self.store.sidebar && !narrow {
             let panel = egui::Panel::left("sheets")
                 .resizable(true)
                 .default_size(self.store.sidebar_width)
                 .min_size(SIDEBAR_MIN)
-                .max_size(SIDEBAR_MAX)
+                .max_size(SIDEBAR_MAX.min(bounds.width() - MIN_NOTE))
                 .show_separator_line(false)
-                .frame(frame)
+                .frame(side_frame)
                 .show(ui, |ui| self.sidebar(ui));
             self.store.set_sidebar_width(panel.response.rect.width());
         } else {
@@ -6609,13 +6574,28 @@ impl eframe::App for OmacusApp {
 
         let frame = Frame::NONE
             .fill(self.theme.background)
-            .inner_margin(Margin {
-                left: theme::token::SPACE_5 as i8,
-                right: theme::token::SPACE_5 as i8,
-                top: 8,
-                bottom: 20,
+            .inner_margin(if drawer {
+                Margin::ZERO
+            } else {
+                Margin {
+                    left: theme::token::SPACE_5 as i8,
+                    right: theme::token::SPACE_5 as i8,
+                    top: 8,
+                    bottom: 20,
+                }
             });
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            if drawer {
+                let close = ui.interact(
+                    ui.max_rect(),
+                    ui.scope_id().with("back-to-page"),
+                    Sense::click(),
+                );
+                if close.on_hover_text("Back to page (Esc)").clicked() {
+                    self.toggle_sidebar(&ctx);
+                }
+                return;
+            }
             let concealed = self
                 .store
                 .sheets
@@ -6628,9 +6608,6 @@ impl eframe::App for OmacusApp {
             } else if concealed {
                 self.show_lock_gate(ui);
             } else {
-                if self.sync_bar_on() {
-                    self.sync_title(ui);
-                }
                 self.sheet_bar(ui);
                 self.scroll_sheet(ui);
             }
@@ -6649,9 +6626,8 @@ impl eframe::App for OmacusApp {
         self.show_sync(&ctx);
         self.show_delete(&ctx);
         self.show_pick(&ctx);
-        self.show_move(&ctx);
+        self.show_options(&ctx);
         self.show_lock(&ctx);
-        self.show_rename(&ctx);
         self.show_handle(&ctx);
         self.show_replace(&ctx);
         self.show_purge(&ctx);
@@ -6867,9 +6843,6 @@ fn sheet_menu(
     if item(ui, "Find in page", Some("Ctrl+F")) {
         *action = Some(SheetAction::Find(i));
     }
-    if item(ui, "Rename", Some("F2")) {
-        *action = Some(SheetAction::Rename);
-    }
     if item(ui, "Share link", Some("Ctrl+Shift+L")) {
         *action = Some(SheetAction::Share(i));
     }
@@ -6881,7 +6854,7 @@ fn sheet_menu(
             *action = Some(SheetAction::CopyMarkdown(i));
         }
         if item(ui, "Preview", Some("Ctrl+P")) {
-            *action = Some(SheetAction::Preview);
+            *action = Some(SheetAction::Preview(i));
         }
     });
     if item(ui, "Handle\u{2026}", None) {
@@ -6892,9 +6865,6 @@ fn sheet_menu(
     }
     if can_down && item(ui, "Move down", None) {
         *action = Some(SheetAction::Move(i, 1));
-    }
-    if item(ui, "Move to folder…", None) {
-        *action = Some(SheetAction::MoveTo(i));
     }
     if let Some(inside) = in_set {
         let label = if inside {
@@ -6940,24 +6910,13 @@ fn lock_page_items(ui: &mut egui::Ui, i: usize, menu: PageMenu, action: &mut Opt
     }
 }
 
-fn folder_menu(
+fn lock_folder_items(
     ui: &mut egui::Ui,
     id: &str,
-    can_nest: bool,
     lock: Option<bool>,
     any_open: bool,
     action: &mut Option<SheetAction>,
 ) {
-    if ui.button("New page").clicked() {
-        *action = Some(SheetAction::NewIn(Some(id.to_string())));
-    }
-    if can_nest && ui.button("New folder").clicked() {
-        *action = Some(SheetAction::NewFolderAt(Some(id.to_string())));
-    }
-    if ui.button("Rename").clicked() {
-        *action = Some(SheetAction::RenameFolder(id.to_string()));
-    }
-    ui.separator();
     match lock {
         None => {
             if ui.button("Lock…").clicked() {
@@ -6980,10 +6939,6 @@ fn folder_menu(
     }
     if any_open && ui.button("Lock now").clicked() {
         *action = Some(SheetAction::LockNow);
-    }
-    ui.separator();
-    if ui.button("Delete folder").clicked() {
-        *action = Some(SheetAction::DeleteFolder(id.to_string()));
     }
 }
 
@@ -7699,22 +7654,53 @@ fn editor_fonts() -> FontDefinitions {
     fonts
 }
 
-/// Width a colour swatch and its gap take beside a result.
-/// Whether an answer `width` wide no longer fits after a row ending at `row_end`.
-fn answer_drops(row_end: f32, width: f32, wrap_width: f32) -> bool {
-    row_end + GAP + width > wrap_width
+enum Answer {
+    Hint,
+    Text {
+        galley: Arc<egui::Galley>,
+        swatch: f32,
+    },
 }
 
-/// Where an answer is painted: the right-hand column, or just after the line.
-enum AnswerAnchor {
-    Right(f32),
-    Left(f32),
+impl Answer {
+    fn size(&self, row_height: f32) -> Vec2 {
+        match self {
+            Self::Hint => vec2(theme::token::SPACE_4, row_height),
+            Self::Text { galley, swatch } => {
+                vec2(galley.size().x + swatch, galley.size().y.max(row_height))
+            }
+        }
+    }
+
+    fn drops(&self, source: Rect, width: f32, size: Vec2) -> bool {
+        source.right() + GAP + size.x > width
+            || matches!(self, Self::Text { galley, .. } if galley.rows.len() > 1)
+    }
+
+    fn rect(&self, source: Rect, width: f32, inline: bool, row_height: f32) -> Rect {
+        let mut size = self.size(row_height);
+        let below = self.drops(source, width, size);
+        let left = if !inline {
+            width - size.x
+        } else if below {
+            0.0
+        } else {
+            source.right() + GAP
+        };
+        let top = if below {
+            source.bottom()
+        } else {
+            size.y = source.height().max(size.y);
+            source.top()
+        };
+        Rect::from_min_size(pos2(left, top), size)
+    }
 }
 
 /// Push rows down to make a row for each answer that doesn't fit beside its line.
 fn make_room_for_answers(
     galley: Arc<egui::Galley>,
-    answers: &[Option<f32>],
+    answers: &[Option<Answer>],
     wrap_width: f32,
     row_height: f32,
 ) -> Arc<egui::Galley> {
@@ -7722,10 +7708,11 @@ fn make_room_for_answers(
     let mut line = 0;
     for (i, row) in galley.rows.iter().enumerate() {
         if row.ends_with_newline || i + 1 == galley.rows.len() {
-            if let Some(Some(width)) = answers.get(line)
-                && answer_drops(row.rect().max.x, *width, wrap_width)
-            {
-                drops.push(i);
+            if let Some(Some(answer)) = answers.get(line) {
+                let size = answer.size(row_height);
+                if answer.drops(row.rect(), wrap_width, size) {
+                    drops.push((i, size.y));
+                }
             }
             line += 1;
         }
@@ -7738,9 +7725,8 @@ fn make_room_for_answers(
     let mut next = drops.iter().peekable();
     for (i, row) in galley.rows.iter_mut().enumerate() {
         row.pos.y += shift;
-        if next.peek() == Some(&&i) {
-            next.next();
-            shift += row_height;
+        if let Some((_, height)) = next.next_if(|(index, _)| *index == i) {
+            shift += height;
         }
     }
     galley.rect.max.y += shift;
@@ -8163,6 +8149,14 @@ fn sidebar_row(ui: &mut egui::Ui, theme: &Theme, look: RowLook<'_>) -> egui::Res
     } else if resp.hovered() {
         painter.rect_filled(rect, design::radius_row(), theme.hover);
     }
+    if resp.has_focus() {
+        painter.rect_stroke(
+            rect,
+            design::radius_row(),
+            egui::Stroke::new(1.5, theme.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
     let color = if look.selected || look.bright {
         theme.foreground
     } else {
@@ -8261,8 +8255,13 @@ fn trash_menu(ui: &mut egui::Ui, action: &mut Option<TrashChoice>) {
     }
 }
 
-fn editor_width(ui: &egui::Ui) -> f32 {
-    (ui.available_width() - SCROLLBAR_ROOM).max(120.0)
+fn editor_width(ui: &egui::Ui, inline: bool) -> f32 {
+    let width = (ui.available_width() - SCROLLBAR_ROOM).max(theme::token::HIT);
+    if inline {
+        width
+    } else {
+        width.min(READING_WIDTH)
+    }
 }
 
 fn line_at(text: &str, cursor: usize) -> usize {

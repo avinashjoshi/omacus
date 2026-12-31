@@ -158,6 +158,8 @@ test.describe("touch startup", () => {
     resume();
     await expect(page.locator("[data-sync-status]")).toHaveAttribute("data-ready", "1");
     await expect(editor).not.toBeFocused();
+    await page.locator(".sheets-toggle").tap();
+    await expect(page.locator("[data-side-create-toggle]")).toBeInViewport();
     await newPage(page, "77");
     await expect(editor).toBeFocused();
     await expect(page.locator("[data-title]")).toHaveText("77");

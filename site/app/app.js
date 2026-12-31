@@ -343,12 +343,18 @@ function forgetPage(id) {
 
 function lockNow(quiet = false) {
   flushSave();
+  if (["connect", "save-linked", "desktop", "update"].includes(el.confirm.dataset.mode)) {
+    el.confirm.hidden = true;
+    el.confirmText.textContent = "";
+    sourceReview = null;
+  }
   plains.clear();
   pageKeys.clear();
   folderKeys.clear();
   editorStates.clear();
   shownId = null;
   closePagePreview();
+  closeSwitcher();
   if (!quiet) {
     showSheet();
     renderSidebar();
@@ -1698,40 +1704,109 @@ async function ensureLibraryDocOnce() {
   return docBytes;
 }
 
+let pendingConflicts = [];
+let deferredPick = false;
+let pickOpener;
+let picking = false;
+const pickBoth = $("[data-pick-both]");
+const review = $("[data-review]");
+
+function refreshPendingNotice() {
+  const here = pendingConflicts.some(row => row.page_id === state.active);
+  el.editor.inert = here || !!output;
+  $("[data-pending]").hidden = !pendingConflicts.length || !el.pick.hidden;
+  $("[data-pending-note]").textContent = here
+    ? "This page has two versions. Review them before editing."
+    : "Changes are waiting for a decision.";
+}
+
+function deferPick() {
+  if (picking) return;
+  deferredPick = true;
+  el.pick.hidden = true;
+  refreshPendingNotice();
+  if (pickOpener?.isConnected && pickOpener !== document.body) pickOpener.focus({ preventScroll: true });
+  if (document.activeElement === document.body || el.pick.contains(document.activeElement)) review.focus();
+}
+
+review.addEventListener("click", () => {
+  deferredPick = false;
+  showDocConflicts();
+});
+$("[data-pick-later]").addEventListener("click", deferPick);
+pickBoth.addEventListener("click", () => choosePick(false, true));
+
 function showDocConflicts() {
   if (!docBytes || !el.pick) return;
-  let rows = [];
   try {
-    rows = JSON.parse(docConflicts(docBytes) || "[]");
+    pendingConflicts = JSON.parse(docConflicts(docBytes) || "[]");
   } catch {
     return;
   }
-  if (!Array.isArray(rows) || rows.length === 0) {
+  if (!pendingConflicts.length) {
+    deferredPick = false;
     el.pick.hidden = true;
-    return;
+  } else if (!deferredPick && !picking && (!el.pick.hidden || (!pageDecision() && !nestedDialogOpen() && el.settings.hidden))) {
+    openPick(pendingConflicts[0]);
   }
-  const next = rows[0];
-  if (!el.pick.hidden && el.pick.dataset.page === next.page_id && el.pick.dataset.line === next.line_id) return;
-  openPick(next);
+  refreshPendingNotice();
 }
 
 function openPick(conflict) {
-  if (!el.pick || !conflict) return;
-  const sealed = conflict.line_id === "body" || isLock(conflict.ours) || isLock(conflict.theirs);
-  el.pick.dataset.page = conflict.page_id;
+  const page = conflict.page_id;
+  const sealed = conflict.line_id === "body" || isLock(conflict.ours) || isLock(conflict.theirs) || pageConcealed(page);
+  if (el.pick.hidden) pickOpener = document.activeElement;
+  closeMenu();
+  el.pick.dataset.page = page;
   el.pick.dataset.line = conflict.line_id;
-  el.pickTitle.textContent = sealed ? "Pick one copy" : "Pick one line";
-  el.pickDetail.textContent = sealed
-    ? "This locked page was changed in two places."
-    : "This line was changed in two places.";
-  if (el.pickLines) el.pickLines.hidden = !!sealed;
+  el.pickTitle.textContent = `Resolve changes · ${sealed ? LOCKED_PAGE : pageLabel(page)}`;
+  el.pickDetail.textContent = sealed ? "This locked page changed in two places. Its contents stay hidden." : pageContext(page);
+  el.pickLines.hidden = sealed;
+  el.pickOurs.textContent = sealed ? "" : conflict.ours || "Blank line";
+  el.pickTheirs.textContent = sealed ? "" : conflict.theirs || "Blank line";
+  $("[data-pick-before]").textContent = "";
+  $("[data-pick-after]").textContent = "";
+  $("[data-pick-impact]").textContent = "";
+  pickBoth.hidden = true;
   if (!sealed) {
-    el.pickOurs.textContent = conflict.ours ?? "";
-    el.pickTheirs.textContent = conflict.theirs ?? "";
+    const ours = shownPlain(page).split("\n");
+    const at = ours.indexOf(conflict.ours);
+    if (at >= 0 && at === ours.lastIndexOf(conflict.ours)) {
+      const other = ours.slice();
+      other[at] = conflict.theirs;
+      el.pickDetail.textContent += ` · Line ${at + 1} changed in two places.`;
+      $("[data-pick-before]").textContent = ours[at - 1] || "";
+      $("[data-pick-after]").textContent = ours[at + 1] || "";
+      const answers = lines => {
+        const text = lines.join("\n");
+        const pages = text.includes("@") ? pageCatalog(page) : null;
+        const source = pages?.find(row => row.id === page);
+        if (source) source.text = text;
+        return JSON.parse(pageLayout({ sheet: page, handle: state.handles.get(page) || "", text, pages }));
+      };
+      const current = answers(ours);
+      const alternative = answers(other);
+      for (let i = current.length - 1; i >= at; i--) {
+        const a = current[i]?.display;
+        const b = alternative[i]?.display;
+        if (!a || !b || a === b) continue;
+        $("[data-pick-impact]").textContent = `Using the other line changes the answer on line ${i + 1} from ${a} to ${b}.`;
+        break;
+      }
+    }
+    pickBoth.hidden = at < 0 || pendingConflicts.filter(row => row.page_id === page).length !== 1
+      || !!coveringLock(state.tree, page) || isLock(state.texts.get(page));
   }
+  $("[data-pick-consequence]").textContent = (sealed
+    ? "Choosing a copy replaces the other one."
+    : "Choosing a line replaces the other one and recalculates the page.")
+    + (pickBoth.hidden ? "" : " Keep both leaves the current line here and saves the alternative as a separate page.")
+    + " Decide later keeps both changes pending.";
   el.pickKeep.textContent = sealed ? "Keep this copy" : "Keep this line";
   el.pickOther.textContent = sealed ? "Use the other copy" : "Use the other line";
   el.pick.hidden = false;
+  $("[data-pick-later]").focus({ preventScroll: true });
+  el.pick.scrollTop = 0;
 }
 
 function mergeTabPage(id) {
@@ -1792,36 +1867,46 @@ async function dropDocPage(id) {
   await store.set("library-doc", encoded);
 }
 
-async function choosePick(theirs) {
+async function choosePick(theirs, both = false) {
   const page = el.pick?.dataset.page;
   const line = el.pick?.dataset.line;
-  if (!docBytes || !page || !line) {
-    if (el.pick) el.pick.hidden = true;
-    return;
-  }
+  if (picking || el.pick.hidden || !docBytes || !page || !line) return;
+  picking = true;
   try {
-    docBytes = docPick(docBytes, page, line, !!theirs);
-  } catch {
-    if (el.pick) el.pick.hidden = true;
-    return;
-  }
-  const snapshot = docSnapshot(docBytes, page);
-  if (isLock(snapshot) || line === "body") {
+    if (applyingRemote || pendingSave?.id === page || store.get("library-doc") !== docSaved
+        || docSnapshot(docBytes, page) !== state.texts.get(page)) throw new Error();
+    if (both) {
+      if (pickBoth.hidden || pageConcealed(page) || coveringLock(state.tree, page)) return;
+      const other = docSnapshot(docPick(docBytes, page, line, true), page);
+      const copy = addSheet(other, { select: false, parent: folderOf(state.tree, page), destination: syncSectionOf(page) });
+      if (!copy) return;
+      const saved = docBytes;
+      await storeDrained();
+      if (docBytes !== saved || store.get("library-doc") !== docSaved || store.get("page:" + copy) !== other) throw new Error();
+    }
+    const next = docPick(docBytes, page, line, theirs);
+    const remaining = JSON.parse(docConflicts(next));
+    if (remaining.some(row => row.page_id === page && row.line_id === line)) throw new Error();
+    const snapshot = docSnapshot(next, page);
+    docBytes = next;
     state.texts.set(page, snapshot);
-    plains.delete(page);
-    pageKeys.delete(page);
-  } else {
-    if (plains.has(page)) plains.set(page, snapshot);
-    if (!isLock(state.texts.get(page) ?? "")) state.texts.set(page, snapshot);
+    if (isLock(snapshot) || line === "body") forgetPage(page);
+    if (state.active === page) refreshOpenEditor();
+    else refreshLinkedAnswers();
+    const saved = await saveSheet(page);
+    if (!saved) toast("Couldn’t save the page. Keep this tab open.");
+    el.pick.hidden = true;
+    renderSidebar({ keepPlace: true });
+  } catch {
+    toast("Couldn’t apply that choice. Review the latest changes before trying again.");
+  } finally {
+    picking = false;
+    showDocConflicts();
+    if (el.pick.hidden) {
+      if (pickOpener?.isConnected && pickOpener !== review) pickOpener.focus({ preventScroll: true });
+      if (document.activeElement === document.body && !pageConcealed(state.active)) focusOpenedPage();
+    }
   }
-  if (state.active !== page) refreshLinkedAnswers();
-  const encoded = bytesToB64(docBytes);
-  docSaved = encoded;
-  await store.set("library-doc", encoded);
-  await saveSheet(page);
-  if (state.active === page) showSheet();
-  if (el.pick) el.pick.hidden = true;
-  showDocConflicts();
 }
 
 function newId() {
@@ -1897,7 +1982,7 @@ function currentHandle() {
 }
 
 // Every page a `@handle.name` can read. A locked page contributes no text.
-function pageCatalog() {
+function pageCatalog(forPage = state.active) {
   const pages = [];
   const doc = typeof view !== "undefined" && view ? view.state.doc.toString() : null;
   for (const id of state.order) {
@@ -1927,7 +2012,49 @@ function pageCatalog() {
       elsewhere: false,
     });
   }
-  return pages;
+  if (forPage !== "shared") return pages;
+  return pages.filter(page => state.shared?.allowed?.get(page.handle.toLowerCase()) === page.id);
+}
+
+function pageContext(id, paths = folderPaths()) {
+  if (id === "shared") return "Shared · This tab";
+  const scope = syncSectionOf(id) === "vault" ? syncPlaces.vaultName || "My pages" : "On this device";
+  const handle = !pageConcealed(id) && state.handles.get(id);
+  return [scope, paths.get(id), handle && `@${handle}`].filter(Boolean).join(" · ");
+}
+
+function folderPaths() {
+  const paths = new Map();
+  const visit = (nodes, path) => {
+    for (const node of nodes) {
+      if (node.type === "folder") visit(node.children || [], [...path, node.name]);
+      else paths.set(node.id, path.join(" / "));
+    }
+  };
+  visit(state.tree, []);
+  return paths;
+}
+
+function linkedSources(text, pages) {
+  const handles = new Set(referencedHandles(text));
+  const matches = new Map();
+  for (const page of pages) {
+    const key = page.handle.toLowerCase();
+    if (!matches.has(key) || matches.get(key).deleted) matches.set(key, page);
+    else if (!page.deleted) matches.set(key, { ambiguous: true });
+  }
+  const allowed = new Map();
+  const names = [];
+  for (const key of handles) {
+    const page = matches.get(key);
+    const reason = !page ? "not connected" : page.ambiguous ? "multiple matches"
+      : page.deleted ? "recently deleted" : page.locked ? "locked" : "";
+    names.push(`@${key} · ${reason || page.title}`);
+    if (reason) continue;
+    allowed.set(key, page.id);
+    if (page.text.includes("@")) for (const other of referencedHandles(page.text)) handles.add(other);
+  }
+  return { names: names.join("\n"), allowed, missing: allowed.size !== handles.size };
 }
 
 function pageIndex(id) {
@@ -2030,6 +2157,12 @@ function noteCrossUndo(update) {
 function openHandle(handle) {
   const want = String(handle || "").toLowerCase();
   if (!want) return;
+  if (state.active === "shared") {
+    const id = state.shared.allowed?.get(want);
+    if (id && state.order.includes(id) && state.handles.get(id)?.toLowerCase() === want) select(id);
+    else reviewSources("connect");
+    return;
+  }
   for (const id of state.order) {
     if ((state.handles.get(id) || "").toLowerCase() === want) {
       if (id !== state.active) select(id);
@@ -2121,6 +2254,7 @@ function onStoreWrite(key, value) {
 }
 addEventListener("storage", (e) => {
   if (e.key === RESET_NOTICE && e.newValue && !e.newValue.startsWith("pending-")) {
+    forgetSharedDraft();
     location.reload();
     return;
   }
@@ -2132,6 +2266,7 @@ try {
   pagesChannel.onmessage = (e) => {
     if (!e.data || e.data.tab === selfTab) return;
     if (e.data.reset) {
+      forgetSharedDraft();
       location.reload();
       return;
     }
@@ -2205,6 +2340,8 @@ function onInput() {
   const text = view.state.doc.toString();
   if (state.active === "shared") {
     state.shared.text = text;
+    rememberSharedDraft();
+    refreshSources();
   } else {
     if (keyFor(state.active)) {
       plains.set(state.active, text);
@@ -2298,6 +2435,7 @@ function showSheet(sidebarOptions) {
   });
   switchingPage = false;
   el.shared.hidden = EMBED || state.active !== "shared";
+  refreshSources();
   showInstall();
   refreshAnswers();
   renderSidebar(sidebarOptions);
@@ -2440,12 +2578,17 @@ function renderSidebar({ keepPlace = false } = {}) {
     el.sheets.replaceChildren(...matching, fill);
     paintDrop();
   }
-  if (!preview) {
+  if (!preview && !pagePreviewOpen) {
     const name = state.active === "shared" ? title(state.shared?.text ?? "") : pageConcealed(state.active) ? LOCKED_PAGE : title(shownPlain(state.active));
     if (el.title.textContent !== name) el.title.textContent = name;
+    noteHeading();
     if (document.title !== `${name} · Omacus`) document.title = `${name} · Omacus`;
   }
   renderDeleted();
+  if (!el.switcher.hidden) renderSwitcher();
+  if (pagePreviewOpen) refreshPagePreview();
+  if (preview && !scopedTrash().some(item => item.id === preview.id && item.text === preview.text)) clearPreview();
+  refreshPendingNotice();
 }
 
 function sideRow(kind, id, depth) {
@@ -2676,6 +2819,7 @@ function renderDeleted() {
   for (const item of items) {
     const b = document.createElement("button");
     b.type = "button";
+    b.dataset.trashId = item.id;
     const name = isLock(item.text) ? LOCKED_PAGE : heading(item.text);
     b.textContent = name;
     b.title = name;
@@ -2690,13 +2834,16 @@ let preview = null;
 
 function showPreview(item) {
   closePagePreview();
+  closeMenu();
+  closeRowMenu();
   preview = item;
   const locked = isLock(item.text);
   const name = locked ? LOCKED_PAGE : heading(item.text);
   if (el.preview) el.preview.hidden = false;
-  if (el.previewTitle) el.previewTitle.textContent = name;
+  if (el.previewTitle) el.previewTitle.textContent = `${name} · ${locked ? "Locked" : pageContext(item.id)}`;
   if (el.previewBody) {
     el.previewBody.hidden = false;
+    el.previewBody.scrollTop = 0;
     el.previewBody.textContent = locked
       ? "This page is locked. Restore it and enter the password to read it."
       : item.text;
@@ -2704,46 +2851,78 @@ function showPreview(item) {
   if (el.editor) el.editor.hidden = true;
   hideGate();
   if (el.title) el.title.textContent = name;
+  el.title.classList.remove("in-page");
   document.title = `${locked ? LOCKED_PAGE : title(item.text)} · Omacus`;
   setDrawer(false);
-  renderSidebar();
+  renderSidebar({ keepPlace: true });
+  $('[data-action="back-trash"]').focus();
+}
+
+function backToTrash(id) {
+  clearPreview();
+  if (matchMedia("(max-width: 760px)").matches) setDrawer(true);
+  const origin = $$("[data-trash-id]").find(button => button.dataset.trashId === id);
+  (origin || $(".deleted-head")).focus();
 }
 
 function clearPreview() {
   if (!preview) return;
   preview = null;
   if (el.preview) el.preview.hidden = true;
-  if (el.previewBody) el.previewBody.hidden = true;
+  el.previewBody.hidden = true;
+  el.previewBody.textContent = "";
   if (pageConcealed(state.active)) showGate();
   else if (el.editor && !pagePreviewOpen) el.editor.hidden = false;
-  renderSidebar();
+  renderSidebar({ keepPlace: true });
   syncEmpty();
 }
 
 // Ctrl+P: the page rendered as notes, with each answer in brackets. This is what
 // prints. Esc, or Edit, returns to the plain-text page.
 let pagePreviewOpen = false;
+let output = null;
 
-function openPagePreview() {
-  if (preview) clearPreview();
+function openPagePreview(id = state.active, row = null, fromSearch = false) {
+  if (preview || !id || pageConcealed(id) || (id === "shared" ? !state.shared : !state.texts.has(id))) return;
+  closeMenu();
+  closeRowMenu();
+  const drawer = el.page.classList.contains("drawer");
+  if (drawer) setDrawer(false);
+  output = { id, row, fromSearch, drawer };
+  el.editor.inert = true;
   pagePreviewOpen = true;
-  if (el.pagePreview) el.pagePreview.hidden = false;
-  if (el.editor) el.editor.hidden = true;
+  el.pagePreview.hidden = false;
+  el.pagePreviewBody.scrollTop = 0;
+  $('[name="output"][value="snapshot"]').checked = true;
+  $("[data-output-status]").textContent = "";
   refreshPagePreview();
+  $('[data-action="close-preview"]').focus();
 }
 
-function closePagePreview() {
+function closePagePreview(back = false) {
   if (!pagePreviewOpen) return;
+  const { id, row, drawer, fromSearch } = output;
+  output = null;
   pagePreviewOpen = false;
-  if (el.pagePreview) el.pagePreview.hidden = true;
-  if (el.editor && !preview) el.editor.hidden = false;
+  el.pagePreview.hidden = true;
+  for (const part of ["rendered", "formulas", "output-sources", "output-context", "output-status"]) {
+    $(`[data-${part}]`).replaceChildren();
+  }
+  renderSidebar({ keepPlace: true });
+  if (!back) return;
+  if (drawer) setDrawer(true);
+  if (fromSearch) return openSwitcher(true);
+  const origin = row && (row.isConnected ? row : $$(".side-row").find(r => r.dataset.id === id));
+  if (origin) origin.querySelector(".row-more")?.focus({ preventScroll: true });
+  else if (pageConcealed(state.active)) el.gatePassword.focus();
+  else if (el.editor.inert) review.focus();
+  else view.focus();
 }
 
 function togglePagePreview() {
   if (refuseConcealed()) return;
   if (pagePreviewOpen) {
-    closePagePreview();
-    view.focus();
+    closePagePreview(true);
   } else {
     openPagePreview();
   }
@@ -2881,10 +3060,44 @@ function renderPreview(host, blocks) {
 
 function refreshPagePreview() {
   if (!pagePreviewOpen || !el.pagePreviewBody || !engineReady) return;
-  const text = view.state.doc.toString();
-  const answers = view.state.field(sheetField).answers.map(answer => answer?.stale ? null : answer);
+  const { id } = output;
+  if (pageConcealed(id) || (id === "shared" ? !state.shared : !state.order.includes(id))) {
+    closePagePreview();
+    return;
+  }
+  const active = id === state.active && shownId === id;
+  const text = active ? view.state.doc.toString() : shownPlain(id);
+  const pages = text.includes("@") ? pageCatalog(id) : null;
+  const sources = linkedSources(text, pages || []);
+  const answers = active ? view.state.field(sheetField).answers.map(answer => answer?.stale ? null : answer)
+    : JSON.parse(pageLayout({ sheet: id, handle: state.handles.get(id) || "", text, pages }));
+  const ready = !active || resultsExact;
+  const lines = sources.names && text.split("\n");
+  const incomplete = sources.missing || (lines && answers.some((answer, i) =>
+    answer?.hint && referencedHandles(lines[i] || "").length));
+  const link = $('[name="output"]:checked').value === "link";
+  const name = heading(text);
+  el.title.textContent = title(text);
+  document.title = `${title(text)} · Omacus`;
+  $("[data-output-context]").textContent = pageContext(id);
+  $("[data-formulas]").hidden = !link;
+  $("[data-formulas]").textContent = link ? text : "";
+  $("[data-rendered]").hidden = link;
+  const note = $("[data-output-sources]");
+  note.hidden = !sources.names;
+  note.textContent = sources.names ? [
+    incomplete && "Some linked values are unavailable. Answers may be incomplete.",
+    "Linked pages aren’t included:",
+    sources.names,
+    link ? "The link contains formulas, not answers. Missing or different pages can change results."
+      : "Handles and calculated values are visible in the copy.",
+  ].filter(Boolean).join("\n") : "";
+  const send = $('[data-action="copy-output"]');
+  send.textContent = link ? "Copy link" : "Copy with answers";
+  send.disabled = !link && (!ready || !!incomplete);
+  Object.assign(output, { text, answers, name, link });
   for (const action of ["print-preview", "export-preview"]) {
-    $(`[data-action="${action}"]`).disabled = !resultsExact;
+    $(`[data-action="${action}"]`).disabled = !ready && !link;
   }
   let blocks = [];
   try {
@@ -2892,20 +3105,35 @@ function refreshPagePreview() {
   } catch {
     blocks = [];
   }
-  renderPreview(el.pagePreviewBody, blocks);
+  renderPreview($("[data-rendered]"), blocks);
+}
+
+$$(".output-options input").forEach(radio => radio.addEventListener("change", () => {
+  $("[data-output-status]").textContent = "";
+  refreshPagePreview();
+}));
+
+async function copyOutput() {
+  if (!output || $('[data-action="copy-output"]').disabled) return;
+  const target = output;
+  const { text, name, link, answers } = target;
+  const payload = link ? sharePageUrl(shareEncode(text)) : layoutAnswers(text, JSON.stringify(answers), false);
+  const copied = await copy(payload);
+  if (target !== output || output.link !== link) return;
+  const long = link && payload.length > 2000 ? " Some apps may cut off this long link." : "";
+  $("[data-output-status]").textContent = copied
+    ? `${link ? "Link" : "Snapshot"} copied for “${name}” · ${pageContext(target.id)}.${long}`
+    : "Couldn’t copy. Allow clipboard access and try again.";
 }
 
 function printPagePreview() {
-  if (refuseConcealed()) return;
-  if (!pagePreviewOpen) openPagePreview();
-  if (!resultsExact) return;
+  if (!output || $('[data-action="print-preview"]').disabled) return;
   // The browser picks the folder and whether to replace a file. The title is
   // the page name, so Save as PDF suggests that instead of "Omacus".
   const previous = document.title;
-  const name = heading(currentText());
-  document.title = name;
+  document.title = output.name;
   const restore = () => {
-    document.title = previous;
+    if (output) document.title = previous;
     removeEventListener("afterprint", restore);
   };
   addEventListener("afterprint", restore);
@@ -2915,7 +3143,7 @@ function printPagePreview() {
 function restoreTrashed(id) {
   const items = loadTrash();
   const item = items.find((t) => t.id === id);
-  if (!item) return;
+  if (!item || state.order.includes(id) || (preview && preview.text !== item.text)) return;
   clearPreview();
   saveTrash(items.filter((t) => t.id !== id));
   dropPlaceholder();
@@ -2926,13 +3154,14 @@ function restoreTrashed(id) {
   state.active = id;
   saveIndex();
   showSheet();
-  toast(`Restored “${title(item.text)}”.`);
+  if (!isLock(item.text)) focusOpenedPage();
+  toast(`Restored “${pageLabel(id)}”.`);
   syncRestored(id);
 }
 
 // ---------------------------------------------------------------------------------
 // The editor: CodeMirror (editor.js, bundled by site/tools/editor). Lines wrap at the
-// full width. Each answer floats at the right edge of its line, unless Settings hides
+// reading width. Each answer floats at the right edge of its line, unless Settings hides
 // that column: then the answer sits inline after the line. A long line still drops
 // the answer onto the row below.
 
@@ -3681,6 +3910,10 @@ const editorExtensions = [
     },
   }),
   EditorView.lineWrapping,
+  EditorView.decorations.compute(["selection", "doc"], state => {
+    const line = state.doc.lineAt(state.selection.main.head);
+    return Decoration.set([Decoration.line({ class: "math-active" }).range(line.from)]);
+  }),
   syntaxField,
   sheetField,
   autocompletion({ override: [completions], defaultKeymap: false, icons: false }),
@@ -3738,6 +3971,14 @@ function completionOpen(state) {
 }
 
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: editorExtensions }) });
+
+function noteHeading() {
+  const first = view.state.doc.line(1).text;
+  el.title.classList.toggle("in-page", !el.editor.hidden && /^#\s/.test(first) &&
+    title(first) === el.title.textContent && view.scrollDOM.scrollTop < 1);
+}
+
+view.scrollDOM.addEventListener("scroll", noteHeading, { passive: true });
 
 const lineTools = $("[data-line-tools]");
 const lineCopy = $("[data-line-copy]");
@@ -4140,16 +4381,84 @@ function sharePageUrl(payload) {
   return `https://app.omacus.com#${payload}`;
 }
 
-async function share() {
-  if (refuseConcealed()) return;
-  const text = editingText();
-  const url = sharePageUrl(shareEncode(text));
-  await copy(url);
-  const n = url.length.toLocaleString();
-  if (url.length > 8000) toast(linkCopied(n, "Long links can be cut off by some apps; for a long page, Copy as Markdown table is safer."));
-  else if (url.length > 2000) toast(linkCopied(n, "Fine for chat apps; some email and SMS may cut it."));
-  else toast(linkCopied(null, "Anyone with it can open this page."));
+const draftKey = PREFIX + "shared-draft";
+
+function dirtyShared() {
+  return state.shared && state.shared.text !== state.shared.original;
 }
+
+function warnDraft(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function rememberSharedDraft() {
+  if (EMBED) return;
+  try {
+    if (dirtyShared()) {
+      const { text, original } = state.shared;
+      sessionStorage.setItem(draftKey, JSON.stringify({ text, original }));
+    } else sessionStorage.removeItem(draftKey);
+    removeEventListener("beforeunload", warnDraft);
+  } catch {
+    if (dirtyShared()) {
+      addEventListener("beforeunload", warnDraft);
+      toast("Can’t keep this draft through reload. Save a copy first.");
+    }
+  }
+}
+
+function forgetSharedDraft() {
+  removeEventListener("beforeunload", warnDraft);
+  try { sessionStorage.removeItem(draftKey); } catch {}
+}
+
+function refreshSources() {
+  if (state.active !== "shared" || !state.shared) return;
+  const button = $("[data-sources]");
+  button.hidden = !referencedHandles(state.shared.text).length;
+  button.textContent = state.shared.allowed?.size ? "Local sources…" : "Sources disconnected…";
+}
+
+let sourceReview;
+function reviewSources(mode) {
+  const text = editingText();
+  const { names, allowed, missing } = linkedSources(text, pageCatalog(null));
+  if (!names) return false;
+  const desktop = mode === "desktop";
+  const connect = mode === "connect";
+  sourceReview = { page: state.active, text, names, ids: JSON.stringify([...allowed]) };
+  const detail = desktop ? "The desktop app may use different pages with these handles."
+    : connect ? "Use the matching pages below in this tab? This link didn’t include them. They may be unrelated."
+      : "Saving connects formulas to pages with matching handles, now and in the future. They may be unrelated.";
+  el.confirmText.textContent = `“${heading(text)}” · ${detail}\n\n${names}\n\n${missing ? "Some answers may be missing. " : ""}Different pages can change answers.`;
+  el.confirm.dataset.mode = mode;
+  confirmButton(desktop ? "Open in Omacus" : connect ? "Use local pages" : "Save a copy", false);
+  $("[data-confirm-yes]").disabled = connect && !allowed.size;
+  el.confirm.hidden = false;
+  $("[data-confirm-no]").focus();
+  return true;
+}
+
+function acceptSources(mode) {
+  const text = editingText();
+  const { names, allowed } = linkedSources(text, pageCatalog(null));
+  if (sourceReview?.page !== state.active || sourceReview.text !== text || sourceReview.names !== names || sourceReview.ids !== JSON.stringify([...allowed])) {
+    toast("The page or its sources changed. Review them again.");
+    return;
+  }
+  sourceReview = null;
+  if (mode === "desktop") return openInApp();
+  if (state.active !== "shared") return;
+  if (mode === "connect") {
+    state.shared.allowed = allowed;
+    refreshSources();
+    refreshAnswers();
+    $("[data-sources]").focus();
+  } else saveShared();
+}
+
+$("[data-sources]").addEventListener("click", () => reviewSources("connect"));
 
 async function openShared() {
   if (captureSyncLink()) {
@@ -4157,7 +4466,21 @@ async function openShared() {
     return "sync";
   }
   const fragment = location.hash.slice(1);
+  if (!EMBED && !pagesReady) {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey));
+      if (typeof draft?.text === "string" && typeof draft.original === "string") {
+        state.shared = { text: draft.text, original: draft.original };
+        state.active = "shared";
+        showSheet();
+      }
+    } catch {}
+  }
   if (!fragment) return;
+  if (dirtyShared()) {
+    history.replaceState(null, "", location.pathname + location.search);
+    return toast("Save or discard your shared draft, then open the link again.");
+  }
   let hash;
   try {
     hash = decodeURIComponent(fragment);
@@ -4170,7 +4493,7 @@ async function openShared() {
   history.replaceState(null, "", location.pathname + location.search);
   if (text === undefined) return toast("That link couldn't be opened: it may be cut off or damaged.");
   // Already saved? Open that copy instead of a duplicate.
-  const same = state.order.find((id) => state.texts.get(id) === text);
+  const same = !referencedHandles(text).length && state.order.find((id) => state.texts.get(id) === text);
   if (same) {
     state.shared = null;
     select(same);
@@ -4209,6 +4532,7 @@ async function saveShared() {
   showSheet();
   try {
     await storeDrained();
+    rememberSharedDraft();
     toast("Saved to your pages.");
   } catch {
     unsavedCopies.add(id);
@@ -4268,30 +4592,32 @@ async function loadRates() {
 // Menu actions.
 
 async function action(name) {
+  if (preview && !["back-trash", "restore-trash", "purge-trash"].includes(name)) return;
+  if (output && !["close-preview", "print-preview", "export-preview", "copy-output"].includes(name)) return;
   closeSideMenus();
   closeMenu();
   closeRowMenu();
   const text = editingText();
-  if (name === "find-in-page") {
+  if (name === "switch-page") {
+    openSwitcher();
+  } else if (name === "find-in-page") {
     openPageFind();
   } else if (name === "rename") {
     if (refuseConcealed()) return;
     renameAtCaret();
   } else if (name === "handle") {
     openHandleDialog();
-  } else if (name === "copy") {
+  } else if (name === "copy" || name === "markdown") {
     if (refuseConcealed()) return;
-    await copyLater(laidOut(text, false));
-    toast("Page copied with answers.");
-  } else if (name === "markdown") {
-    if (refuseConcealed()) return;
-    await copyLater(laidOut(text, true));
-    toast("Page copied as a Markdown table.");
-  } else if (name === "preview") {
+    const copied = await copyLater(laidOut(text, name === "markdown"));
+    const format = name === "markdown" ? "as a Markdown table" : "with answers";
+    toast(copied ? `Copied “${heading(text)}” ${format}.` : "Couldn’t copy. Allow clipboard access and try again.");
+  } else if (name === "preview" || name === "share") {
     togglePagePreview();
+  } else if (name === "copy-output") {
+    await copyOutput();
   } else if (name === "close-preview") {
-    closePagePreview();
-    view.focus();
+    closePagePreview(true);
   } else if (name === "print-preview") {
     printPagePreview();
   } else if (name === "export-preview") {
@@ -4362,6 +4688,7 @@ async function action(name) {
     button.disabled = true;
     try {
       await storeReset();
+      forgetSharedDraft();
       location.replace(location.pathname);
     } catch {
       button.disabled = false;
@@ -4372,32 +4699,35 @@ async function action(name) {
   } else if (name === "import") {
     el.importInput.click();
   } else if (name === "save-shared") {
-    saveShared();
-  } else if (name === "share") {
-    share();
+    if (!reviewSources("save-linked")) saveShared();
   } else if (name === "open-app") {
-    openInApp();
+    if (!refuseConcealed() && !reviewSources("desktop")) openInApp();
   } else if (name === "install") {
     installPrompt?.prompt();
   } else if (name === "dismiss-install") {
     dismissInstall();
   } else if (name === "apply-update") {
     applyUpdate();
+  } else if (name === "back-trash") {
+    if (preview) backToTrash(preview.id);
   } else if (name === "restore-trash") {
     if (preview) restoreTrashed(preview.id);
   } else if (name === "purge-trash") {
     if (!preview || !el.confirm) return;
-  const purgeName = isLock(preview.text) ? LOCKED_PAGE : heading(preview.text);
-  el.confirmText.textContent = `Delete “${purgeName}” forever? This can't be undone.${foreverNote()}`;
-  el.confirm.hidden = false;
-  confirmButton("Delete forever", true);
-  el.confirm.dataset.mode = "purge";
+    const locked = isLock(preview.text);
+    const name = locked ? LOCKED_PAGE : heading(preview.text);
+    const context = locked ? "" : ` (${pageContext(preview.id)})`;
+    el.confirmText.textContent = `Delete “${name}”${context} forever? This can't be undone.${foreverNote()}`;
+    el.confirm.hidden = false;
+    confirmButton("Delete forever", true);
+    el.confirm.dataset.mode = "purge";
     el.confirm.dataset.id = preview.id;
   } else if (name === "collapse-side") {
     setSide(false);
-    setDrawer(false);
   } else if (name === "expand-side") {
     setSide(true);
+  } else if (name === "find-page") {
+    if (pagesReady) openSwitcher();
   } else if (name === "turn-on-sync") {
     setDrawer(false);
     globalThis.omacusTurnOnSync?.();
@@ -4415,6 +4745,15 @@ async function action(name) {
 
 function deleteSheet() {
   if (state.active === "shared") {
+    if (dirtyShared()) {
+      el.confirmText.textContent = `Discard edits to “${pageLabel("shared")}”? This draft hasn’t been saved to your pages.`;
+      el.confirm.dataset.mode = "discard";
+      confirmButton("Discard edits", true);
+      $("[data-save-draft]").hidden = false;
+      el.confirm.hidden = false;
+      $("[data-confirm-no]").focus();
+      return;
+    }
     state.shared = null;
     state.active = state.order[0] ?? addSheet("");
     return showSheet();
@@ -4446,9 +4785,12 @@ function deleteFolder(id) {
 function confirmButton(label, forever) {
   const yes = $("[data-confirm-yes]");
   if (!yes) return;
+  $("[data-save-draft]").hidden = true;
+  yes.disabled = false;
   yes.textContent = label;
   yes.classList.toggle("danger", forever);
   yes.classList.toggle("primary", !forever);
+  $("[data-confirm-no]").focus();
 }
 
 function askEmptyTrash() {
@@ -4469,7 +4811,8 @@ function commitDelete() {
   if (!id) return;
   if (el.confirm.dataset.mode === "empty") {
     el.confirm.hidden = true;
-    const gone = JSON.parse(el.confirm.dataset.trashIds || "[]");
+    const confirmed = new Set(JSON.parse(el.confirm.dataset.trashIds || "[]"));
+    const gone = scopedTrash().filter(item => confirmed.has(item.id) && !state.order.includes(item.id)).map(item => item.id);
     for (const id of gone) state.handles.delete(id);
     notePurged(gone);
     saveTrash(loadTrash().filter(item => !gone.includes(item.id)));
@@ -4477,20 +4820,21 @@ function commitDelete() {
     store.set(TRASH_OPEN, "0");
     if (preview) clearPreview();
     renderDeleted();
-    toast("Recently deleted is empty.");
+    $(".deleted-head").focus();
+    toast(scopedTrash().length ? "Deleted the selected pages." : "Recently deleted is empty.");
     return;
   }
   if (el.confirm.dataset.mode === "purge") {
     el.confirm.hidden = true;
     const items = loadTrash();
     const item = items.find((t) => t.id === id);
+    if (!item || state.order.includes(id) || preview?.id !== id || preview.text !== item.text) return;
     saveTrash(items.filter((t) => t.id !== id));
     notePurged([id]);
     state.handles.delete(id);
     saveIndex();
-    if (preview?.id === id) clearPreview();
-    renderDeleted();
-    if (item) toast(`Deleted “${heading(item.text)}” forever.`);
+    backToTrash();
+    toast(`Deleted “${isLock(item.text) ? LOCKED_PAGE : heading(item.text)}” forever.`);
     return;
   }
   el.confirm.hidden = true;
@@ -4628,44 +4972,52 @@ function commitDeleteFolder(id) {
   for (const page of pages) syncDeleted(page.id);
 }
 
+const phoneWidth = matchMedia("(max-width: 760px)");
+const overlayWidth = matchMedia("(max-width: 903px)");
+
 function setDrawer(open) {
+  if (!overlayWidth.matches) return;
   if (open) el.page.classList.remove("instant-side-close");
   el.page.classList.toggle("drawer", open);
-  $(".sheets-toggle")?.setAttribute("aria-expanded", String(open));
+  applySide();
 }
 
 const SIDE_MIN = 168;
 const SIDE_MAX = 480;
 
 function setSide(open) {
+  if (overlayWidth.matches) return setDrawer(open);
   store.set("side", open ? "1" : "0");
   applySide();
 }
 
 function applySide() {
   if (!el.workspace) return;
-  const open = store.get("side") !== "0";
-  el.workspace.classList.toggle("collapsed", !open);
-  // An inline width beats the collapsed rail's 52px, so drop it while closed.
-  if (!open) {
-    el.workspace.style.removeProperty("--side-w");
-    return;
-  }
+  if (!overlayWidth.matches) el.page.classList.remove("drawer");
+  const open = overlayWidth.matches ? el.page.classList.contains("drawer") : store.get("side") !== "0";
+  const toggle = $(".sheets-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", overlayWidth.matches ? "Pages" : open ? "Collapse sidebar" : "Expand sidebar");
+  toggle.dataset.action = open ? "collapse-side" : "expand-side";
+  $(".side-body").inert = !open;
+  el.workspace.classList.toggle("collapsed", !open && !phoneWidth.matches);
   const width = Number(store.get("sidew"));
   if (width >= SIDE_MIN && width <= SIDE_MAX) {
-    el.workspace.style.setProperty("--side-w", `${width}px`);
+    el.page.style.setProperty("--saved-side", `${width}px`);
   } else {
-    el.workspace.style.removeProperty("--side-w");
+    el.page.style.removeProperty("--saved-side");
   }
 }
 
+phoneWidth.addEventListener("change", applySide);
+overlayWidth.addEventListener("change", applySide);
 applySide();
 
 const resize = $("[data-resize]");
 if (resize) {
   resize.addEventListener("pointerdown", (e) => {
     if (!el.workspace || el.workspace.classList.contains("collapsed")) return;
-    if (matchMedia("(max-width: 760px)").matches) return;
+    if (overlayWidth.matches) return;
     e.preventDefault();
     const startX = e.clientX;
     const startW = el.workspace.getBoundingClientRect
@@ -4673,7 +5025,7 @@ if (resize) {
       : SIDE_MIN;
     const move = (ev) => {
       const next = Math.min(SIDE_MAX, Math.max(SIDE_MIN, startW + ev.clientX - startX));
-      el.workspace.style.setProperty("--side-w", `${next}px`);
+      el.page.style.setProperty("--saved-side", `${next}px`);
     };
     const up = (ev) => {
       resize.releasePointerCapture?.(ev.pointerId);
@@ -4681,6 +5033,7 @@ if (resize) {
       window.removeEventListener("pointerup", up);
       const next = Math.round(document.getElementById("side").getBoundingClientRect().width);
       store.set("sidew", String(Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))));
+      applySide();
     };
     resize.setPointerCapture?.(e.pointerId);
     window.addEventListener("pointermove", move);
@@ -4782,6 +5135,10 @@ function openMove(pageId) {
 }
 
 let switcherIndex = 0;
+let switcherOpener;
+let switcherHits = [];
+const switcherScope = $("[data-switcher-scope]");
+const switcherPreview = $("[data-switcher-preview]");
 
 function switcherItems(query) {
   const hits = [];
@@ -4793,63 +5150,134 @@ function switcherItems(query) {
     hits.push({ kind: "rename", label: "Rename variable", shortcut: "F2" });
   }
   const q = query.trim().toLowerCase();
+  const paths = folderPaths();
   const addPage = (id, text, concealed) => {
+    if (syncPlaces && switcherScope.value !== "all" && syncSectionOf(id) !== switcherScope.value) return;
     const label = concealed ? LOCKED_PAGE : heading(text);
-    const hay = concealed ? label : `${label}\n${text}`;
-    if (!q || hay.toLowerCase().includes(q)) hits.push({ kind: "page", id, label });
+    const context = pageContext(id, paths);
+    const at = q ? text.toLowerCase().indexOf(q) : -1;
+    if (at < 0 && !`${label}\n${context}`.toLowerCase().includes(q)) return;
+    let snippet = "";
+    if (at >= 0 && !label.toLowerCase().includes(q)) {
+      const start = Math.max(text.lastIndexOf("\n", at) + 1, at - 24);
+      snippet = (start === at - 24 ? "…" : "") + text.slice(start, at + q.length + 64).split("\n")[0];
+    }
+    hits.push({ kind: "page", id, label, context, snippet, concealed });
   };
   if (state.shared) addPage("shared", state.shared.text, false);
   for (const id of state.order) addPage(id, pageConcealed(id) ? "" : shownPlain(id), pageConcealed(id));
   return hits;
 }
 
+function markMatch(node, text, query) {
+  const at = query ? text.toLowerCase().indexOf(query) : -1;
+  if (at < 0) {
+    node.textContent = text;
+    return;
+  }
+  const match = document.createElement("mark");
+  match.textContent = text.slice(at, at + query.length);
+  node.append(text.slice(0, at), match, text.slice(at + query.length));
+}
+
+function highlightSwitcher() {
+  const hit = switcherHits[switcherIndex];
+  switcherPreview.hidden = !hit?.id || hit.concealed;
+  if (!hit) {
+    el.switcherQuery.removeAttribute("aria-activedescendant");
+    return;
+  }
+  const current = el.switcherHits.children[switcherIndex];
+  $("[aria-selected]", el.switcherHits)?.removeAttribute("aria-selected");
+  current.setAttribute("aria-selected", "true");
+  el.switcherQuery.setAttribute("aria-activedescendant", current.id);
+  current.scrollIntoView({ block: "nearest" });
+}
+
 function renderSwitcher() {
   if (!el.switcherHits) return;
-  const hits = switcherItems(el.switcherQuery.value);
+  const query = el.switcherQuery.value.trim().toLowerCase();
+  const hits = switcherItems(query);
+  const selected = switcherHits[switcherIndex]?.id;
+  if (selected) switcherIndex = Math.max(0, hits.findIndex(hit => hit.id === selected));
+  switcherHits = hits;
   if (switcherIndex >= hits.length) switcherIndex = Math.max(0, hits.length - 1);
   el.switcherHits.replaceChildren();
+  $("[data-switcher-count]").textContent = hits.length
+    ? `${hits.length} ${hits.length === 1 ? "result" : "results"} · ↑ ↓ to choose`
+    : "No results";
   if (!hits.length) {
     const empty = document.createElement("p");
     empty.className = "confirm-note";
-    empty.textContent = "No matching page";
+    empty.textContent = "No matching pages. Try another title, folder, handle or line.";
     el.switcherHits.append(empty);
-    return;
   }
   hits.forEach((hit, i) => {
     const button = document.createElement("button");
     button.type = "button";
+    button.id = `page-hit-${i}`;
+    button.tabIndex = -1;
+    button.setAttribute("role", "option");
     const label = document.createElement("span");
-    label.textContent = hit.label;
+    markMatch(label, hit.label, query);
     button.append(label);
+    for (const value of [hit.context, hit.snippet]) {
+      if (!value) continue;
+      const detail = document.createElement("small");
+      markMatch(detail, value, query);
+      button.append(detail);
+    }
     if (hit.shortcut) {
       const keys = document.createElement("kbd");
       keys.textContent = hit.shortcut;
       button.append(keys);
     }
-    if (i === switcherIndex) button.setAttribute("aria-selected", "true");
     button.addEventListener("click", () => followSwitcher(hit));
     el.switcherHits.append(button);
   });
+  highlightSwitcher();
 }
 
-function openSwitcher() {
+function openSwitcher(resume = false) {
   if (EMBED || !el.switcher) return;
+  if (!resume) {
+    switcherOpener = el.menu.contains(document.activeElement) ? el.menuButton : document.activeElement;
+    switcherIndex = 0;
+    switcherHits = [];
+    el.switcherQuery.value = "";
+    switcherScope.hidden = !syncPlaces;
+    switcherScope.replaceChildren(new Option("All pages", "all"), new Option(syncPlaces?.vaultName || "My pages", "vault"), new Option("On this device", "local"));
+  }
+  closeSideMenus();
   closeMenu();
   closeRowMenu();
   closeMove();
-  switcherIndex = 0;
-  el.switcherQuery.value = "";
   el.switcher.hidden = false;
   renderSwitcher();
   el.switcherQuery.focus();
 }
 
-function closeSwitcher() {
-  if (el.switcher) el.switcher.hidden = true;
+function closeSwitcher(restore = true) {
+  if (el.switcher.hidden) return;
+  el.switcher.hidden = true;
+  el.switcherHits.replaceChildren();
+  if (restore) {
+    switcherHits = [];
+    if (switcherOpener === view.contentDOM) view.focus();
+    else if (switcherOpener?.isConnected && switcherOpener !== document.body) switcherOpener.focus({ preventScroll: true });
+    else el.menuButton.focus();
+  }
 }
 
-function followSwitcher(hit) {
-  closeSwitcher();
+function followSwitcher(hit, inspect = false) {
+  if (!hit) return;
+  if (inspect && hit.id && !hit.concealed) {
+    closeSwitcher(false);
+    openPagePreview(hit.id, null, true);
+    return;
+  }
+  closeSwitcher(false);
+  switcherHits = [];
   if (hit.kind === "new-folder") addFolder(null);
   else if (hit.kind === "move") openMove(state.active);
   else if (hit.kind === "rename") renameAtCaret();
@@ -4943,6 +5371,7 @@ function openRowMenu(row, x, y, anchor) {
   }
   const ends = siblingEnds(state.tree, id);
   const items = [];
+  if (!pageConcealed(id)) items.push({ label: "Preview & share…", run: () => openPagePreview(id, row) });
   if (!ends.first) items.push({ label: "Move up", run: () => nudge(id, -1) });
   if (!ends.last) items.push({ label: "Move down", run: () => nudge(id, 1) });
   items.push({
@@ -5220,20 +5649,25 @@ el.renameInput?.addEventListener("keydown", (e) => {
   }
 });
 
-el.switcherQuery?.addEventListener("input", () => {
+function filterSwitcher() {
+  switcherHits = [];
   switcherIndex = 0;
   renderSwitcher();
-});
+}
+el.switcherQuery?.addEventListener("input", filterSwitcher);
+switcherScope.addEventListener("change", filterSwitcher);
+switcherPreview.addEventListener("click", () => followSwitcher(switcherHits[switcherIndex], true));
 el.switcherQuery?.addEventListener("keydown", (e) => {
-  const hits = switcherItems(el.switcherQuery.value);
+  if (e.isComposing) return;
+  const hits = switcherHits;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     if (!hits.length) return;
     switcherIndex = (switcherIndex + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
-    renderSwitcher();
+    highlightSwitcher();
   } else if (e.key === "Enter") {
     e.preventDefault();
-    if (hits[switcherIndex]) followSwitcher(hits[switcherIndex]);
+    followSwitcher(hits[switcherIndex], e.shiftKey);
   } else if (e.key === "Escape") {
     e.preventDefault();
     e.stopPropagation();
@@ -5272,6 +5706,7 @@ function restoreCaret(snap) {
 }
 
 function takeDrawerTap(event) {
+  if (pageDecision()) return;
   if (drawerTap) {
     event.preventDefault();
     event.stopPropagation();
@@ -5309,6 +5744,7 @@ const SWIPE_HOLD = 250;
 let swipe = null;
 
 function swipeStart(event) {
+  if (pageDecision()) return;
   swipe = null;
   if (event.touches.length !== 1 || drag || !matchMedia("(max-width: 760px)").matches) return;
   const node = event.target instanceof Element ? event.target : event.target?.parentElement;
@@ -5422,8 +5858,7 @@ document.addEventListener("click", (e) => {
       queueMicrotask(() => focusMenuItem(0));
     }
   } else if (!e.target.closest?.("[data-menu]")) closeMenu();
-  if (e.target.closest?.(".sheets-toggle")) setDrawer(!el.page.classList.contains("drawer"));
-  else if (e.target.closest?.("[data-scrim]")) setDrawer(false);
+  if (e.target.closest?.("[data-scrim]")) setDrawer(false);
 });
 
 function showMenuPanel(name) {
@@ -5469,16 +5904,85 @@ function inNameField(target) {
   return !!node?.closest("input[data-rename-input], .rename-pop input, input[data-handle-input]");
 }
 
+function pageDecision() {
+  if (!el.confirm.hidden) return el.confirm;
+  if (!el.pick.hidden) return el.pick;
+  if (!el.switcher.hidden) return el.switcher;
+  if (!el.settings.hidden) return null;
+  if (!el.pagePreview.hidden) return el.pagePreview;
+  if (preview) return el.preview;
+  return null;
+}
+
+function decisionItems(panel) {
+  const items = settingsFocusable(panel);
+  if (panel === el.preview) items.push(el.previewBody);
+  return items;
+}
+
+function cancelQuestion() {
+  const mode = el.confirm.dataset.mode;
+  sourceReview = null;
+  el.confirm.hidden = true;
+  if (mode === "purge" && preview) $('[data-action="purge-trash"]').focus();
+  else if (mode === "empty") $(".deleted-empty")?.focus();
+  else if (mode === "connect") $("[data-sources]").focus();
+  else if (el.page.classList.contains("drawer")) sideSearch.focus({ preventScroll: true });
+  else if (el.settings.hidden) el.menuButton.focus();
+}
+
+addEventListener("focusin", event => {
+  const panel = pageDecision();
+  if (!panel || panel.contains(event.target) || (panel === el.preview && event.target === el.previewBody)) return;
+  const safe = $("[data-confirm-no], [data-pick-later], [data-switcher-query]", panel);
+  (safe || decisionItems(panel)[0])?.focus({ preventScroll: true });
+}, true);
+
+addEventListener("click", event => {
+  const panel = pageDecision();
+  if (!panel || panel.contains(event.target) || (panel === el.preview && event.target === el.previewBody)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
 addEventListener(
   "keydown",
   (e) => {
+    const panel = pageDecision();
+    const mod = e.ctrlKey || e.metaKey;
+    if (panel) {
+      if (e.key === "Escape" || (mod && !e.shiftKey && (panel === el.switcher && e.key.toLowerCase() === "j"
+          || panel === el.pagePreview && e.key.toLowerCase() === "p"))) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat || e.isComposing) return;
+        if (panel === el.confirm) cancelQuestion();
+        else if (panel === el.pick) deferPick();
+        else if (panel === el.switcher) closeSwitcher();
+        else if (panel === el.pagePreview) closePagePreview(true);
+        else backToTrash(preview.id);
+      } else if (e.key === "Tab") {
+        const items = decisionItems(panel);
+        const index = items.indexOf(document.activeElement);
+        if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+          e.preventDefault();
+          (e.shiftKey ? items.at(-1) : items[0])?.focus();
+        }
+      } else if ((mod && ["f", "p", "j", "s", "m", "l", "b", ",", "\\"].includes(e.key.toLowerCase()))
+          || (e.target instanceof Node && !panel.contains(e.target) && e.target !== el.previewBody)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     if (!el.settings.hidden) {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      if (mod && !e.shiftKey && !e.altKey) {
         if (e.key === "\\" && pagesReady && !nestedDialogOpen()) toggleAnswers();
         if ([",", "\\", "j", "p", "b", "f"].includes(e.key.toLowerCase())) e.preventDefault();
       }
       return;
     }
+    if (mod && nestedDialogOpen()) return;
     if (e.key === "Escape" && !pageFindBar.hidden && (pageFindBar.contains(e.target) || view.hasFocus)) {
       e.preventDefault(); e.stopPropagation(); closePageFind(); return;
     }
@@ -5517,7 +6021,7 @@ addEventListener(
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      if (matchMedia("(max-width: 760px)").matches) {
+      if (overlayWidth.matches) {
         setDrawer(!el.page.classList.contains("drawer"));
       } else if (el.workspace) {
         setSide(el.workspace.classList.contains("collapsed"));
@@ -5540,10 +6044,12 @@ addEventListener(
         nudge(state.active, e.key === "ArrowUp" ? -1 : 1);
       }
     }
-    // Ctrl+Shift+L copies a share link, as in the desktop app.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      if (pagesReady) action("share");
+      if (pagesReady && !refuseConcealed()) {
+        openPagePreview();
+        $('[name="output"][value="link"]').click();
+      }
     }
     // Ctrl+, opens settings. Ctrl+\ hides the answers column. Ctrl+P previews
     // the page (and must not open the browser's print dialog).
@@ -5597,19 +6103,6 @@ addEventListener("keydown", (e) => {
       else if (backFromSync()) return;
       else if (!settingsBack.hidden) showSettingsTab();
       else closeSettings();
-      return;
-    }
-    if (el.pick && !el.pick.hidden) {
-      choosePick(false);
-      return;
-    }
-    if (el.confirm && !el.confirm.hidden) {
-      el.confirm.hidden = true;
-      return;
-    }
-    if (pagePreviewOpen) {
-      closePagePreview();
-      view.focus();
       return;
     }
     if (el.menu && !el.menu.hidden && el.menu.querySelector('[data-menu-panel="copy"]:not([hidden])')) {
@@ -5687,14 +6180,28 @@ $("[data-sync-move-yes]")?.addEventListener("click", commitSyncMove);
 $("[data-sync-move-no]")?.addEventListener("click", closeSyncMove);
 $("[data-sync-dest-cancel]")?.addEventListener("click", closeSyncDest);
 $("[data-confirm-yes]")?.addEventListener("click", () => {
-  if (el.confirm.dataset.mode !== "update") return commitDelete();
+  const mode = el.confirm.dataset.mode;
+  if (["save-linked", "desktop", "connect"].includes(mode)) {
+    el.confirm.hidden = true;
+    return acceptSources(mode);
+  }
+  if (mode === "discard") {
+    el.confirm.hidden = true;
+    if (state.active !== "shared" || !state.shared) return;
+    state.shared.text = state.shared.original;
+    rememberSharedDraft();
+    return deleteSheet();
+  }
+  if (mode !== "update") return commitDelete();
   el.confirm.hidden = true;
   if (state.active !== "shared" || !state.shared) return;
   saveShared();
   applyUpdate();
 });
-$("[data-confirm-no]")?.addEventListener("click", () => {
-  if (el.confirm) el.confirm.hidden = true;
+$("[data-confirm-no]")?.addEventListener("click", cancelQuestion);
+$("[data-save-draft]").addEventListener("click", () => {
+  el.confirm.hidden = true;
+  action("save-shared");
 });
 $("[data-pick-keep]")?.addEventListener("click", () => choosePick(false));
 $("[data-pick-other]")?.addEventListener("click", () => choosePick(true));
@@ -5812,22 +6319,28 @@ async function copyLater(pending) {
     try {
       const blob = pending.then((t) => new Blob([t], { type: "text/plain" }));
       await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-      return;
+      return true;
     } catch {}
   }
-  await copy(await pending);
+  return copy(await pending);
 }
 
 async function copy(text) {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     const t = document.createElement("textarea");
     t.value = text;
-    document.body.append(t);
+    (pageDecision() || document.body).append(t);
     t.select();
-    document.execCommand("copy");
-    t.remove();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      t.remove();
+    }
   }
 }
 
@@ -5841,7 +6354,11 @@ function swatchOr(color) {
 
 function answerLabel(display) {
   const b = document.createElement("b");
-  b.textContent = display;
+  if (display.length > 24 && display.includes(",")) {
+    const groups = display.split(",");
+    b.append(groups.shift());
+    for (const group of groups) b.append(",", document.createElement("wbr"), group);
+  } else b.textContent = display;
   return b;
 }
 
@@ -5849,15 +6366,6 @@ function copiedMessage(value) {
   const span = document.createElement("span");
   span.append("Copied ");
   span.append(answerLabel(value));
-  return span;
-}
-
-function linkCopied(count, note) {
-  const span = document.createElement("span");
-  span.append(count ? `Link copied (${count} characters). ` : "Link copied. ");
-  const small = document.createElement("small");
-  small.textContent = note;
-  span.append(small);
   return span;
 }
 
@@ -5958,24 +6466,58 @@ function standalone() {
 // bar and the page move back down to where the screen is looking. Together
 // the two keep the whole app inside what is visible: the bar at the top, and
 // the last line of the page just above the keys.
-let keyboardUp = false;
+let keyboardHeight = 0;
+
+function revealCaret() {
+  if (!view.hasFocus) return;
+  view.requestMeasure({
+    key: revealCaret,
+    read(view) {
+      const box = view.scrollDOM.getBoundingClientRect();
+      const caret = view.coordsAtPos(view.state.selection.main.head, -1);
+      if (!caret) return 0;
+      const row = view.contentDOM.querySelector(".math-active")?.getBoundingClientRect();
+      const target = row && row.height <= box.height ? row : caret;
+      if (target.top < box.top) return Math.floor(target.top - box.top);
+      if (target.bottom > box.bottom) return Math.ceil(target.bottom - box.bottom);
+      return 0;
+    },
+    write(delta, view) {
+      if (delta && view.hasFocus) view.scrollDOM.scrollTop += delta;
+    },
+  });
+}
 
 function noteKeyboard() {
   const vv = window.visualViewport;
   // A pinch-zoom also shrinks the visual viewport. That is not a keyboard.
   const plain = vv && Math.abs(vv.scale - 1) < 0.01;
   const top = plain ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-  const covered = plain ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+  const lost = plain ? Math.max(0, Math.round(window.innerHeight - vv.height)) : 0;
+  const covered = Math.max(0, lost - top);
   document.documentElement.style.setProperty("--vv-top", `${top}px`);
   document.body.style.setProperty("--kb", `${covered}px`);
-  const up = covered > 80;
-  if (up && !keyboardUp && view?.hasFocus) {
-    // The page just got shorter. Keep the caret in what is left of it.
-    requestAnimationFrame(() => view.dispatch({ selection: view.state.selection, scrollIntoView: true }));
-  }
-  keyboardUp = up;
-  // The sidebar has about half its height left. It drops what it can spare.
+  const up = lost > 80;
   el.page.classList.toggle("kb-up", up);
+  if (up && !keyboardHeight) paintLineTools(view.state);
+  if (up && lost !== keyboardHeight) revealCaret();
+  keyboardHeight = up ? lost : 0;
+}
+
+function noteSegments() {
+  const segments = window.viewport?.segments ?? window.visualViewport?.segments;
+  const root = document.documentElement;
+  delete root.dataset.panels;
+  if (segments?.length !== 2) return;
+  const [a, b] = Array.from(segments).sort((a, b) => a.top - b.top || a.left - b.left);
+  if (a.right < b.left) {
+    root.dataset.panels = "book";
+    root.style.setProperty("--panel-left", `${a.right}px`);
+    root.style.setProperty("--panel-right", `${b.left}px`);
+  } else if (a.bottom < b.top) {
+    root.dataset.panels = "stacked";
+    root.style.setProperty("--panel-bottom", `${a.bottom}px`);
+  }
 }
 
 // The unfolded Home Screen can extend under the camera or end at the native
@@ -5996,7 +6538,14 @@ function noteIsland() {
 if (window.visualViewport) {
   visualViewport.addEventListener("resize", noteKeyboard);
   visualViewport.addEventListener("scroll", noteKeyboard);
+  noteKeyboard();
 }
+for (const axis of ["horizontal", "vertical"]) {
+  matchMedia(`(${axis}-viewport-segments: 2)`).addEventListener("change", noteSegments);
+}
+addEventListener("resize", noteSegments);
+noteSegments();
+new ResizeObserver(revealCaret).observe(view.scrollDOM);
 addEventListener("resize", noteIsland);
 noteIsland();
 
@@ -6051,7 +6600,9 @@ function activateUpdate(waiting) {
 async function applyUpdate() {
   if (state.shared && state.shared.text !== state.shared.original) {
     if (state.active !== "shared") select("shared");
-    el.confirmText.textContent = "Save a copy of this shared page before reloading?";
+    const sources = linkedSources(state.shared.text, pageCatalog(null)).names;
+    el.confirmText.textContent = "Save a copy of this shared page before reloading?" + (sources
+      ? ` Saving uses pages with matching handles. They may be unrelated and change the answers.\n\n${sources}` : "");
     el.confirm.dataset.mode = "update";
     confirmButton("Save and reload", false);
     el.confirm.hidden = false;
@@ -6434,6 +6985,7 @@ async function compileEngine() {
 async function start() {
   setPagesReady(false);
   [engineModule] = await Promise.all([compileEngine(), storeReady()]);
+  applySide();
   settings = loadSettings();
   applySettings();
   const persistNote = $("[data-persist-note]");
