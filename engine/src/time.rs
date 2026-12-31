@@ -6,12 +6,19 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+#[cfg(not(target_os = "ios"))]
+use chrono::Local;
 use chrono::{
-    DateTime, Datelike, Days, Duration, Local, Months, NaiveDate, NaiveDateTime, NaiveTime,
-    TimeZone, Timelike, Utc, Weekday,
+    DateTime, Datelike, Days, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
+    Timelike, Utc, Weekday,
 };
 use chrono_tz::Tz;
+#[cfg(target_os = "ios")]
+use ios::Local;
 use regex::Regex;
+
+#[cfg(any(target_os = "ios", test))]
+mod ios;
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -235,10 +242,15 @@ impl Zone {
     fn to_utc(self, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
         let naive = date.and_time(time);
         match self {
-            Zone::Local => Local
-                .from_local_datetime(&naive)
-                .earliest()
-                .map(|t| t.to_utc()),
+            Zone::Local => {
+                let times = Local.from_local_datetime(&naive);
+                if cfg!(target_os = "ios") {
+                    times.latest()
+                } else {
+                    times.earliest()
+                }
+                .map(|t| t.to_utc())
+            }
             Zone::Tz(tz) => tz
                 .from_local_datetime(&naive)
                 .earliest()
