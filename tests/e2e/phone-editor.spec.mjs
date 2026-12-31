@@ -94,6 +94,29 @@ test("the first line takes a tap on the first frame after picking a page", async
   expect(await transition()).toBe(opening);
 });
 
+test("Escape before the rename field's selectionchange keeps the next edit in place", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const text = "# Trip Budget\nfare = 12\n3 * fare";
+  await open(page, text);
+  await expect(page.locator(".res").last()).toHaveText("36");
+  await caret(page, 3);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.locator("[data-menu-button]").tap();
+  await expect(page.locator(".cm-editor")).not.toHaveClass(/cm-focused/);
+  await page.evaluate(() => {
+    window.addEventListener("click", () => {
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true,
+      }));
+    }, { once: true });
+  });
+  await page.getByRole("menuitem", { name: "Rename variable" }).tap();
+  await expect(page.locator(".cm-content")).toBeFocused();
+  expect(await page.evaluate(() => getSelection().toString())).toBe("e");
+  await page.keyboard.press("m");
+  expect(await documentText(page)).toBe("# Trip Budget\nfare = 12\n3 * farm");
+});
+
 test("typing between offscreen lines preserves both ends of a page, including on reload", async ({ page }) => {
   const lines = Array.from({ length: 140 }, (_, i) => `// Stop ${i}`);
   lines[0] = "# Trip Budget";

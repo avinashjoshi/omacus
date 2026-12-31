@@ -763,6 +763,14 @@ function focusOpenedPage() {
   else view.contentDOM.blur();
 }
 
+function focusEditorSelection(view) {
+  view.focus();
+  const { anchor, head } = view.state.selection.main;
+  const start = view.domAtPos(anchor);
+  const end = view.domAtPos(head);
+  document.getSelection()?.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+}
+
 let settings = loadSettings();
 
 function saveSettings() {
@@ -1027,13 +1035,8 @@ function closeSettings() {
   $("[data-reset-confirmation]", el.settings).hidden = true;
   const back = settingsOpener;
   settingsOpener = null;
-  if (back && back === view?.contentDOM) {
-    view.focus();
-    const { anchor, head } = view.state.selection.main;
-    const start = view.domAtPos(anchor);
-    const end = view.domAtPos(head);
-    document.getSelection()?.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
-  } else if (back && document.contains(back)) back.focus({ preventScroll: true });
+  if (back && back === view?.contentDOM) focusEditorSelection(view);
+  else if (back && document.contains(back)) back.focus({ preventScroll: true });
 }
 
 addEventListener("focusin", () => {
@@ -3525,7 +3528,7 @@ function openRename(view, utf16) {
       event.preventDefault();
       event.stopPropagation();
       closeRename();
-      view.focus();
+      focusEditorSelection(view);
     }
   });
   const note = document.createElement("div");
