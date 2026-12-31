@@ -287,8 +287,8 @@ check(/\.bar \.icon-btn \{[^}]*background-color: var\(--app-bg\)/.test(css), "bu
 check(/html:has\(body\.app-page\) \{[^}]*background: var\(--app-bg\)/.test(css), "the safe area matches the page");
 check(css.includes("border-bottom: 1px solid var(--app-line-strong)"), "the top bar has a clear bottom edge");
 check(
-  /\.compact \.settings-card \{[^}]*height: 100%;[^}]*padding: [^;]*var\(--safe-bottom\)/.test(css)
-    && /\.compact \.settings-head \{[^}]*padding-top: var\(--safe-top\)/.test(css),
+  /@container settings [^{]+\{\s*\.settings-card \{[^}]*height: 100%;[^}]*padding: [^;]*var\(--safe-bottom\)/.test(css)
+    && /\.settings-head \{[^}]*padding-top: var\(--safe-top\)/.test(css),
   "full-height Settings keeps the title and controls inside phone safe areas",
 );
 check(/\.drawer-scrim \{[^}]*position: fixed/.test(css), "the drawer scrim covers the page");

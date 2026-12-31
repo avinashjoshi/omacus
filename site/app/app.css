@@ -1390,11 +1390,10 @@ body.answers-inline .res {
   position: fixed;
   z-index: 40;
   inset: var(--vv-top, 0px) 0 var(--kb, 0px);
+  container: settings / size;
   display: grid;
   place-items: center;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  padding: max(var(--safe-top), var(--space-4)) max(var(--safe-right), var(--island, 0px), var(--space-4))
-    max(var(--safe-bottom), var(--space-4)) max(var(--safe-left), var(--space-4));
 }
 
 .settings-scrim {
@@ -1406,13 +1405,15 @@ body.answers-inline .res {
 }
 
 .settings-card {
+  --edge-x: max(var(--safe-left), var(--safe-right), var(--island, 0px), var(--space-4));
+  --edge-y: max(var(--safe-top), var(--safe-bottom), var(--space-4));
   --gutter: var(--space-5);
   --head: 60px;
   position: relative;
   display: grid;
   grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
-  width: min(844px, 100%);
-  height: min(560px, 100%);
+  width: min(844px, 100% - 2 * var(--edge-x));
+  height: min(560px, 100% - 2 * var(--edge-y));
   overflow: clip;
   border: 1px solid var(--app-line);
   border-radius: var(--radius-md);
@@ -1531,8 +1532,7 @@ body.answers-inline .res {
   stroke-linejoin: round;
 }
 
-.settings-tabs [aria-selected="true"] svg,
-.compact .settings-tabs svg {
+.settings-tabs [aria-selected="true"] svg {
   color: var(--app-accent);
 }
 
@@ -1717,76 +1717,78 @@ body.answers-inline .res {
   color: var(--app-warning);
 }
 
-.settings.compact {
-  padding: 0;
-}
+@container settings (width < 800px) or (height < 470px) {
+  .settings-card {
+    --compact: 1;
+    --gutter: var(--space-4);
+    --head: 56px;
+    width: 100%;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 max(var(--safe-right), var(--island, 0px)) var(--safe-bottom) var(--safe-left);
+    border: 0;
+    border-radius: 0;
+  }
 
-.compact .settings-card {
-  --gutter: var(--space-4);
-  --head: 56px;
-  width: 100%;
-  height: 100%;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 0 max(var(--safe-right), var(--island, 0px)) var(--safe-bottom) var(--safe-left);
-  border: 0;
-  border-radius: 0;
-}
+  .settings-head {
+    min-height: calc(var(--head) + var(--safe-top));
+    padding-top: var(--safe-top);
+  }
 
-.compact .settings-head {
-  min-height: calc(var(--head) + var(--safe-top));
-  padding-top: var(--safe-top);
-}
+  .settings-rail {
+    grid-row: 2;
+    border: 0;
+    background: var(--app-bg);
+  }
 
-.compact .settings-rail {
-  grid-row: 2;
-  border: 0;
-  background: var(--app-bg);
-}
+  .settings-rail:has(~ [data-settings-panel]:not([hidden])),
+  .settings-label,
+  .settings-version {
+    display: none;
+  }
 
-.compact .settings-label,
-.compact .settings-version {
-  display: none;
-}
+  .settings-tabs {
+    padding: var(--space-2) var(--gutter);
+    gap: 0;
+  }
 
-.compact .settings-tabs {
-  padding: var(--space-2) var(--gutter);
-  gap: 0;
-}
+  .settings-tabs button {
+    gap: var(--space-4);
+    padding: var(--space-4) 0;
+    color: var(--app-fg);
+    font-size: var(--type-title);
+    border-radius: 0;
+  }
 
-.compact .settings-tabs button {
-  gap: var(--space-4);
-  padding: var(--space-4) 0;
-  color: var(--app-fg);
-  font-size: var(--type-title);
-  border-radius: 0;
-}
+  .settings-tabs button + button {
+    border-top: 1px solid var(--app-line);
+  }
 
-.compact .settings-tabs button + button {
-  border-top: 1px solid var(--app-line);
-}
+  .settings-tabs button::after {
+    content: "";
+    width: var(--space-2);
+    height: var(--space-2);
+    flex: none;
+    border: solid var(--app-dim);
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+    margin-left: auto;
+    margin-right: var(--space-1);
+  }
 
-.compact .settings-tabs button::after {
-  content: "";
-  width: var(--space-2);
-  height: var(--space-2);
-  flex: none;
-  border: solid var(--app-dim);
-  border-width: 1.5px 1.5px 0 0;
-  transform: rotate(45deg);
-  margin-left: auto;
-  margin-right: var(--space-1);
-}
+  .settings-tabs svg { color: var(--app-accent); }
 
-.compact .settings-tabs small {
-  display: block;
-  font-size: var(--type-body);
-  font-weight: 400;
-  margin-top: var(--space-1);
-  overflow-wrap: anywhere;
-}
+  .settings-tabs small {
+    display: block;
+    font-size: var(--type-body);
+    font-weight: 400;
+    margin-top: var(--space-1);
+    overflow-wrap: anywhere;
+  }
 
-.compact [data-settings-back]:not([hidden]) + h2 {
-  font-size: var(--type-title);
+  [data-settings-back]:not([hidden]) + h2 {
+    font-size: var(--type-title);
+  }
 }
 
 @media (max-width: 520px) {

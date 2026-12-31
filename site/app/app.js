@@ -862,7 +862,7 @@ for (const version of $$("[data-settings-version]")) version.textContent = `v${A
 $("#summary-updates").textContent = `Omacus v${APP_VERSION}`;
 
 function compactSettings() {
-  return el.settings.clientWidth < 800 || el.settings.clientHeight < 470;
+  return getComputedStyle($(".settings-card")).getPropertyValue("--compact").trim() === "1";
 }
 
 function showSettingsTab(name, resizing = false) {
@@ -870,7 +870,6 @@ function showSettingsTab(name, resizing = false) {
   const index = compact && !name;
   if (name) lastSection = name;
   const current = settingsTabs.find(button => button.dataset.settingsTab === lastSection);
-  el.settings.classList.toggle("compact", compact);
   settingsRail.hidden = compact && !index;
   settingsBack.hidden = !compact || index;
   $("#settings-title").textContent = index ? "Settings" : $(`#section-${lastSection}`).textContent;
@@ -914,7 +913,7 @@ settingsNav.addEventListener("keydown", event => {
 
 new ResizeObserver(() => {
   if (el.settings.hidden) return;
-  if (compactSettings() !== el.settings.classList.contains("compact")) showSettingsTab(lastSection, true);
+  if (compactSettings() !== (settingsNav.getAttribute("role") === "navigation")) showSettingsTab(lastSection, true);
   if (document.activeElement.closest("[data-settings-panel]")) document.activeElement.scrollIntoView({ block: "nearest" });
 }).observe(el.settings);
 
