@@ -72,6 +72,22 @@ fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
 }
 
 #[test]
+fn escape_after_switching_settings_sections_dismisses_sync() {
+    run_in_profile(|app| {
+        app.open_sync_tab();
+        frame(app, []);
+        assert_ne!(app.sync.screen, crate::sync::Screen::Closed);
+        app.help = Some(crate::help::Tab::Privacy);
+        frame(app, []);
+        frame(app, [press(Escape, Mods::NONE, false), release(Escape)]);
+        frame(app, []);
+        assert_eq!(app.sync.screen, crate::sync::Screen::Closed);
+        assert_eq!(app.help, None);
+        assert_eq!(app.store.current().id, "park");
+    });
+}
+
+#[test]
 fn shortcut_search_keeps_the_page_and_insertion_point() {
     run_in_profile(|app| {
         frame(

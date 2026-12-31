@@ -1760,13 +1760,13 @@ rental = rent + 50
             }
             return;
         }
-        if let Some(tab) = self.help {
+        if self.help.is_some() {
             if dismiss {
                 if egui::Popup::is_any_open(ctx) {
                     egui::Popup::close_all(ctx);
                 } else if help::compact(ctx.content_rect().size())
-                    && let Some(parent) = tab.back(true)
                     && !self.sync.frozen()
+                    && let Some(parent) = self.help.and_then(|tab| tab.back(true))
                 {
                     self.help = Some(parent);
                 } else {
