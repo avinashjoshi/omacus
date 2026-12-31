@@ -105,6 +105,11 @@ private final class Book {
 }
 
 actor Library {
+    #if canImport(Darwin)
+    private let queue = DispatchSerialQueue(label: "com.omacus.notebook", qos: .default)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    #endif
+
     private struct Envelope: Codable {
         let book: Data
         let active: String

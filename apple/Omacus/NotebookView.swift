@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct OmacusApp: App {
     @State private var workspace = Workspace()
+    @State private var regions = Regions()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            NotebookView(workspace: workspace)
+            NotebookView(workspace: workspace, regions: regions)
+                .background(RegionReader(regions: $regions))
                 .task { await workspace.open() }
                 .onChange(of: phase) {
                     if phase != .active { workspace.flush(background: true) }
@@ -18,9 +20,9 @@ struct OmacusApp: App {
 
 struct NotebookView: View {
     let workspace: Workspace
+    var regions = Regions()
     @State private var showingPages = false
     @State private var collapsed = false
-    @State private var regions = Regions()
 
     var body: some View {
         Group {
@@ -47,7 +49,6 @@ struct NotebookView: View {
                             .offset(x: panes.page.minX, y: panes.page.minY)
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-                    .background(RegionReader(regions: $regions))
                 }
                 .sheet(isPresented: $showingPages) { pages.presentationDragIndicator(.visible) }
             }
@@ -167,19 +168,23 @@ struct NotebookView: View {
                 Text("×").font(Font(Theme.mono)).frame(width: Theme.touch, height: Theme.touch)
             }.accessibilityLabel("Multiply")
             if let value = workspace.answers?.value(line, in: workspace.state) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Button {
-                        workspace.copy(line, revision: version)
-                    } label: {
-                        HStack(spacing: Theme.gap) {
-                            Image(systemName: workspace.copied == line ? "checkmark" : "doc.on.doc")
-                            Text(value).font(Font(Theme.mono))
-                        }.frame(minWidth: Theme.touch, minHeight: Theme.touch)
+                GeometryReader { space in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Button {
+                            workspace.copy(line, revision: version)
+                        } label: {
+                            HStack(spacing: Theme.gap) {
+                                Image(systemName: workspace.copied == line ? "checkmark" : "doc.on.doc")
+                                Text(value).font(Font(Theme.mono))
+                            }
+                            .frame(minWidth: max(Theme.touch, space.size.width),
+                                   minHeight: Theme.touch, alignment: .trailing)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("copy-current")
+                        .accessibilityLabel("Copy \(value)")
                     }
-                    .accessibilityIdentifier("copy-current")
-                    .accessibilityLabel("Copy \(value)")
                 }
-                .defaultScrollAnchor(.trailing)
                 .frame(height: Theme.touch)
             } else {
                 Spacer(minLength: 0)

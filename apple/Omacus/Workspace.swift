@@ -10,8 +10,8 @@ final class Workspace {
     private(set) var saveFailed = false
     private(set) var calculationFailed = false
     private(set) var copied: Int?
-    private var calculation: Task<Void, Never>?
-    private var write: Task<Void, Never>?
+    private(set) var calculation: Task<Void, Never>?
+    private(set) var write: Task<Void, Never>?
     private var feedback: Task<Void, Never>?
     private var change = 0
     private var saved = 0

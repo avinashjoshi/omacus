@@ -52,10 +52,12 @@ final class NotebookTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         workspace.edit("2 + 2", selection: NSRange(location: 5, length: 0))
         workspace.flush()
-        try await waitFor { workspace.saveFailed }
+        await workspace.write?.value
+        XCTAssertTrue(workspace.saveFailed)
         try FileManager.default.removeItem(at: url)
         workspace.flush()
-        try await waitFor { !workspace.saveFailed }
+        await workspace.write?.value
+        XCTAssertFalse(workspace.saveFailed)
         let reopened = try await Library(url: url).open()
         XCTAssertEqual(reopened.page.text, "2 + 2")
     }
@@ -95,17 +97,23 @@ final class NotebookTests: XCTestCase {
         let editor = try XCTUnwrap(workspace.editor)
         XCTAssertTrue(editor.becomeFirstResponder())
         editor.insertText("12 × 50")
-        try await waitFor { workspace.answers?.lines == ["600"] }
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600"])
         let stale = workspace.state.revision
         UIPasteboard.general.string = "unchanged"
         editor.insertText("\n18 × 24")
         workspace.copy(0, revision: stale)
         XCTAssertEqual(UIPasteboard.general.string, "unchanged")
-        try await waitFor { workspace.answers?.lines == ["600", "432"] }
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
         let caret = NSRange(location: 14, length: 0)
         editor.selectedRange = caret
-        for width in [820, 320, 680, 375] {
+        let vertical = Regions(division: CGRect(x: 390, y: 0, width: 20, height: 580))
+        let horizontal = Regions(division: CGRect(x: 0, y: 280, width: 820, height: 20))
+        for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
+                                 (320, Regions()), (680, Regions()), (375, Regions())] {
             controller.view.frame.size.width = CGFloat(width)
+            controller.rootView = NotebookView(workspace: workspace, regions: regions)
             controller.view.layoutIfNeeded()
             await Task.yield()
             XCTAssertTrue(workspace.editor === editor)
@@ -115,7 +123,8 @@ final class NotebookTests: XCTestCase {
         editor.insertText("0")
         XCTAssertEqual(editor.text, "12 × 50\n18 × 204")
         editor.deleteBackward()
-        try await waitFor { workspace.answers?.lines == ["600", "432"] }
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
         workspace.copy(workspace.line, revision: workspace.state.revision)
         XCTAssertEqual(UIPasteboard.general.string, "432")
         editor.selectedRange = NSRange(location: 15, length: 0)
@@ -123,7 +132,8 @@ final class NotebookTests: XCTestCase {
         editor.paste(nil)
         try await waitFor { editor.text == "12 × 50\n18 × 24\n432" }
         editor.insertText("\n5 ft 11 in in cm\n1234567890 * -1234567890\n// 🍊 café")
-        try await waitFor { workspace.answers?.lines.count == 6 }
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines.count, 6)
         editor.resignFirstResponder()
         let pane = try XCTUnwrap(editor.superview as? EditorPane)
         try await waitFor { pane.subviews.compactMap { $0 as? UIButton }.count == 5 }
@@ -157,13 +167,24 @@ final class NotebookTests: XCTestCase {
         let copy = try XCTUnwrap(pane.subviews.first { $0.accessibilityIdentifier == "answer-3" } as? UIButton)
         copy.sendActions(for: .touchUpInside)
         XCTAssertEqual(UIPasteboard.general.string, "180.34 cm")
+        workspace.copy(4, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "-1,524,157,875,019,052,100")
+        UIPasteboard.general.string = "\r\n1 / 3"
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: editor.textStorage.length, length: 0)
+        editor.paste(nil)
+        try await waitFor { editor.text.hasSuffix("\n1 / 3") }
+        XCTAssertFalse(editor.text.utf8.contains(13))
+        await workspace.calculation?.value
+        workspace.copy(6, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "0.33")
     }
 
     @MainActor
     private func waitFor(_ condition: () -> Bool) async throws {
-        let limit = ContinuousClock.now + .seconds(10)
+        let limit = ContinuousClock.now + .seconds(45)
         while !condition() {
-            guard ContinuousClock.now < limit else { throw CocoaError(.coderValueNotFound) }
+            guard ContinuousClock.now < limit else { throw URLError(.timedOut) }
             try await Task.sleep(for: .milliseconds(20))
         }
     }

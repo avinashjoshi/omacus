@@ -136,7 +136,7 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
             button.titleLabel?.numberOfLines = 0
             button.titleLabel?.textAlignment = .right
             button.contentHorizontalAlignment = .right
-            button.setTitle("= \(value)", for: .normal)
+            button.setTitle(answerLabel(value), for: .normal)
             button.setTitleColor(copied == line ? Theme.dim : Theme.accent, for: .normal)
             button.accessibilityIdentifier = "answer-\(line)"
             button.accessibilityLabel = "Copy \(value)"
@@ -161,6 +161,24 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
                 forCharacterRange: NSRange(location: 0, length: text.length), actualCharacterRange: nil)
         }
         setNeedsLayout()
+    }
+
+    private func answerLabel(_ value: String) -> String {
+        let pieces = value.split(separator: ",", omittingEmptySubsequences: false)
+        var label = "= " + pieces[0]
+        var row = label
+        for (i, piece) in pieces.dropFirst().enumerated() {
+            let candidate = row + "," + piece
+            let trial = candidate + (i + 2 < pieces.count ? "," : "")
+            if (trial as NSString).size(withAttributes: [.font: Theme.mono]).width > answerWidth {
+                label += ",\n" + piece
+                row = String(piece)
+            } else {
+                label += "," + piece
+                row = candidate
+            }
+        }
+        return label
     }
 
     func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<CGRect>,
@@ -191,6 +209,15 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { setNeedsLayout() }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange,
+                  replacementText text: String) -> Bool {
+        guard text.utf8.contains(13), range == textView.selectedRange,
+              textView.markedTextRange == nil else { return true }
+        textView.insertText(text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n"))
+        return false
+    }
 
     func textViewDidChange(_ textView: UITextView) {
         guard pageID == workspace.state.page.id else { return }

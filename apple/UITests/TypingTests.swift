@@ -24,8 +24,10 @@ final class TypingTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         app.buttons["New page"].tap()
         editor.typeText("37 + 4")
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        XCTAssertTrue(app.state == .runningBackground || app.state == .runningBackgroundSuspended)
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
@@ -47,6 +49,9 @@ final class TypingTests: XCTestCase {
     func testTypingThroughFold() throws {
         continueAfterFailure = false
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("No hinge on this device") }
+        guard #available(iOS 27.3, *) else {
+            throw XCTSkip("The Duo 27.2 simulator reports that setting the hinge angle is unsupported")
+        }
         let app = XCUIApplication()
         app.launch()
         let editor = app.textViews["editor"]
