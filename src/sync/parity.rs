@@ -12,6 +12,8 @@ use super::session::{
     CLIPBOARD_SECS, Chip, LocalPages, PARITY_ROWS, Screen, Session, should_clear,
 };
 
+mod mobile_peer;
+
 const HARBOR_ID: &str = "p3";
 const PARITY_PAGES: &[(&str, &str)] = &[
     ("trip", "Trip Budget\ndock fee 18\nmilk"),

@@ -35,3 +35,43 @@ with shared vault state or unresolved conflicts rather than editing them.
 Run `cargo test -p omacus-mobile` and, on Linux, `bash mobile/tests/smoke.sh`.
 The latter builds and links a C caller, saves two pages, then checks them
 again in a second process.
+
+## Foreground sync (Rust only)
+
+`omacus_mobile::sync` is a separate owner for a shared notebook. It does not
+change an offline book or add sync to the C API or Swift app. Run it on one
+serial background worker, not the editor thread.
+
+1. Supply a `Relay` callback that sends each request to the same trusted
+   origin, with its exact path, method, headers and body bytes. Never follow
+   redirects or log requests. Return the status and parsed JSON, including
+   for HTTP errors. Bound response sizes and timeouts in the transport.
+2. Call `Pairing::request` with the other device's invite code and a device
+   name. Poll `approved` while waiting in the foreground (the relay's
+   heartbeat expires after 30 seconds). Compare `numbers()` and `four_words()`
+   on both devices. Only after
+   the person confirms the match, call `confirm` with the matching values,
+   the current `omacus_save` bytes and explicit page IDs. `Waiting` means
+   the other device hasn't approved yet. Drop canceled pairings.
+3. `confirm` returns a `Session` containing the received pages and pending
+   copies of the selected pages. An empty selection shares nothing local.
+   Use `page_ids`, `page` and `edit` on this session, not the source book.
+   IDs belong to that session; do not overlay them on local pages by ID.
+4. **The checkpoint contains unencrypted device keys and private text.**
+   Before the first `sync`, after edits and after each successful exchange,
+   atomically replace the whole checkpoint under authenticated platform
+   encryption. Keep it out of logs, UI state, offline saves and backups.
+   `Session::reopen` takes only previously authenticated plaintext. Retain
+   the last good save on failure; never reset it. No platform store ships here.
+
+Each `sync` reads the signed v2 record and all its encrypted objects before
+publishing any changes. This restores the current object revisions and key
+wraps after restart. Only pending text is reconciled into that document,
+not a merge of the entire offline library or its history. A stale write
+gets one fresh read and retry. On error the session keeps its previous
+base and pending edits. Stop for `Conflict` or `NeedsReview`: no automatic
+choice between competing lines, deletion, lock handling or recovery fork.
+This is intended for small notebooks, not background or live sync.
+
+`cargo test -p omacus native_mobile_joins` exercises the Rust API against
+two desktop sessions and the repository's disposable loopback relay.

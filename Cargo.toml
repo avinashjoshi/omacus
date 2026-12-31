@@ -83,6 +83,7 @@ windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Sys
 
 [dev-dependencies]
 omacus-engine = { path = "engine" }
+omacus-mobile = { path = "mobile" }
 omacus-relay = { path = "relay" }
 
 [profile.release]

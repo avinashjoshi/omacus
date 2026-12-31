@@ -1,5 +1,7 @@
 //! C entry points for the serial, offline API in `include/omacus_mobile.h`.
 
+pub mod sync;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::mpsc::{Receiver, Sender, channel};
