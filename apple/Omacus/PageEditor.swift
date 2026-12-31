@@ -18,9 +18,7 @@ struct EditorView: UIViewRepresentable {
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
         if pane.editor.isEditable == blocked { pane.editor.isEditable = !blocked }
-        if !blocked, editing, workspace.editing, !pane.editor.isFirstResponder {
-            pane.editor.becomeFirstResponder()
-        }
+        if !blocked, editing { workspace.focusEditorIfNeeded() }
     }
 }
 
@@ -83,13 +81,21 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
         hint.text = "Try 12 × 50"
         hint.isUserInteractionEnabled = false
         addSubview(hint)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: UIWindow.didBecomeKeyNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, workspace.editing { editor.becomeFirstResponder() }
+        if window != nil { workspace.focusEditorIfNeeded() }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        guard let key = notification.object as? UIWindow, key === window,
+              workspace.editor === editor, !shared, pageID == Page.quickID else { return }
+        workspace.focusEditorIfNeeded()
     }
 
     func display(_ page: Page, answers: Answers?, copied: Int?, quickEntry: Int) {

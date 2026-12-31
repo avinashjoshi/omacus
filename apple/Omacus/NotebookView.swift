@@ -28,7 +28,7 @@ struct OmacusApp: App {
                         workspace.flush(background: true)
                     } else {
                         workspace.shared.foreground = true
-                        if workspace.editing { workspace.editor?.becomeFirstResponder() }
+                        workspace.focusEditorIfNeeded()
                     }
                 }
         }
