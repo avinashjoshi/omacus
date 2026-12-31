@@ -8,8 +8,8 @@ use std::time::Duration;
 #[test]
 #[ignore = "runs the built Apple simulator suite with a disposable desktop peer"]
 fn apple_foreground_peer() {
-    let (service, _, receipt) = peer(false);
-    let (ui, relay, edited) = peer(true);
+    let (service, _, receipt) = peer(Client::Apple);
+    let (ui, relay, edited) = peer(Client::AppleUi);
     let result = Command::new("bash")
         .args(["apple/simulator.sh", "phone", "test"])
         .env("TEST_RUNNER_OMACUS_PEER_PORT", service.to_string())
@@ -25,7 +25,28 @@ fn apple_foreground_peer() {
     }
 }
 
-fn peer(ui: bool) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
+#[test]
+#[ignore = "runs the installed Android fixture with a disposable desktop peer"]
+fn android_foreground_peer() {
+    let (control, relay, receipt) = peer(Client::Android);
+    let result = Command::new("bash")
+        .arg("android/tests/run.sh")
+        .args([control.to_string(), relay.to_string()])
+        .status()
+        .unwrap();
+    assert!(result.success());
+    receipt
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Android did not complete desktop exchange");
+}
+
+enum Client {
+    Apple,
+    AppleUi,
+    Android,
+}
+
+fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (done, received) = std::sync::mpsc::channel();
@@ -34,7 +55,7 @@ fn peer(ui: bool) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         let dir = tempfile::tempdir().unwrap();
         let (mut desktop, _reader) = linked_pair(dir.path(), &origin, &access);
-        let actions: &[&str] = if ui {
+        let actions: &[&str] = if matches!(client, Client::AppleUi) {
             &["start", "match", "approve", "return", "edited"]
         } else {
             &[
@@ -85,6 +106,9 @@ fn peer(ui: bool) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
                 "return" => {
                     desktop.sync_now().unwrap();
                     assert!(desktop.page_text("ferry") == Some("Ferry\n5 × 6"));
+                    if matches!(client, Client::Android) {
+                        assert!(desktop.page_text("normal_note") == Some("Quick calculation\n2 × 4"));
+                    }
                     assert!(desktop.page_text("private_note").is_none());
                     assert!(desktop.page_text("local-quick-calculation").is_none());
                     desktop.note_edit("map", "Map\nroute 7");
