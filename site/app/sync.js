@@ -3240,9 +3240,17 @@ export async function mountSync(api) {
   }
 
   function paintStatus() {
+    if (panel.closest("[hidden]")) return;
     const status = panel.querySelector("div[data-sync-linked]");
     if (!status || !state.member || !state.account) return;
     const offline = navigator.onLine === false || chip.dataset.state === "offline";
+    const unreadable = !!(state.saveMissed && state.saveError);
+    const devices = panel.querySelector("[data-device-heading]");
+    const title = unreadable ? "Last known devices" : "Linked devices";
+    if (devices.textContent !== title) devices.textContent = title;
+    for (const control of panel.querySelectorAll("[data-device-action], #sync-set-name, [data-sync-add]")) {
+      control.disabled = unreadable || state.busy || !!state.syncingNow;
+    }
     const local = api.pageStatus();
     const time = stamp => new Date(stamp).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
     const show = (selector, text) => {
@@ -3258,11 +3266,11 @@ export async function mountSync(api) {
       : local.pending ? "Saving here…" : local.saved === false ? "Couldn’t save here. Copy this page before closing."
       : local.saved ? time(local.saved) : "Not yet this session");
     show("[data-exchange]", lastExchange ? time(lastExchange) : "Not yet this session");
-    show("[data-sync-error]", state.saveMissed && state.saveError
-      ? "Can’t open the synced copy. Check on another device whether this one is still linked." : state.saveError);
+    show("[data-sync-error]", unreadable
+      ? "Can’t open the synced copy. Check on another device whether this one is still linked. Choose Sync now to retry." : state.saveError);
     show("[data-sync-progress]", offline ? "Sync will retry when you reconnect."
       : state.syncingNow ? "Checking for changes…" : pending ? "Changes waiting to sync." : "");
-    show("[data-page-scope]", local.id && local.id !== "shared"
+    show("[data-page-scope]", !unreadable && local.id && local.id !== "shared"
       ? pageInVault(local.id) ? `This page is in “${state.vaultName}”. Other devices may still be catching up.` : "This page is on this device only. Sync now only checks linked pages." : "");
   }
 
@@ -3305,7 +3313,6 @@ export async function mountSync(api) {
     }
     const actions = actionButton(state.syncingNow ? "Syncing…" : "Sync now", "primary", syncNow, state.busy || state.syncingNow, { "data-sync-now": "" });
     const add = button(state.busy ? "Working…" : "Add a phone or computer", { type: "button", class: "btn", "data-sync-add": "" });
-    add.disabled = state.busy || !!state.syncingNow;
     add.addEventListener("click", startInvite);
     actions.append(add);
     if (ready) actions.append(quietLinks([["Done", () => { state.screen = "linked"; draw(); }]]));
@@ -3341,7 +3348,7 @@ export async function mountSync(api) {
     const mark = setMark(state.account);
     home.append(
       el("section", { class: "sync-section" }, [
-        el("h3", {}, ["Linked devices"]),
+        el("h3", { "data-device-heading": "" }, ["Linked devices"]),
         list,
         el("p", { class: "sync-detail" }, ["Names change on all linked devices. Removing another device leaves its saved pages there."]),
       ]),

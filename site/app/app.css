@@ -3650,8 +3650,16 @@ body.answers-inline .md .pill {
   font-size: var(--type-body);
 }
 
-.sync-panel .sync-device .btn:not(.primary):hover {
+.sync-panel .sync-device .btn:not(.primary):enabled:hover {
   background: var(--app-hover);
+}
+
+.sync-panel .sync-device .btn:disabled,
+.sync-panel .sync-name:disabled {
+  color: var(--app-comment);
+  background: var(--app-side);
+  border-color: var(--app-line);
+  cursor: not-allowed;
 }
 
 .sync-devices {

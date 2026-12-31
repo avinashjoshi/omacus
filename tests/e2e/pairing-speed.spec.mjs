@@ -440,6 +440,16 @@ test("an invite notices a join within 5 seconds", async ({ browser }) => {
     await expect(phoneB.getByText(/out of sync on the other device/)).toBeVisible();
     await phoneB.getByRole("button", { name: "Leave them on this computer" }).click();
     await expect(phoneB.getByRole("heading", { name: "Sync is on", exact: true })).toBeVisible({ timeout: 30000 });
+    await phoneA.getByRole("group", { name: "Harbor phone", exact: true }).getByRole("button", { name: "Remove" }).click();
+    await expect(phoneA.getByRole("heading", { name: "Remove Harbor phone?" })).toBeVisible();
+    await phoneA.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(phoneA.locator(".sync-device")).toHaveCount(1);
+    await phoneB.locator("[data-sync-now]").click();
+    await expect(phoneB.getByRole("heading", { name: "Last known devices" })).toBeVisible();
+    await expect(phoneB.locator("[data-sync-error]")).toContainText("still linked");
+    await expect(phoneB.locator("[data-device-action=remove]")).toBeDisabled();
+    await expect(phoneB.locator("[data-sync-add]")).toBeDisabled();
+    await expect(phoneB.getByRole("button", { name: "Turn sync off" })).toBeEnabled();
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
     box.child.kill();
