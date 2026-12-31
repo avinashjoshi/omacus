@@ -41,8 +41,12 @@ jobs:
       - name: Build and test on API 35
         run: |
           sudo chmod 666 /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           adb start-server
           echo no | avdmanager create avd -n notebook -k 'system-images;android-35;google_apis;x86_64' -d pixel_6
+          test -f "$ANDROID_AVD_HOME/notebook.ini"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           "$ANDROID_HOME/emulator/emulator" -avd notebook -no-window -no-snapshot -noaudio \
             -no-boot-anim -gpu swiftshader_indirect -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &

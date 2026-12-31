@@ -69,7 +69,7 @@ def key(*codes):
 
 
 def run():
-    adb("install", "target/android/x86_64/omacus-debug.apk")
+    adb("install", "--no-incremental", "target/android/x86_64/omacus-debug.apk")
     shell("wm", "density", 320)
     shell("wm", "size", "800x1600")
     shell("wm", "user-rotation", "lock", 0)
@@ -85,7 +85,7 @@ def run():
     first = "Trip Budget\n12 * 50\n18 * 24"
     tap(wait("Copy 432", "Line 3", text=first, absent="Copy 600"), "Copy 432")
     key("ENTER")
-    shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_V")
+    key("PASTE")
     first += "\n432"
     wait("Copy 432", text=first)
     key("ENTER")
