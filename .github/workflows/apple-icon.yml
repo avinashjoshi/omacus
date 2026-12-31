@@ -1,0 +1,64 @@
+name: Apple icon comparison
+on:
+  push:
+    branches: [apple/device-archive]
+permissions:
+  contents: read
+jobs:
+  home:
+    runs-on: xcode-27
+    timeout-minutes: 14
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: |
+          bash apple/prepare.sh
+          bash apple/simulator.sh phone select
+          device=$(<"$RUNNER_TEMP/destination")
+          mkdir -p "$RUNNER_TEMP/home"
+          cat >> apple/UITests/TypingTests.swift <<'SWIFT'
+          final class HomeTests: XCTestCase {
+              @MainActor func testHome() {
+                  let app = XCUIApplication()
+                  app.launch()
+                  XCUIDevice.shared.press(.home)
+                  let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                  let icon = springboard.icons["Omacus"].firstMatch
+                  for step in 0...2 {
+                      sleep(2)
+                      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                      shot.name = "page-\(step)"
+                      shot.lifetime = .keepAlways
+                      add(shot)
+                      if icon.exists && icon.isHittable { break }
+                      springboard.swipeLeft()
+                  }
+              }
+          }
+          SWIFT
+          for state in before after; do
+            ref=HEAD
+            if [[ "$state" == before ]]; then ref=HEAD^; fi
+            git restore --source="$ref" apple/Omacus.xcodeproj/project.pbxproj
+            xcrun simctl uninstall "$device" com.omacus.local.Omacus || true
+            xcodebuild -quiet -project apple/Omacus.xcodeproj -scheme Omacus \
+              -destination "platform=iOS Simulator,id=$device" \
+              -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/$state" \
+              -resultBundlePath "$RUNNER_TEMP/$state.xcresult" \
+              -only-testing:TypingTests/HomeTests/testHome test
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$state.xcresult" \
+              --output-path "$RUNNER_TEMP/home/$state"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: home
+          path: ${{ runner.temp }}/home/
+          retention-days: 1
