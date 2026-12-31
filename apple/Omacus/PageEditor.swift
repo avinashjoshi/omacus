@@ -7,7 +7,6 @@ struct EditorView: UIViewRepresentable {
     let editing: Bool
     let copied: Int?
     let quickEntry: Int
-    @Environment(\.scenePhase) private var phase
 
     func makeUIView(context: Context) -> EditorPane {
         EditorPane(workspace)
@@ -15,7 +14,7 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
-        if phase == .active, editing, workspace.editing, !pane.editor.isFirstResponder {
+        if editing, workspace.editing, !pane.editor.isFirstResponder {
             pane.editor.becomeFirstResponder()
         }
     }

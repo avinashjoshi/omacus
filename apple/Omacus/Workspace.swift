@@ -18,6 +18,7 @@ final class Workspace {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var pendingQuick = false
     private(set) var quickEntry = 0
+    var showingPages = false
     var editing = false
     var regions = Regions()
     @ObservationIgnored weak var editor: PageEditor?
@@ -51,8 +52,11 @@ final class Workspace {
     }
 
     func startQuickCalculation() {
-        pendingQuick = state.pages.isEmpty
-        guard !pendingQuick else { return }
+        pendingQuick = state.pages.isEmpty || showingPages
+        if pendingQuick {
+            showingPages = false
+            return
+        }
         editor?.unmarkText()
         if state.page.id != Page.quickID {
             state.returnID = state.page.id
@@ -70,6 +74,10 @@ final class Workspace {
         quickEntry += 1
         editing = true
         changed()
+    }
+
+    func pagesDismissed() {
+        if pendingQuick { startQuickCalculation() }
     }
 
     func returnToPage() {

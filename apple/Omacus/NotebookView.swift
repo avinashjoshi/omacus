@@ -10,17 +10,19 @@ struct OmacusApp: App {
             NotebookView(workspace: workspace)
                 .background(RegionReader(regions: $workspace.regions))
                 .task { await workspace.open() }
+                .onOpenURL { url in
+                    if QuickCalculation.matches(url) { workspace.startQuickCalculation() }
+                }
                 .onChange(of: phase) {
                     if phase != .active { workspace.flush(background: true) }
+                    else if workspace.editing { workspace.editor?.becomeFirstResponder() }
                 }
         }
     }
 }
 
 struct NotebookView: View {
-    let workspace: Workspace
-    @State private var showingPages = false
-    @State private var quickAfterDismiss = false
+    @Bindable var workspace: Workspace
     @State private var collapsed = false
 
     var body: some View {
@@ -49,12 +51,9 @@ struct NotebookView: View {
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 }
-                .sheet(isPresented: $showingPages, onDismiss: {
-                    if quickAfterDismiss {
-                        quickAfterDismiss = false
-                        workspace.startQuickCalculation()
-                    }
-                }) { pages.presentationDragIndicator(.visible) }
+                .sheet(isPresented: $workspace.showingPages, onDismiss: workspace.pagesDismissed) {
+                    pages.presentationDragIndicator(.visible)
+                }
             }
         }
         .font(Theme.label)
@@ -62,15 +61,6 @@ struct NotebookView: View {
         .tint(Color(Theme.accent))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(Theme.bg).ignoresSafeArea())
-        .onOpenURL { url in
-            guard QuickCalculation.matches(url) else { return }
-            if showingPages {
-                quickAfterDismiss = true
-                showingPages = false
-            } else {
-                workspace.startQuickCalculation()
-            }
-        }
     }
 
     private var pages: some View {
@@ -78,8 +68,8 @@ struct NotebookView: View {
             HStack {
                 Text("On this device").font(Theme.title)
                 Spacer()
-                if showingPages {
-                    Button("Done") { showingPages = false }.frame(minHeight: Theme.touch)
+                if workspace.showingPages {
+                    Button("Done") { workspace.showingPages = false }.frame(minHeight: Theme.touch)
                 }
             }.frame(minHeight: Theme.touch).padding(.horizontal, Theme.gap)
             ScrollView {
@@ -90,7 +80,7 @@ struct NotebookView: View {
                             guard let index = workspace.state.pages.firstIndex(where: { $0.id == page.id })
                             else { return }
                             workspace.select(index)
-                            showingPages = false
+                            workspace.showingPages = false
                         } label: {
                             HStack(spacing: Theme.gap) {
                                 Rectangle().fill(Color(Theme.accent))
@@ -128,7 +118,7 @@ struct NotebookView: View {
                     if wide { collapsed.toggle() }
                     else {
                         workspace.editor?.resignFirstResponder()
-                        showingPages = true
+                        workspace.showingPages = true
                     }
                 } label: {
                     Image(systemName: "sidebar.left").frame(width: Theme.touch, height: Theme.touch)

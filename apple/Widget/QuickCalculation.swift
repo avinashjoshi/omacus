@@ -8,12 +8,19 @@ struct QuickCalculation: View {
         candidate.absoluteString == url.absoluteString
     }
 
+    static func icon(in bundle: Bundle) -> UIImage? {
+        guard let path = bundle.path(forResource: "icon-256", ofType: "png") else { return nil }
+        return UIImage(contentsOfFile: path)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.gap) {
             HStack {
-                Image("icon-64")
-                    .resizable()
-                    .frame(width: Theme.touch, height: Theme.touch)
+                if let icon = Self.icon(in: .main) {
+                    Image(uiImage: icon)
+                        .resizable()
+                        .frame(width: Theme.touch, height: Theme.touch)
+                }
                 Spacer()
                 Image(systemName: "square.and.pencil")
                     .font(Theme.display)

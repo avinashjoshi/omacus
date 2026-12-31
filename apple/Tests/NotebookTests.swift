@@ -51,6 +51,8 @@ final class NotebookTests: XCTestCase {
         let widget = try XCTUnwrap(Bundle(url: plugins.appendingPathComponent("QuickWidget.appex")))
         let info = try XCTUnwrap(widget.infoDictionary?["NSExtension"] as? [String: Any])
         XCTAssertEqual(info["NSExtensionPointIdentifier"] as? String, "com.apple.widgetkit-extension")
+        XCTAssertNotNil(QuickCalculation.icon(in: widget))
+        XCTAssertNotNil(QuickCalculation.icon(in: .main))
         XCTAssertTrue(QuickCalculation.matches(try XCTUnwrap(URL(string: "omacus://quick"))))
         for invalid in ["https://quick", "omacus:quick", "omacus://page", "omacus://quick/",
                         "omacus://quick/write", "omacus://quick?text=42", "omacus://quick#1",
@@ -141,7 +143,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(reopened.selection, original.selection)
         XCTAssertEqual(reopened.pages.first { $0.id == Page.quickID }?.text, "12 × 50\n18 × 24")
         workspace.returnToPage()
-        try await waitFor { editor.text == original.page.text }
+        try await waitFor { editor.text == original.page.text && editor.isFirstResponder }
         XCTAssertEqual(editor.selectedRange, original.selection)
         XCTAssertTrue(editor.isFirstResponder)
         editor.insertText("1")
