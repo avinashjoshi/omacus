@@ -32,12 +32,20 @@ or open **Pages → Sync** for **Sync now** or **Try again**. An exchange runs
 on join and on request, not on a timer or in the background. Reopening loads
 both notebooks from the device, without a network call. Pending means saved
 here but not yet exchanged. Exchanged isn’t a receipt from another device.
+After a save, Omacus opens directly on the last page you chose, with its
+selection. If the protected copy can’t open, unlock and retry or explicitly
+open local pages. A missing shared page never opens its local namesake.
+Quick calculation and Back keep the previous page, including a shared one.
 Check locks, conflicts or deletes on the other device. If a stale save stops
 an edit, keep the app open and copy the unsaved text before leaving.
 
 `SharedPages` serializes coalesced edits and exchanges through `ForegroundSync`.
 The shared calculator uses an in-memory Rust book separate from the local
 library. Even when IDs match, shared text never enters `Notebook.plist`.
+The shared page ID, UTF-16 range and editing state are sealed alongside
+the Rust checkpoint in one atomic write, outside the bytes exchanged by
+Sync. An older checkpoint without a position still opens the local page.
+Choosing a local page clears the shared position after the local save.
 Never log or export a checkpoint, join code, proof or comparison.
 
 The host uses AES-GCM and a non-synchronizing, unlocked-this-device-only
@@ -53,7 +61,8 @@ For the desktop exchange, after `prepare.sh` and the `phone select` and
 The fixture runs `phone test` and requires the simulator to complete the
 loopback handshake, two-way exchange and conflict/deletion checks. A separate
 UI peer requires a receipt after terminating and relaunching the app offline,
-editing a shared page and reopening it online. Only the debug simulator fixture
+editing a shared page, restarting offline to continue typing at the saved
+caret and reopening it online. Only the debug simulator fixture
 substitutes an example code and comparison on screen. It checks the real values
 in memory against the disposable desktop before continuing. Other destinations
 test protected storage and hosted views without starting a desktop peer.

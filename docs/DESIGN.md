@@ -441,6 +441,8 @@ Set formulas and answers in 16pt JetBrains Mono with a shared right edge, up to 
 
 Keep Sync at the foot of Pages. Group Shared and On this device separately. Use the page name and a quieter location in one 44pt bar. Tap the status for details and a foreground exchange. A saved draft, a pending change and a server exchange are different. Don’t claim delivery.
 
+Open directly on the saved page and selection. Show progress until the notebook is known. If the shared copy is unavailable, offer Try again or Open local pages. If the saved page is missing, ask before opening local pages. Don’t show an editable local page and then switch it under someone’s hands.
+
 Use a scrolling sheet with one primary action. Compare digits and words on both devices before offering local pages to copy. Show the start of each page, leave every box empty and say where the originals stay. Don’t offer Quick calculation. Keep the page, caret and fresh answer in place during unrelated updates.
 
 ### Quick calculation widget

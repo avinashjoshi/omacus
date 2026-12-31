@@ -21,10 +21,10 @@ final class TypingTests: XCTestCase {
                                      "OMACUS_TEST_RELAY": String(target)]
             app.launch()
             XCTAssertTrue(editor.waitForExistence(timeout: 20))
-            XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6")
-            app.buttons["Pages"].tap()
         }
         launch(relay)
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6")
+        app.buttons["Pages"].tap()
         app.buttons["pages-sync"].tap()
         let code = app.secureTextFields["join-code"]
         XCTAssertTrue(code.waitForExistence(timeout: 10))
@@ -54,6 +54,8 @@ final class TypingTests: XCTestCase {
         app.terminate()
 
         launch(0)
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6")
+        app.buttons["Pages"].tap()
         app.buttons["shared-ferry"].tap()
         XCTAssertTrue(status.wait(for: \.label, toEqual: "Saved here", timeout: 10))
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55)).tap()
@@ -62,7 +64,15 @@ final class TypingTests: XCTestCase {
         editor.typeText("2")
         let current = app.buttons["copy-current"]
         XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 36", timeout: 10))
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Pending", timeout: 10))
+        app.terminate()
+        launch(0)
+        capture("reopened")
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6\n18 × 2")
+        XCTAssertEqual(status.label, "Pending")
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 36", timeout: 10))
         editor.typeText("4")
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6\n18 × 24")
         XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 432", timeout: 10))
         current.tap()
         XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 5))
@@ -75,6 +85,9 @@ final class TypingTests: XCTestCase {
         app.terminate()
 
         launch(relay)
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6\n18 × 24")
+        XCTAssertEqual(status.label, "Pending")
+        app.buttons["Pages"].tap()
         XCTAssertTrue(app.buttons["local-ferry"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["shared-ferry"].isHittable)
         capture("page-groups")

@@ -41,11 +41,21 @@ struct NotebookView: View {
 
     var body: some View {
         Group {
-            if workspace.openFailed {
+            if let failure = workspace.openFailure {
                 VStack(spacing: Theme.inset) {
-                    Text("Couldn’t open your pages. The saved copy hasn’t changed.")
-                    Button("Try again") { Task { await workspace.open() } }
-                        .frame(minHeight: Theme.touch)
+                    switch failure {
+                    case .local: Text("Couldn’t open your pages. The saved copy hasn’t changed.")
+                    case .protectedCopy: Text("Couldn’t open your shared pages. Unlock this device and try again.")
+                    case .missingPage: Text("The last shared page is missing.")
+                    }
+                    if failure != .local {
+                        Button("Open local pages") { Task { await workspace.open(localOnly: true) } }
+                            .frame(minHeight: Theme.touch)
+                    }
+                    if failure != .missingPage {
+                        Button("Try again") { Task { await workspace.open() } }
+                            .frame(minHeight: Theme.touch)
+                    }
                 }
                 .padding(Theme.inset)
             } else if workspace.state.pages.isEmpty {

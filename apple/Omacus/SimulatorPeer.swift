@@ -55,8 +55,8 @@ actor SimulatorPeer: SyncClient {
         try await phone.saveConfirmation(id)
     }
 
-    func edit(_ revision: UUID, id: String, text: String) async throws -> SharedNotebook {
-        try await phone.edit(revision, id: id, text: text)
+    func save(_ revision: UUID, edit: Page?, position: SharedPosition?) async throws -> SharedNotebook {
+        try await phone.save(revision, edit: edit, position: position)
     }
 
     func exchange(_ revision: UUID) async throws -> SharedNotebook { try await phone.exchange(revision) }

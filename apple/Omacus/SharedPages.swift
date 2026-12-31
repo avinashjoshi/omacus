@@ -12,6 +12,7 @@ final class SharedPages {
     private(set) var exchanging = false
     private(set) var worker: Task<Void, Never>?
     private var dirty = Set<String>()
+    private(set) var position: SharedPosition?
     private var wantsExchange = false
     private var network: Task<SharedNotebook, Error>?
     private var delay: Task<Void, Never>?
@@ -22,7 +23,7 @@ final class SharedPages {
         self.client = client
     }
 
-    var unsaved: Bool { !dirty.isEmpty }
+    var unsaved: Bool { !dirty.isEmpty || position != saved?.position }
     var blocked: Bool {
         failure == .stale || failure == .review || failure == .conflict || failure == .protection
     }
@@ -79,18 +80,39 @@ final class SharedPages {
 
     private func install(_ result: SharedNotebook) {
         let previous = book.pages.isEmpty ? nil : book.page
+        if saved == nil { position = result.position }
         saved = result
         let drafts = book.pages.filter { dirty.contains($0.id) }
         book.pages = result.pages.map { incoming in
             drafts.first { $0.id == incoming.id } ?? incoming
         }
-        book.index = result.pages.firstIndex { $0.id == previous?.id } ?? 0
+        book.index = result.pages.firstIndex { $0.id == (previous?.id ?? position?.id) } ?? 0
+        if previous == nil, let position, !book.pages.isEmpty, book.page.id == position.id {
+            book.selection = position.selection
+        }
+        for page in book.pages {
+            guard let range = book.selections[page.id] else { continue }
+            let text = page.text as NSString
+            func boundary(_ offset: Int) -> Bool {
+                if offset == text.length { return true }
+                guard offset >= 0, offset < text.length,
+                      !UTF16.isTrailSurrogate(text.character(at: offset)) else { return false }
+                return text.rangeOfComposedCharacterSequence(at: offset).location == offset
+            }
+            if !boundary(range.location) || range.length < 0 || range.length > text.length - range.location
+                || !boundary(NSMaxRange(range)) {
+                book.selections[page.id] = NSRange(location: text.length, length: 0)
+            }
+        }
         guard let previous, !book.pages.isEmpty,
               !previous.text.utf8.elementsEqual(book.page.text.utf8) else { return }
-        if Range(book.selection, in: book.page.text) == nil {
-            book.selection = NSRange(location: book.page.text.utf16.count, length: 0)
-        }
         pageChanged?()
+    }
+
+    func remember(_ next: SharedPosition?) {
+        guard saved != nil, next != position else { return }
+        position = next
+        if !blocked || (dirty.isEmpty && failure != .stale) { schedule(delayed: next != nil) }
     }
 
     func edited() {
@@ -135,18 +157,23 @@ final class SharedPages {
         do {
             if failure == .stale {
                 guard let latest = try? await client.open(), let saved,
-                      saved.pages.allSatisfy({ old in latest.pages.contains { $0.id == old.id } }),
                       canApply(latest, over: saved) else { throw SyncFailure.stale }
                 install(latest)
             }
             while let snapshot = saved {
-                if let id = dirty.first {
-                    guard let page = book.pages.first(where: { $0.id == id }) else { throw SyncFailure.stale }
-                    saved = try await client.edit(snapshot.revision, id: id, text: page.text)
-                    failure = nil
-                    exchanged = false
-                    if book.pages.first(where: { $0.id == id })?.text.utf8.elementsEqual(page.text.utf8) == true {
-                        dirty.remove(id)
+                if unsaved {
+                    let id = position.flatMap { dirty.contains($0.id) ? $0.id : nil } ?? dirty.first
+                    let page = book.pages.first { $0.id == id }
+                    guard page?.id == id else { throw SyncFailure.stale }
+                    saved = try await client.save(snapshot.revision, edit: page, position: position)
+                    if let page {
+                        failure = nil
+                        exchanged = false
+                        if book.pages.first(where: { $0.id == page.id })?.text.utf8.elementsEqual(page.text.utf8) == true {
+                            dirty.remove(page.id)
+                        }
+                    } else if failure == .protection {
+                        failure = nil
                     }
                 } else if wantsExchange && foreground {
                     wantsExchange = false
@@ -177,7 +204,9 @@ final class SharedPages {
     }
 
     private func canApply(_ result: SharedNotebook, over previous: SharedNotebook) -> Bool {
-        dirty.allSatisfy { id in
+        let ids = Set(result.pages.map(\.id))
+        guard previous.pages.allSatisfy({ ids.contains($0.id) }) else { return false }
+        return dirty.allSatisfy { id in
             guard let old = previous.pages.first(where: { $0.id == id }),
                   let new = result.pages.first(where: { $0.id == id }) else { return false }
             return old.text.utf8.elementsEqual(new.text.utf8)
