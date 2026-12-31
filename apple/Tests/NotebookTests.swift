@@ -90,21 +90,25 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(workspace.state.page.text, "")
         XCTAssertEqual(workspace.state.returnID, original.page.id)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let parent = try XCTUnwrap(scene.keyWindow?.rootViewController)
+        let window = try XCTUnwrap(scene.keyWindow)
+        let presenter = try XCTUnwrap(window.rootViewController)
+        let parent = UIViewController()
+        parent.modalPresentationStyle = .overFullScreen
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
+        presenter.present(parent, animated: false)
         defer {
             controller.view.endEditing(true)
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
+            parent.dismiss(animated: false)
         }
         controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 400)
         controller.view.layoutIfNeeded()
         try await waitFor { workspace.editor?.isFirstResponder == true }
         let editor = try XCTUnwrap(workspace.editor)
+        XCTAssertTrue(presenter.presentedViewController === parent)
+        XCTAssertTrue(editor.window === window && window.isKeyWindow)
         editor.insertText("12 × 50")
         await workspace.calculation?.value
         let first = workspace.state.revision
