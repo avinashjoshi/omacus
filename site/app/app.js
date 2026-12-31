@@ -4581,6 +4581,7 @@ function applySide() {
   const open = overlayWidth.matches ? el.page.classList.contains("drawer") : store.get("side") !== "0";
   const toggle = $(".sheets-toggle");
   toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", overlayWidth.matches ? "Pages" : open ? "Collapse sidebar" : "Expand sidebar");
   toggle.dataset.action = open ? "collapse-side" : "expand-side";
   $(".side-body").inert = !open;
   el.workspace.classList.toggle("collapsed", !open && !phoneWidth.matches);
