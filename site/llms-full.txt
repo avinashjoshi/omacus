@@ -7,7 +7,7 @@ Omacus is a notepad calculator. You type on the left, in words and numbers; the 
 
 ## Install
 
-Omacus is free and open source under the MIT license. [Download it](https://omacus.com/download/) for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer (Apple Silicon and Intel) or 64-bit Windows 10 and 11. On a phone or tablet, use the [web app](https://omacus.com/docs/#web-app). No account is needed to calculate or save pages locally.
+Omacus is free and open source under the MIT license. [Download it](https://omacus.com/download/) for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer (Apple Silicon and Intel) or 64-bit Windows 10 and 11. On a phone or tablet, use the [web app](https://omacus.com/docs/#web-app) or check [iPhone, iPad and Android availability](https://omacus.com/download/#mobile). No account is needed to calculate or save pages locally.
 
 ### Omarchy, Arch and other Linux distributions
 
@@ -25,7 +25,7 @@ Prefer a package? [.deb](https://github.com/avinashjoshi/omacus/releases/latest/
 curl -fsSL https://omacus.com/install | bash
 ```
 
-Installs `Omacus.app` into `/Applications` (or `~/Applications`) and links the command-line tool at `~/.local/bin/omacus`. Apps installed this way open without a security prompt.
+Installs `Omacus.app` into `/Applications` (or `~/Applications`) and links the command-line tool at `~/.local/bin/omacus`.
 
 Or with Homebrew, which also opens without a prompt:
 
@@ -33,7 +33,7 @@ Or with Homebrew, which also opens without a prompt:
 brew install --cask avinashjoshi/tap/omacus
 ```
 
-You can also [download the .dmg](https://omacus.com/download/#mac) for your Mac's chip and drag Omacus to Applications. The app isn't notarized yet. On macOS 15 or later, open it once, then **System Settings → Privacy & Security → Open Anyway**. On an older Mac, right-click the app and choose Open.
+You can also [download the .dmg](https://omacus.com/download/#mac) for your Mac's chip and drag Omacus to Applications. If macOS can’t verify the app, check the source before opening it. On macOS 15 or later, open it once, then **System Settings → Privacy & Security → Open Anyway**. On an older Mac, right-click the app and choose Open.
 
 ### Windows
 
@@ -482,7 +482,7 @@ Calculations work offline, including currency math with cached rates. Open the w
 
 ### macOS says it can't verify the app.
 
-That's because Omacus isn't notarized by Apple yet. On macOS 15 or later, open it once, then **System Settings → Privacy & Security → Open Anyway**. On an older Mac, right-click the app and choose Open.
+First, check that you downloaded Omacus from the official release. On macOS 15 or later, open it once, then **System Settings → Privacy & Security → Open Anyway**. On an older Mac, right-click the app and choose Open.
 
 ### Windows SmartScreen warns about an unknown publisher.
 

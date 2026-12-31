@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omacus: free notepad calculator for Linux, macOS and Windows</title>
-  <meta name="description" content="Write a project quote, plan an event or track a monthly budget in a free, open-source notepad calculator. Try it in your browser or on Linux, macOS and Windows.">
+  <meta name="description" content="Price a project or plan a budget in a free notepad calculator. Use Omacus on the web, Linux, macOS or Windows. Preview the native apps for iPhone, iPad and Android.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/">
   <meta name="theme-color" content="#090909">
@@ -15,14 +15,14 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://omacus.com/">
   <meta property="og:title" content="Omacus: math, the way you write it">
-  <meta property="og:description" content="Price a project, plan an event or track spending. Change a number and see the answers update beside your notes.">
+  <meta property="og:description" content="Price a project or plan a budget on desktop or web. Preview the native apps for iPhone, iPad and Android.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Omacus: math, the way you write it">
-  <meta name="twitter:description" content="Price a project, plan an event or track spending. Change a number and see the answers update beside your notes.">
+  <meta name="twitter:description" content="Price a project or plan a budget on desktop or web. Preview the native apps for iPhone, iPad and Android.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
 
@@ -164,7 +164,7 @@
      "name": "Which systems does it run on?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "The desktop downloads are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the web app."
+      "text": "The desktop downloads are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the web app or check native app availability."
      }
     },
     {
@@ -251,7 +251,7 @@
     <div class="wrap">
       <span class="eyebrow"><span class="tag" data-version>v{{version}}</span><span>Free &amp; open source<span class="eyebrow-more"> · Omarchy, Linux, macOS, Windows</span></span></span>
       <h1>Math, the way you <em class="serif">write</em> it.</h1>
-      <p class="lede">Omacus is a free, open-source notepad calculator. Write a quote, plan a budget or convert currencies in plain words. The answers line up beside your notes as you type.</p>
+      <p class="lede">Price a project, split a trip or plan a monthly budget. Omacus is a free, open-source notepad calculator that shows each answer beside your notes as you type.</p>
 
       <div class="install" data-install>
         <div class="os-tabs" role="tablist" aria-label="Your system">
@@ -265,7 +265,7 @@
         </div>
         <div class="os-panel" data-panel="mac" hidden>
           <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
-          <div class="install-alt"><span>Installs Omacus.app, no security prompt</span><a href="/download/#mac">or download the .dmg</a></div>
+          <div class="install-alt"><span>Installs Omacus.app in Applications</span><a href="/download/#mac">or download the .dmg</a></div>
         </div>
         <div class="os-panel" data-panel="windows" hidden>
           <div class="dl-row">
@@ -288,6 +288,7 @@
           <a href="/use-cases/#event">Event budget</a>
           <a href="/use-cases/#budget">Monthly budget</a>
         </nav>
+        <a class="mobile-link" href="#mobile">Preview Omacus for iPhone, iPad and Android</a>
       </div>
 
       <div class="stage" data-stage>
@@ -447,6 +448,24 @@
     </div>
   </section>
 
+  <section id="mobile">
+    <div class="wrap split">
+      <div class="split-text">
+        <span class="kicker">// native app preview</span>
+        <h2>Enough cards for <em class="serif">everyone?</em></h2>
+        <p>12 packs of 50 index cards give you 600. For 18 people using 24 cards each, you need 432.</p>
+        <p>Tap the <b>Quick calculation</b> widget to check, then return to your budget. The Quick page stays local. For other pages, <a href="/sync/">Sync</a> is optional and invite-only.</p>
+        <p>We’re preparing the iPhone and iPad beta. Android is in development. <a href="/use-cases/#event">Try the workshop budget on the web</a>.</p>
+        <p class="cta-row"><a class="btn" href="/download/#mobile">Check TestFlight availability</a></p>
+      </div>
+      <figure class="quick-preview">
+        <img src="/img/screens/widget-ios.webp" width="480" height="480" loading="lazy" alt="Quick calculation shortcut on the iPhone Home Screen">
+        <img src="/img/screens/quick-ios.webp" width="1125" height="600" loading="lazy" alt="Quick calculation page showing 12 × 50 = 600 and 18 × 24 = 432">
+        <figcaption>iPhone widget and editor. We’re also testing layouts in the iPhone Duo simulator.</figcaption>
+      </figure>
+    </div>
+  </section>
+
   <!-- Pages -->
   <section>
     <div class="wrap split">
@@ -601,7 +620,7 @@
         </div>
         <div>
           <h3>Which systems does it run on?</h3>
-          <p>The <a href="/download/">desktop downloads</a> are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the <a href="https://app.omacus.com">web app</a>.</p>
+          <p>The <a href="/download/">desktop downloads</a> are for x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Apple Silicon and Intel, and 64-bit Windows 10 and 11. On a phone or tablet, use the <a href="https://app.omacus.com">web app</a> or check <a href="/download/#mobile">native app availability</a>.</p>
         </div>
         <div>
           <h3>How do I convert time zones?</h3>

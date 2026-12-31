@@ -28,7 +28,8 @@
   // Downloads: the visitor's system first, marked. (Linux: Omarchy's card is first.)
   const downloads = $(".downloads");
   const system = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent).toLowerCase();
-  const isPhone = /iphone|ipad|android/.test(navigator.userAgent.toLowerCase());
+  const isPhone = /iphone|ipad|android/i.test(navigator.userAgent)
+    || (system.includes("mac") && navigator.maxTouchPoints > 1);
   const yours = isPhone ? null : system.includes("mac") ? "mac" : system.includes("win") ? "windows" : null;
   const card = yours && downloads && $(`#${yours}`, downloads);
   if (card) {

@@ -14,6 +14,7 @@ Each page shows the inputs and answers as text. Open the example in the web app 
 ## Use Omacus
 
 - [Open the web app](https://app.omacus.com/): use a browser on a computer, phone or tablet. [Web app details](https://omacus.com/docs/#web-app) cover installation and local storage.
+- [Native mobile preview](https://omacus.com/#mobile): the Quick calculation widget opens a local page excluded from Sync. [Mobile availability](https://omacus.com/download/#mobile): the iPhone and iPad TestFlight beta is in preparation, with no public invitation yet. Android is in development.
 - [Desktop downloads](https://omacus.com/download/): x86-64 Linux with glibc 2.35 or newer, macOS 11 or newer on Intel or Apple Silicon, and 64-bit Windows 10 and 11.
 - [Install Omacus](https://omacus.com/docs/#install): desktop packages and setup instructions.
 - [Calculator for Omarchy](https://omacus.com/guides/omarchy-calculator/): install Omacus, set a Hyprland shortcut and open it in a floating window.

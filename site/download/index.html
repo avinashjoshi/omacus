@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'self'; frame-src 'self' https://app.omacus.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Download Omacus: free notepad calculator for Linux, macOS and Windows</title>
-  <meta name="description" content="Download Omacus, the free and open-source notepad calculator: a one-line installer for Omarchy, Linux and macOS, .dmg for Apple Silicon and Intel Macs, a one-click Windows installer, and .deb, .rpm and .tar.gz packages.">
+  <meta name="description" content="Download Omacus for Linux, macOS (.dmg) or Windows, or open the web app. Check iPhone and iPad TestFlight availability and Android development status.">
   <meta name="author" content="Avinash Joshi">
   <link rel="canonical" href="https://omacus.com/download/">
   <meta name="theme-color" content="#090909">
@@ -13,14 +13,14 @@
   <meta property="og:site_name" content="Omacus">
   <meta property="og:url" content="https://omacus.com/download/">
   <meta property="og:title" content="Download Omacus">
-  <meta property="og:description" content="Download Omacus, the free and open-source notepad calculator: a one-line installer for Omarchy, Linux and macOS, .dmg for Apple Silicon and Intel Macs, a one-click Windows installer, and .deb, .rpm and .tar.gz packages.">
+  <meta property="og:description" content="Download Omacus for Linux, macOS (.dmg) or Windows, or open the web app. Check iPhone and iPad TestFlight availability and Android development status.">
   <meta property="og:image" content="https://omacus.com/img/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Omacus: a notepad calculator with answers beside each line">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Download Omacus">
-  <meta name="twitter:description" content="Download Omacus, the free and open-source notepad calculator: a one-line installer for Omarchy, Linux and macOS, .dmg for Apple Silicon and Intel Macs, a one-click Windows installer, and .deb, .rpm and .tar.gz packages.">
+  <meta name="twitter:description" content="Download Omacus for Linux, macOS (.dmg) or Windows, or open the web app. Check iPhone and iPad TestFlight availability and Android development status.">
   <meta name="twitter:image" content="https://omacus.com/img/og.png?v=2">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
@@ -37,7 +37,7 @@
    "@type": "WebPage",
    "@id": "https://omacus.com/download/#page",
    "headline": "Download Omacus",
-   "description": "Download Omacus, the free and open-source notepad calculator: a one-line installer for Omarchy, Linux and macOS, .dmg for Apple Silicon and Intel Macs, a one-click Windows installer, and .deb, .rpm and .tar.gz packages.",
+   "description": "Download Omacus for Linux, macOS (.dmg) or Windows, or open the web app. Check iPhone and iPad TestFlight availability and Android development status.",
    "url": "https://omacus.com/download/",
    "inLanguage": "en",
    "dateModified": "{{lastmod}}",
@@ -115,17 +115,23 @@
   <div class="section-head center">
     <span class="kicker">// download</span>
     <h1>Get <em class="serif">Omacus</em>.</h1>
-    <p>Free and MIT licensed. <span data-version-text>The latest release</span>, for every platform. Once installed, Omacus tells you when there's a new version and updates in a click.</p>
+    <p>Free and MIT licensed. <span data-version-text>The latest release</span> for Linux, macOS and Windows.</p>
   </div>
 
-  <div class="try-web web-first">
-    <p class="phone-note">On a phone or tablet? The downloads below are for computers. Omacus runs in your browser instead, and works offline once you add it to your Home Screen.</p>
+  <div class="try-web web-first" id="mobile">
     <a class="web-app-link" href="https://app.omacus.com" target="_blank" rel="noopener">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
       <span><b>Open the web app</b><small>Runs in your browser. Nothing to install.</small></span>
       <svg class="arrow" aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg>
     </a>
-    <span class="or">or download the app</span>
+    <div class="mobile-status">
+      <h2>Phones and tablets</h2>
+      <p>Use the web app today. Add it to your Home Screen for offline use.</p>
+      <p><b>iPhone and iPad:</b> We’re preparing the TestFlight beta. There’s no public invitation yet.</p>
+      <p><b>Android:</b> The native app is in development.</p>
+      <a href="/#mobile">Preview the Quick calculation widget</a>
+    </div>
+    <span class="or">Desktop downloads</span>
   </div>
 
   <div class="downloads">
@@ -138,7 +144,7 @@
 
     <article class="dl" id="mac">
       <header><svg aria-hidden="true"><use href="/img/sprite.svg#apple"/></svg><h2>macOS <small>Apple Silicon &amp; Intel</small></h2></header>
-      <p>The one-liner picks the build for your Mac's chip, installs <code>Omacus.app</code> into Applications and opens without a security prompt.</p>
+      <p>Open the .dmg for your chip and drag Omacus to Applications. Or run this command to pick the right build automatically.</p>
       <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
       <p class="or-ps">Or with Homebrew:</p>
       <div class="cmd"><span class="prompt">$</span><code>brew install --cask avinashjoshi/tap/omacus</code><button class="copy" data-copy="brew install --cask avinashjoshi/tap/omacus"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
@@ -146,7 +152,7 @@
         <a class="btn" href="https://github.com/avinashjoshi/omacus/releases/latest/download/omacus-macos-arm64.dmg" data-arch="arm64"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>Apple Silicon .dmg</a>
         <a class="btn" href="https://github.com/avinashjoshi/omacus/releases/latest/download/omacus-macos-x86_64.dmg" data-arch="x86_64"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>Intel .dmg</a>
       </div>
-      <p class="note">Not sure which? Apple menu → About This Mac shows the chip. The app isn't notarized yet. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
+      <p class="note">Apple menu → About This Mac shows the chip. If macOS can’t verify the app, check that you downloaded it from this release before proceeding. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
     </article>
 
     <article class="dl" id="windows">

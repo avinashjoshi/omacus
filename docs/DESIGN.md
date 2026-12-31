@@ -617,6 +617,12 @@ The test copy keeps its own pages, separate from the published app. Offline, the
 Do: use the app tokens. Sentence case. One primary button on each screen. Trip Budget for a made-up page.
 Don't: put the test label on the website, hide the Sync tab in the published app, write the words anywhere but the phone, name the parts of a key in the words a person reads, or show page text or names on the admin page.
 
+### Native app preview
+
+Show the real widget and editor together on the homepage. Keep the shortcut smaller than the page, preserve the app colors and repeat the calculation as text. Use the marketing palette for the caption. The browser example is separate from these native previews.
+
+Link to `/download/#mobile` for availability. Keep the web app first and desktop downloads separate. Replace the iPhone and iPad status paragraph in `fill_downloads` with a link only when a public TestFlight invitation is active, then regenerate the page and update the preview copy.
+
 ### Foldable showcase
 
 Under "Nothing to install" the homepage shows one small unfolded phone, about 440px wide and centered, with a one-line caption. It is not its own headline. Unfolded, the device lies flat, landscape, about 4:3. The rim is polished stainless (`--metal-hi` through `--metal-edge` in `tokens.css`), with a thin black bezel, large corner radii, two small buttons on the right edge, and a soft shadow. A status strip sits above the app on both halves: the punch-hole camera and the time live in that strip on the right, clear of the app's own bar. The halves meet at a barely-there crease: one pixel of highlight and one pixel of shadow, each at 8% opacity. The black bezel stops at the outer edges, so the crease is not a bar through the note. The soft shadow belongs to the whole phone; each half does not cast one, or it would fall across the page. Inside, the page list is the slim sidebar and Trip Budget fills the rest, so the note continues across the crease. The picture is the dark app, rendered near 720px wide, with the page list about 30% of that width, so the type stays proportional and the page names fit. A line does not wrap. The marketing page itself stays near-black.
