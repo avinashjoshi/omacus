@@ -77,7 +77,7 @@ export function sanitize(nodes, known) {
 }
 
 /// Rows the sidebar draws. Children of a collapsed folder are left out.
-export function visible(nodes) {
+export function visible(nodes, orderChildren = node => node.children) {
   const out = [];
   const walk = (list, depth) => {
     for (const node of list ?? []) {
@@ -90,8 +90,9 @@ export function visible(nodes) {
           name: node.name,
           collapsed: !!node.collapsed,
           locked: !!node.lock,
+          empty: !node.children?.length,
         });
-        if (!node.collapsed) walk(node.children, depth + 1);
+        if (!node.collapsed) walk(orderChildren(node), depth + 1);
       }
     }
   };
@@ -132,6 +133,41 @@ export function locate(nodes, id) {
 
 export function folderOf(nodes, id) {
   return locate(nodes, id)?.parent ?? null;
+}
+
+export function entryOf(nodes, id) {
+  const found = locate(nodes, id);
+  return found && childList(nodes, found.parent)[found.index];
+}
+
+export function nameTaken(nodes, parent, name, except) {
+  const key = text => text.trim().normalize().toLowerCase();
+  return childList(nodes, parent)?.some(node =>
+    node.type === "folder" && node.id !== except && key(node.name) === key(name));
+}
+
+export function promoteContents(nodes, id) {
+  const folder = entryOf(nodes, id);
+  if (folder?.type !== "folder" || folder.lock) return false;
+  const { parent, index } = locate(nodes, id);
+  const names = new Set();
+  for (const node of folder.children) {
+    if (node.type !== "folder") continue;
+    const name = node.name.trim().normalize().toLowerCase();
+    if (names.has(name) || nameTaken(nodes, parent, name, id)) return false;
+    names.add(name);
+  }
+  childList(nodes, parent).splice(index, 1, ...folder.children);
+  return true;
+}
+
+export function pageTitleEdit(text, name) {
+  const line = /\S[^\r\n]*/.exec(text);
+  const marked = line && /^#+[ \t]+/.test(line[0]);
+  const from = marked ? line.index : 0;
+  const to = marked ? from + line[0].length : 0;
+  const insert = "# " + name.trim() + (!marked && text ? "\n" : "");
+  return { from, to, insert };
 }
 
 /// A lock object copied onto a folder, or null when the shape isn't one.

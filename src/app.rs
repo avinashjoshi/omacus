@@ -27,8 +27,13 @@ use crate::update::{self, Method, State, Updates};
 use omacus_engine::{self as engine, Engine, Kind, LineResult, complete};
 use zeroize::Zeroize;
 
+mod conflict;
 mod options;
+mod page_review;
+mod switcher;
+use conflict::ConflictReview;
 use options::{Options, Panel};
+use page_review::Output;
 
 const FONT_SIZE: f32 = 16.0;
 const GAP: f32 = theme::token::SPACE_6;
@@ -351,12 +356,17 @@ impl Toast {
 struct Switcher {
     query: String,
     selected: usize,
+    scope: Option<SidePass>,
+    reveal: bool,
+    refocus: bool,
+    target: Option<Jump>,
 }
 
 /// Where Enter goes in the switcher: an open page, one in the trash, or Settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Jump {
-    Sheet(usize),
+    Sheet(String),
+    Preview(usize),
     Trash(String),
     Settings,
     NewFolder,
@@ -369,6 +379,7 @@ struct Hit {
     title: String,
     jump: Jump,
     badge: &'static str,
+    detail: String,
 }
 
 /// A shortcut handled before the editor, so a held key can't type or flicker.
@@ -474,7 +485,10 @@ pub struct OmacusApp {
     /// Export that already has a file at the destination, waiting for Replace.
     pending_export: Option<PendingExport>,
     /// Ctrl+P: the page rendered as markdown. Esc returns to editing.
-    page_preview: bool,
+    page_preview: Option<Output>,
+    return_search: Option<Switcher>,
+    conflict: Option<ConflictReview>,
+    incoming: std::collections::VecDeque<String>,
     dirty_since: Option<Instant>,
     copied: Option<(usize, Instant)>,
     /// A short confirmation at the bottom of the window ("Sheet copied…").
@@ -493,6 +507,7 @@ pub struct OmacusApp {
     side_scroll: SideScroll,
     side_drawer: bool,
     side_trash_open: bool,
+    reveal_trash: bool,
     /// A page or folder waiting for a delete confirmation. Escape cancels.
     pending_delete: Option<PendingDelete>,
     options: Option<Options>,
@@ -685,7 +700,10 @@ impl OmacusApp {
                     blocks: Vec::new(),
                     column: true,
                 }),
-            page_preview: std::env::var("OMACUS_SCREENSHOT_HELP").is_ok_and(|t| t == "preview"),
+            page_preview: None,
+            return_search: None,
+            conflict: None,
+            incoming: Default::default(),
             dirty_since: None,
             copied: None,
             toast: None,
@@ -753,7 +771,7 @@ impl OmacusApp {
                 .is_ok_and(|t| t == "switcher")
                 .then(|| Switcher {
                     query: "k".into(),
-                    selected: 0,
+                    ..Default::default()
                 }),
             side_scope: SidePass::All,
             page_find: crate::page_find::PageFind::default(),
@@ -761,6 +779,7 @@ impl OmacusApp {
             side_scroll: SideScroll::default(),
             side_drawer: false,
             side_trash_open: false,
+            reveal_trash: false,
             pending_delete: None,
             options: None,
             drag_expand: None,
@@ -865,6 +884,9 @@ rental = rent + 50
         }
         app.e2e_prepare();
         app.evaluate();
+        if std::env::var("OMACUS_SCREENSHOT_HELP").is_ok_and(|t| t == "preview") {
+            app.open_output(app.store.active, false);
+        }
         app
     }
 
@@ -1003,7 +1025,8 @@ rental = rent + 50
         let text = self.store.sheets[i].text.clone();
         if i == self.store.active && self.results_exact && self.results_text == text {
             self.copy = None;
-            self.ctx.copy_text(format(&text, &self.results));
+            self.ctx
+                .copy_text(preview::snapshot(&text, &self.results, format));
             self.toast = Some(Toast::info(done));
             return;
         }
@@ -1024,6 +1047,12 @@ rental = rent + 50
         let Some(done) = self.copier.take().filter(|d| d.complete) else {
             return;
         };
+        if let Some(output) = &mut self.page_preview {
+            if output.id == done.sheet && output.text == done.text {
+                output.results = Some(done.results);
+            }
+            return;
+        }
         let Some(copy) = self
             .copy
             .take_if(|c| c.sheet == done.sheet && c.text == done.text)
@@ -1031,7 +1060,7 @@ rental = rent + 50
             return;
         };
         if copy.focused {
-            ctx.copy_text((copy.format)(&copy.text, &done.results));
+            ctx.copy_text(preview::snapshot(&copy.text, &done.results, copy.format));
             self.toast = Some(Toast::info(copy.done));
         } else {
             self.toast = Some(Toast::info(
@@ -1064,7 +1093,6 @@ rental = rent + 50
     }
 
     fn sheet_switched(&mut self) {
-        self.preview = None;
         self.highlighted = None;
         self.popup = None;
         self.copied = None;
@@ -1157,21 +1185,7 @@ rental = rent + 50
                 return;
             }
             SheetAction::Share(i) => {
-                if self.refuse_locked(i) {
-                    return;
-                }
-                let link = omacus_engine::share::link(&self.store.sheets[i].text);
-                let note = match link.len() {
-                    n if n > 8000 => " (long: some apps may cut it off)",
-                    n if n > 2000 => " (fine for chat; some email and SMS may cut it)",
-                    _ => "",
-                };
-                self.copy = None;
-                self.toast = Some(Toast::info(format!(
-                    "Share link copied, {} characters{note}",
-                    link.len()
-                )));
-                self.ctx.copy_text(link);
+                self.open_output(i, true);
                 return;
             }
             SheetAction::CopyMarkdown(i) => {
@@ -1202,7 +1216,7 @@ rental = rent + 50
                 self.page_find.open = true;
                 self.page_find.focus = true;
                 self.page_find.reveal = true;
-                self.page_preview = false;
+                self.page_preview = None;
                 self.focus_editor = false;
                 return;
             }
@@ -1213,19 +1227,7 @@ rental = rent + 50
                 return;
             }
             SheetAction::Preview(i) => {
-                if self.store.concealed(&self.store.sheets[i].id) {
-                    self.toast = Some(Toast::info("Unlock this page to preview or print it."));
-                    return;
-                }
-                if self.store.active != i {
-                    self.apply(SheetAction::Select(i));
-                    self.page_preview = false;
-                }
-                self.page_preview = !self.page_preview;
-                self.popup = None;
-                if !self.page_preview {
-                    self.focus_editor = true;
-                }
+                self.open_output(i, false);
                 return;
             }
             SheetAction::LockPage(i) => {
@@ -1326,7 +1328,10 @@ rental = rent + 50
         self.handle_edit = None;
         self.gate_password.clear();
         self.gate_error.clear();
-        self.page_preview = false;
+        self.page_preview = None;
+        self.pending_export = None;
+        self.return_search = None;
+        self.copy = None;
         self.save();
         self.sheet_switched();
         self.toast = Some(Toast::info("Locked"));
@@ -1506,13 +1511,7 @@ rental = rent + 50
 
         // Share links from the command line, macOS, or a paste.
         for text in crate::links::take() {
-            let new = self.store.open(&text);
-            self.toast = Some(Toast::info(if new {
-                "Opened the shared page"
-            } else {
-                "You already have this page; switched to it"
-            }));
-            self.sheet_switched();
+            self.incoming.push_back(text);
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
 
@@ -1523,6 +1522,7 @@ rental = rent + 50
             self.evaluate();
         }
         self.sync_with_other_windows(ctx);
+        self.check_output();
         self.take_copy(ctx);
         if self.store.has_unsaved() {
             let since = *self.dirty_since.get_or_insert_with(Instant::now);
@@ -1538,6 +1538,7 @@ rental = rent + 50
             .as_ref()
             .and_then(|id| self.trash.iter().find(|t| &t.id == id))
             .map(|t| t.title.clone())
+            .or_else(|| self.page_preview.as_ref().map(|o| heading_of(&o.text)))
             .unwrap_or_else(|| self.store.sheets[self.store.active].title());
         let title = format!("Omacus — {name}");
         if title != self.title {
@@ -1554,6 +1555,9 @@ rental = rent + 50
             || self.reset_asked
             || self.backup_to_restore.is_some()
         {
+            return;
+        }
+        if self.review_shortcuts(ctx) {
             return;
         }
         // The password dialog wants the keystrokes, including Esc to close.
@@ -1590,6 +1594,14 @@ rental = rent + 50
         let mut toggle_answers = false;
         let mut toggle_preview = false;
         for chord in chords {
+            if self.switcher.is_some()
+                && !matches!(
+                    chord,
+                    Shortcut::Quit | Shortcut::Dismiss | Shortcut::ToggleSwitcher
+                )
+            {
+                continue;
+            }
             match chord {
                 Shortcut::FindPage if self.help == Some(help::Tab::Keyboard) => {
                     ctx.memory_mut(|m| m.request_focus(help::shortcut_search_id()));
@@ -1599,7 +1611,7 @@ rental = rent + 50
                     self.page_find.open = true;
                     self.page_find.focus = true;
                     self.page_find.reveal = true;
-                    self.page_preview = false;
+                    self.page_preview = None;
                     self.popup = None;
                     self.focus_editor = false;
                 }
@@ -1653,13 +1665,11 @@ rental = rent + 50
             }));
         }
         if toggle_preview {
-            self.page_preview = !self.page_preview;
-            self.popup = None;
-            if !self.page_preview {
-                self.focus_editor = true;
-            }
+            self.apply(SheetAction::Preview(self.store.active));
+            return;
         }
         if toggle_switcher {
+            let refocus = self.switcher.as_ref().is_some_and(|s| s.refocus);
             self.switcher = match self.switcher {
                 Some(_) => None,
                 None => Some(Switcher::default()),
@@ -1670,7 +1680,7 @@ rental = rent + 50
             // Opening or closing must not call `request_focus`. That interrupts
             // IME, and on Wayland the compositor then drops the key release, so
             // winit's repeat timer never stops.
-            self.focus_editor = false;
+            self.focus_editor = refocus;
         }
         if prev_sheet {
             self.apply_shortcut(self.cycle_action(-1));
@@ -1683,15 +1693,17 @@ rental = rent + 50
             self.focus_editor = true;
             return;
         }
-        if dismiss && ctx.memory(|m| m.has_focus(egui::Id::unique("side-page-search"))) {
+        if dismiss
+            && self.switcher.is_none()
+            && ctx.memory(|m| m.has_focus(egui::Id::unique("side-page-search")))
+        {
             self.side_query.clear();
             self.focus_editor = true;
             return;
         }
         let closed_switcher = dismiss && self.switcher.is_some();
         if closed_switcher {
-            self.switcher = None;
-            self.focus_editor = false;
+            self.focus_editor = self.switcher.take().is_some_and(|s| s.refocus);
         }
         if self.switcher.is_some() || toggle_switcher || closed_switcher {
             if self.switcher.is_some() {
@@ -1712,19 +1724,17 @@ rental = rent + 50
                 jump
             });
             match jump {
-                Some(Jump::Sheet(i)) => self.apply_shortcut(SheetAction::Select(i)),
+                Some(Jump::Sheet(id)) => {
+                    if let Some(i) = self.store.idx(&id) {
+                        self.apply_shortcut(SheetAction::Select(i));
+                    }
+                }
                 Some(jump) => {
                     self.follow(jump);
                     return;
                 }
                 None => return,
             }
-        }
-        if self.trash_purge.is_some() {
-            if dismiss {
-                self.trash_purge = None;
-            }
-            return;
         }
         if self.handle_edit.is_some() {
             let key = ctx.input_mut(|i| take_name_field_key(&mut i.events));
@@ -1745,16 +1755,6 @@ rental = rent + 50
                 self.focus_editor = true;
             } else if confirm {
                 self.commit_delete();
-            }
-            return;
-        }
-        if self.pending_export.is_some() {
-            let confirm = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-            if dismiss {
-                self.pending_export = None;
-                self.focus_editor = true;
-            } else if confirm {
-                self.commit_export();
             }
             return;
         }
@@ -1782,11 +1782,6 @@ rental = rent + 50
         }
         if self.side_drawer && dismiss {
             self.toggle_sidebar(ctx);
-            return;
-        }
-        if self.page_preview && dismiss {
-            self.page_preview = false;
-            self.focus_editor = true;
             return;
         }
 
@@ -1923,7 +1918,7 @@ rental = rent + 50
             return;
         }
         let page = &self.store.sheets[self.store.active];
-        if self.page_preview || self.store.concealed(&page.id) {
+        if self.page_preview.is_some() || self.store.concealed(&page.id) {
             return;
         }
         let id = sheet_editor_id(&page.id);
@@ -2005,12 +2000,18 @@ rental = rent + 50
 
     fn restore_trashed(&mut self, id: &str) {
         if let Some(title) = self.store.restore(id) {
+            self.preview = None;
+            self.return_search = None;
             if let Some(sheet) = self.store.sheets.iter().find(|sheet| sheet.id == id) {
                 self.sync.restore_page(id, sheet.stored());
             }
             self.trash_at = None;
             self.toast = Some(Toast::info(format!("Restored \u{201c}{title}\u{201d}")));
             self.sheet_switched();
+        } else {
+            self.toast = Some(Toast::error(
+                "Couldn’t restore this page. Check Recently deleted.".into(),
+            ));
         }
     }
 
@@ -2018,6 +2019,8 @@ rental = rent + 50
     fn open_preview(&mut self, id: String) {
         self.refresh_trash(true);
         if self.trash.iter().any(|t| t.id == id) {
+            self.copy = None;
+            self.page_preview = None;
             self.preview = Some(id);
             self.popup = None;
             self.focus_editor = false;
@@ -2030,7 +2033,7 @@ rental = rent + 50
         match self.trash.iter().find(|t| t.id == id).cloned() {
             Some(item) => Some(item),
             None => {
-                self.preview = None;
+                self.close_review();
                 None
             }
         }
@@ -2053,8 +2056,7 @@ rental = rent + 50
         for id in ids {
             if self.store.purge(&id) {
                 if self.preview.as_deref() == Some(id.as_str()) {
-                    self.preview = None;
-                    self.focus_editor = true;
+                    self.close_review();
                 }
             } else {
                 failed = true;
@@ -2704,13 +2706,19 @@ rental = rent + 50
             let outcome = {
                 let sw = self.switcher.as_mut()?;
                 match &edit {
-                    SwitcherEdit::Type(_) | SwitcherEdit::Backspace => {
+                    SwitcherEdit::Type(_) | SwitcherEdit::Backspace | SwitcherEdit::Clear => {
                         apply_switcher_query(&mut sw.query, &mut sw.selected, &edit);
+                        sw.reveal = true;
+                        sw.target = None;
+                        SwitcherOutcome::Stay
+                    }
+                    SwitcherEdit::Scope => {
+                        sw.next_scope(self.sync.grouped());
                         SwitcherOutcome::Stay
                     }
                     SwitcherEdit::Up => SwitcherOutcome::Move(-1),
                     SwitcherEdit::Down => SwitcherOutcome::Move(1),
-                    SwitcherEdit::Confirm => SwitcherOutcome::Confirm,
+                    SwitcherEdit::Confirm | SwitcherEdit::Preview => SwitcherOutcome::Confirm,
                     SwitcherEdit::Close => SwitcherOutcome::Close,
                 }
             };
@@ -2725,14 +2733,26 @@ rental = rent + 50
                     let n = self.switcher_hits_cached(&mut hits).len().max(1);
                     if let Some(sw) = &mut self.switcher {
                         sw.selected = (sw.selected as isize + step).rem_euclid(n as isize) as usize;
+                        sw.reveal = true;
+                        sw.target = None;
                     }
                 }
                 SwitcherOutcome::Confirm => {
-                    let selected = self.switcher.as_ref().map(|s| s.selected).unwrap_or(0);
-                    let hit = self.switcher_hits_cached(&mut hits).get(selected)?;
-                    self.switcher = None;
+                    let sw = self.switcher.as_ref()?;
+                    let hits = self.switcher_hits_cached(&mut hits);
+                    let hit = match &sw.target {
+                        Some(target) => hits.iter().find(|hit| &hit.jump == target)?,
+                        None => hits.get(sw.selected)?,
+                    };
+                    let jump = match (&edit, &hit.jump) {
+                        (SwitcherEdit::Preview, Jump::Sheet(id)) => {
+                            Jump::Preview(self.store.idx(id)?)
+                        }
+                        _ => hit.jump.clone(),
+                    };
+                    self.leave_switcher(&jump);
                     self.focus_editor = false;
-                    return Some(hit.jump.clone());
+                    return Some(jump);
                 }
             }
         }
@@ -2743,71 +2763,14 @@ rental = rent + 50
         hits.get_or_insert_with(|| self.switcher_hits())
     }
 
-    fn switcher_hits(&self) -> Vec<Hit> {
-        let Some(sw) = &self.switcher else {
-            return Vec::new();
-        };
-        let titles: Vec<String> = self.store.sheets.iter().map(|s| s.title()).collect();
-        let texts: Vec<&str> = self.store.sheets.iter().map(|s| s.text.as_str()).collect();
-        let mut hits = Vec::new();
-        if settings_command(&sw.query) {
-            hits.push(Hit {
-                title: "Settings".to_string(),
-                jump: Jump::Settings,
-                badge: "command",
-            });
-        }
-        if new_folder_command(&sw.query) {
-            hits.push(Hit {
-                title: "New folder".to_string(),
-                jump: Jump::NewFolder,
-                badge: "command",
-            });
-        }
-        if move_folder_command(&sw.query) {
-            hits.push(Hit {
-                title: "Move to folder…".to_string(),
-                jump: Jump::MoveToFolder,
-                badge: "command",
-            });
-        }
-        if rename_command(&sw.query) {
-            hits.push(Hit {
-                title: "Rename variable".to_string(),
-                jump: Jump::Rename,
-                badge: "F2",
-            });
-        }
-        hits.extend(
-            find_sheets(&titles, &texts, &sw.query)
-                .into_iter()
-                .map(|i| Hit {
-                    title: titles[i].clone(),
-                    badge: if i == self.store.active {
-                        "current"
-                    } else {
-                        ""
-                    },
-                    jump: Jump::Sheet(i),
-                }),
-        );
-        if !sw.query.trim().is_empty() {
-            let titles: Vec<String> = self.trash.iter().map(|t| t.title.clone()).collect();
-            let texts: Vec<&str> = self.trash.iter().map(|t| t.text.as_str()).collect();
-            for i in find_sheets(&titles, &texts, &sw.query) {
-                hits.push(Hit {
-                    title: titles[i].clone(),
-                    badge: "deleted",
-                    jump: Jump::Trash(self.trash[i].id.clone()),
-                });
-            }
-        }
-        hits
-    }
-
     fn follow(&mut self, jump: Jump) {
         match jump {
-            Jump::Sheet(i) => self.apply(SheetAction::Select(i)),
+            Jump::Sheet(id) => {
+                if let Some(i) = self.store.idx(&id) {
+                    self.apply(SheetAction::Select(i));
+                }
+            }
+            Jump::Preview(i) => self.apply(SheetAction::Preview(i)),
             Jump::Trash(id) => self.open_preview(id),
             Jump::Settings => self.open_settings(),
             Jump::NewFolder => self.apply(SheetAction::NewFolderAt(None)),
@@ -2817,103 +2780,6 @@ rental = rent + 50
                 self.focus_editor = false;
                 self.popup = None;
             }
-        }
-    }
-
-    /// The Ctrl+J box: a search field and the matching sheets.
-    fn show_switcher(&mut self, ctx: &egui::Context) {
-        if self.switcher.is_none() {
-            return;
-        }
-        self.refresh_trash(false);
-        let theme = self.theme.clone();
-        let hits = self.switcher_hits();
-        let mut picked: Option<Jump> = None;
-        let mut close = false;
-
-        let frame = design::dialog_pad(&theme, Margin::same(8));
-        let width = (ctx.content_rect().width() - 80.0).clamp(280.0, 460.0);
-        let modal = egui::Modal::new(egui::Id::unique("omacus-switcher"))
-            .frame(frame)
-            .backdrop_color(design::backdrop(&theme))
-            .area(
-                egui::Modal::default_area(egui::Id::unique("omacus-switcher-area"))
-                    .anchor(Align2::CENTER_TOP, vec2(0.0, 80.0)),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                let sw = self.switcher.as_mut().unwrap();
-                // Display only. A focused field here would move the IME cursor
-                // on every keystroke; the sheet keeps focus and `switcher_keys`
-                // applies the characters.
-                let mut shown = sw.query.clone();
-                let field = ui.add(
-                    TextEdit::singleline(&mut shown)
-                        .interactive(false)
-                        .hint_text("Go to page…")
-                        .font(FontId::proportional(15.0))
-                        .text_color(theme.foreground)
-                        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
-                        .desired_width(f32::INFINITY),
-                );
-                if switcher_takes_focus() {
-                    field.request_focus();
-                }
-                let selected = sw.selected;
-                ui.add_space(4.0);
-                if hits.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new("  No page matches").color(theme.comment));
-                    ui.add_space(4.0);
-                }
-                for (row, hit) in hits.iter().take(9).enumerate() {
-                    let (rect, resp) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), theme::token::HIT),
-                        Sense::click(),
-                    );
-                    if row == selected {
-                        ui.painter()
-                            .rect_filled(rect, design::radius_row(), theme.selection);
-                    } else if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, design::radius_row(), theme.hover);
-                    }
-                    let color = if row == selected {
-                        theme.foreground
-                    } else {
-                        theme.dim
-                    };
-                    ui.painter().text(
-                        rect.left_center() + vec2(10.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        &hit.title,
-                        FontId::proportional(14.0),
-                        color,
-                    );
-                    if !hit.badge.is_empty() {
-                        ui.painter().text(
-                            rect.right_center() - vec2(10.0, 0.0),
-                            Align2::RIGHT_CENTER,
-                            hit.badge,
-                            FontId::proportional(12.0),
-                            theme.comment,
-                        );
-                    }
-                    if resp.clicked() {
-                        picked = Some(hit.jump.clone());
-                    }
-                }
-            });
-        if modal.should_close() {
-            close = true;
-        }
-        if let Some(jump) = picked {
-            self.switcher = None;
-            self.focus_editor = false;
-            self.follow(jump);
-        } else if close {
-            self.switcher = None;
-            self.focus_editor = false;
         }
     }
 
@@ -2968,6 +2834,9 @@ rental = rent + 50
     /// was just deleted.
     fn show_toast(&mut self, ctx: &egui::Context) {
         let Some(toast) = &self.toast else { return };
+        if toast.undo && (self.preview.is_some() || self.page_preview.is_some()) {
+            return;
+        }
         let show_for = toast.lasts();
         let age = toast.at.elapsed();
         if age > show_for {
@@ -4154,19 +4023,24 @@ rental = rent + 50
                         self.sync.open_approve();
                     }
                 }
-                if self.side_trash_open && !self.trash.is_empty() {
+                if self.side_trash_open {
                     ui.add_space(14.0);
+                    if std::mem::take(&mut self.reveal_trash) {
+                        ui.scroll_to_cursor(Some(egui::Align::Min));
+                    }
                     section_label(ui, &theme, "Recently deleted");
-                    if design::quiet(ui, &theme, "Empty Recently deleted…").clicked() {
-                        let ids = self
-                            .trash
-                            .iter()
-                            .filter(|item| {
-                                self.side_scope
-                                    .includes(grouped, self.sync.in_set(&item.id))
-                            })
-                            .map(|item| item.id.clone())
-                            .collect();
+                    let ids: Vec<_> = self
+                        .trash
+                        .iter()
+                        .filter(|item| {
+                            self.side_scope
+                                .includes(grouped, self.sync.in_set(&item.id))
+                        })
+                        .map(|item| item.id.clone())
+                        .collect();
+                    if ids.is_empty() {
+                        ui.label(egui::RichText::new("No deleted pages here.").color(theme.dim));
+                    } else if design::quiet(ui, &theme, "Empty Recently deleted…").clicked() {
                         purge = Some(TrashPurge::All(ids));
                     }
                     ui.add_space(4.0);
@@ -4349,6 +4223,7 @@ rental = rent + 50
         );
         if trash_button.clicked() {
             self.side_trash_open = !self.side_trash_open;
+            self.reveal_trash = self.side_trash_open;
         }
         self.sidebar_footer(ui, &theme);
 
@@ -5103,7 +4978,8 @@ rental = rent + 50
             typing: self.edited_at.elapsed() < HINT_IDLE,
             dialog: self.switcher.is_some()
                 || self.help.is_some()
-                || self.page_preview
+                || self.page_preview.is_some()
+                || self.preview.is_some()
                 || self.pending_delete.is_some()
                 || self.lock_ask.is_some(),
         }
@@ -5910,108 +5786,6 @@ rental = rent + 50
         }
     }
 
-    fn show_page_preview(&mut self, ui: &mut egui::Ui) {
-        let theme = self.theme.clone();
-        let (text, results) = if let Some(id) = &self.preview {
-            let text = self
-                .trash
-                .iter()
-                .find(|t| &t.id == id)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let results = self.engine.eval_document(&text);
-            (text, results)
-        } else {
-            (self.store.current().text.clone(), self.results.clone())
-        };
-        let title = crate::sheets::heading_of(&text);
-        let column = !self.inline_answers();
-        let ready = self.preview.is_some() || self.results_exact;
-        if let Some(action) = preview::show(ui, &theme, &text, &results, column, ready) {
-            match action {
-                preview::Action::Close => {
-                    self.page_preview = false;
-                    self.focus_editor = true;
-                }
-                preview::Action::Print => {
-                    match pdf::print_preview(&title, &preview::blocks(&text, &results), column) {
-                        Ok(_) => {
-                            self.toast = Some(Toast::info("Opened the preview to print"));
-                        }
-                        Err(e) => self.toast = Some(Toast::error(e)),
-                    }
-                }
-                preview::Action::Export => {
-                    self.begin_export(&title, preview::blocks(&text, &results));
-                }
-                preview::Action::Copy(text) => {
-                    self.toast = Some(Toast::info(format!("Copied {text}")));
-                }
-            }
-        }
-    }
-
-    fn preview_sheet(&mut self, ui: &mut egui::Ui, item: &Trashed) {
-        let theme = self.theme.clone();
-        let heading = if item.locked {
-            crate::sheets::LOCKED_TITLE.to_string()
-        } else {
-            heading_of(&item.text)
-        };
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(heading)
-                    .size(theme::token::TYPE_TITLE)
-                    .color(theme.foreground),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let forever = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new("Delete forever")
-                            .size(theme::token::TYPE_BODY)
-                            .color(theme.danger()),
-                    )
-                    .frame(false),
-                );
-                let restore = design::primary(ui, &theme, "Restore");
-                if forever.clicked() {
-                    self.trash_purge = Some(TrashPurge::Page(item.id.clone()));
-                }
-                if restore.clicked() {
-                    let id = item.id.clone();
-                    self.restore_trashed(&id);
-                }
-            });
-        });
-        ui.label(
-            egui::RichText::new("Recently deleted. This copy is read-only.")
-                .size(12.5)
-                .color(theme.comment),
-        );
-        ui.add_space(8.0);
-        if item.locked {
-            ui.label(
-                egui::RichText::new(
-                    "This page is locked. Restore it and enter the password to read it.",
-                )
-                .size(13.5)
-                .color(theme.dim),
-            );
-            return;
-        }
-        let mut text = item.text.clone();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                TextEdit::multiline(&mut text)
-                    .interactive(false)
-                    .font(FontId::monospace(FONT_SIZE))
-                    .desired_width(ui.available_width())
-                    .frame(Frame::NONE)
-                    .show(ui);
-            });
-    }
-
     fn export_dir(&self) -> std::path::PathBuf {
         self.settings
             .export_dir
@@ -6019,10 +5793,14 @@ rental = rent + 50
             .unwrap_or_else(pdf::default_export_dir)
     }
 
-    fn begin_export(&mut self, title: &str, blocks: Vec<omacus_engine::markdown::Block>) {
+    fn begin_export(
+        &mut self,
+        title: &str,
+        blocks: Vec<omacus_engine::markdown::Block>,
+        column: bool,
+    ) {
         let dir = self.export_dir();
         let path = pdf::export_path(&dir, title);
-        let column = !self.inline_answers();
         let file_name = path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
@@ -6086,7 +5864,9 @@ rental = rent + 50
             .frame(frame)
             .backdrop_color(design::backdrop(&theme))
             .show(ctx, |ui| {
-                ui.set_width(380.0);
+                ui.set_width(
+                    380.0_f32.min(ctx.content_rect().width() - theme::token::SPACE_6 * 2.0),
+                );
                 ui.label(
                     egui::RichText::new(format!(
                         "{file_name} already exists in {folder_label}. Replace it?"
@@ -6096,14 +5876,14 @@ rental = rent + 50
                 );
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    replace = design::primary(ui, &theme, "Replace").clicked();
-                    cancel = design::quiet(ui, &theme, "Cancel").clicked();
+                    let confirm = design::primary(ui, &theme, "Replace");
+                    (replace, cancel) = page_review::decision(ui, &theme, confirm);
                 });
             });
         if modal.should_close() {
             cancel = true;
         }
-        if replace {
+        if replace && !cancel {
             self.commit_export();
         } else if cancel {
             self.pending_export = None;
@@ -6178,94 +5958,6 @@ rental = rent + 50
         } else if cancel {
             self.pending_delete = None;
             self.focus_editor = true;
-        }
-    }
-
-    /// The same line was changed in two places. One question, two actions.
-    fn show_pick(&mut self, ctx: &egui::Context) {
-        let Some(conflict) = self.store.line_conflicts().into_iter().next() else {
-            return;
-        };
-        let sealed = conflict.line_id == "body"
-            || conflict.ours.starts_with("OMACUS-LOCK/")
-            || conflict.theirs.starts_with("OMACUS-LOCK/");
-        let (title, detail, keep_label, other_label) = if sealed {
-            (
-                "Pick one copy",
-                "This locked page was changed in two places.",
-                "Keep this copy",
-                "Use the other copy",
-            )
-        } else {
-            (
-                "Pick one line",
-                "This line was changed in two places.",
-                "Keep this line",
-                "Use the other line",
-            )
-        };
-        let theme = self.theme.clone();
-        let ours = conflict.ours.clone();
-        let theirs = conflict.theirs.clone();
-        let mut keep = false;
-        let mut other = false;
-        let frame = design::dialog(&theme);
-        let modal = egui::Modal::new(egui::Id::unique("omacus-pick"))
-            .frame(frame)
-            .backdrop_color(design::backdrop(&theme))
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(
-                    egui::RichText::new(title)
-                        .size(theme::token::TYPE_TITLE)
-                        .color(theme.foreground),
-                );
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(detail).size(13.0).color(theme.dim));
-                if !sealed {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("This window")
-                            .size(12.0)
-                            .color(theme.dim),
-                    );
-                    ui.label(
-                        egui::RichText::new(&ours)
-                            .size(theme::token::TYPE_BODY)
-                            .family(egui::FontFamily::Monospace)
-                            .color(theme.foreground),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("The other copy")
-                            .size(12.0)
-                            .color(theme.dim),
-                    );
-                    ui.label(
-                        egui::RichText::new(&theirs)
-                            .size(theme::token::TYPE_BODY)
-                            .family(egui::FontFamily::Monospace)
-                            .color(theme.foreground),
-                    );
-                }
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    keep = design::primary(ui, &theme, keep_label).clicked();
-                    other = design::quiet(ui, &theme, other_label).clicked();
-                });
-            });
-        if modal.should_close() {
-            keep = true;
-        }
-        if keep || other {
-            let page = conflict.page_id.clone();
-            let line = conflict.line_id.clone();
-            if self.store.pick_line(&page, &line, other && !keep) {
-                self.save();
-                if self.store.affects_answers(&[page]) {
-                    self.evaluate();
-                }
-            }
         }
     }
 
@@ -6453,19 +6145,19 @@ rental = rent + 50
                         if item.locked {
                             crate::sheets::LOCKED_TITLE.into()
                         } else {
-                            heading_of(&item.text)
+                            format!("“{}” (@{})", item.title, item.handle)
                         }
                     })
                     .unwrap_or_else(|| "this page".into());
                 (
-                    format!("Delete “{title}” forever?"),
-                    "This removes the page from Recently deleted, including on devices it syncs with.",
+                    format!("Delete {title} forever?"),
+                    "This removes the page from Recently deleted. You can’t undo it.",
                     "Delete forever",
                 )
             }
-            TrashPurge::All(_) => (
-                "Empty Recently deleted?".to_string(),
-                "This removes the pages from Recently deleted, including on devices they sync with.",
+            TrashPurge::All(ids) => (
+                format!("Empty Recently deleted ({} pages)?", ids.len()),
+                "This permanently removes the selected pages. You can’t undo it.",
                 "Empty Recently deleted",
             ),
         };
@@ -6487,14 +6179,14 @@ rental = rent + 50
                 ui.label(egui::RichText::new(description).size(13.0).color(theme.dim));
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    purge = design::danger(ui, &theme, confirm).clicked();
-                    cancel = design::quiet(ui, &theme, "Cancel").clicked();
+                    let confirm = design::danger(ui, &theme, confirm);
+                    (purge, cancel) = page_review::decision(ui, &theme, confirm);
                 });
             });
         if modal.should_close() {
             cancel = true;
         }
-        if purge {
+        if purge && !cancel {
             if let Some(target) = self.trash_purge.take() {
                 self.purge_trashed(target);
             }
@@ -6527,9 +6219,11 @@ impl eframe::App for OmacusApp {
         self.take_answers();
         self.take_screenshot(&ctx);
         self.e2e_frame(&ctx);
+        self.prepare_conflict();
         self.handle_shortcuts(&ctx);
 
         let bounds = ui.max_rect();
+        let detail = self.page_preview.is_some() || self.preview.is_some();
         let narrow = self.narrow(&ctx);
         if !narrow && self.side_drawer {
             self.side_drawer = false;
@@ -6538,7 +6232,7 @@ impl eframe::App for OmacusApp {
         let side_frame = Frame::NONE
             .fill(self.theme.sidebar)
             .inner_margin(Margin::same(theme::token::SPACE_2 as i8));
-        let drawer = self.side_drawer;
+        let drawer = self.side_drawer && !detail;
         if drawer {
             egui::Panel::left("page-drawer")
                 .resizable(false)
@@ -6546,7 +6240,7 @@ impl eframe::App for OmacusApp {
                 .show_separator_line(false)
                 .frame(side_frame)
                 .show(ui, |ui| self.sidebar(ui));
-        } else if self.store.sidebar && !narrow {
+        } else if !detail && self.store.sidebar && !narrow {
             let panel = egui::Panel::left("sheets")
                 .resizable(true)
                 .default_size(self.store.sidebar_width)
@@ -6556,7 +6250,7 @@ impl eframe::App for OmacusApp {
                 .frame(side_frame)
                 .show(ui, |ui| self.sidebar(ui));
             self.store.set_sidebar_width(panel.response.rect.width());
-        } else {
+        } else if !detail {
             let frame = Frame::NONE.fill(self.theme.sidebar).inner_margin(Margin {
                 left: 0,
                 right: 0,
@@ -6601,15 +6295,17 @@ impl eframe::App for OmacusApp {
                 .sheets
                 .get(self.store.active)
                 .is_some_and(|s| self.store.concealed(&s.id));
-            if self.page_preview {
+            if self.page_preview.is_some() {
                 self.show_page_preview(ui);
             } else if let Some(item) = self.current_preview() {
                 self.preview_sheet(ui, &item);
-            } else if concealed {
-                self.show_lock_gate(ui);
-            } else {
-                self.sheet_bar(ui);
-                self.scroll_sheet(ui);
+            } else if !self.pending_review(ui) {
+                if concealed {
+                    self.show_lock_gate(ui);
+                } else {
+                    self.sheet_bar(ui);
+                    self.scroll_sheet(ui);
+                }
             }
         });
 
@@ -6626,6 +6322,7 @@ impl eframe::App for OmacusApp {
         self.show_sync(&ctx);
         self.show_delete(&ctx);
         self.show_pick(&ctx);
+        self.show_incoming(&ctx);
         self.show_options(&ctx);
         self.show_lock(&ctx);
         self.show_handle(&ctx);
@@ -6843,7 +6540,7 @@ fn sheet_menu(
     if item(ui, "Find in page", Some("Ctrl+F")) {
         *action = Some(SheetAction::Find(i));
     }
-    if item(ui, "Share link", Some("Ctrl+Shift+L")) {
+    if item(ui, "Share link…", Some("Ctrl+Shift+L")) {
         *action = Some(SheetAction::Share(i));
     }
     ui.menu_button("Copy / Export", |ui| {
@@ -7956,6 +7653,9 @@ fn take_chords(events: &mut Vec<egui::Event>) -> Vec<Shortcut> {
 /// A key release is never one of these: only a press, text, or paste is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SwitcherEdit {
+    Preview,
+    Scope,
+    Clear,
     Type(String),
     Backspace,
     Up,
@@ -8042,8 +7742,14 @@ fn take_switcher_edits(events: &mut Vec<egui::Event>) -> Vec<SwitcherEdit> {
                 }
                 Key::ArrowUp if modifiers.is_none() => edits.push(SwitcherEdit::Up),
                 Key::ArrowDown if modifiers.is_none() => edits.push(SwitcherEdit::Down),
+                Key::Tab => edits.push(SwitcherEdit::Scope),
+                Key::U if modifiers.command => edits.push(SwitcherEdit::Clear),
                 Key::Enter if switcher_confirm(event) => {
-                    edits.push(SwitcherEdit::Confirm);
+                    edits.push(if modifiers.shift {
+                        SwitcherEdit::Preview
+                    } else {
+                        SwitcherEdit::Confirm
+                    });
                 }
                 Key::Escape if modifiers.is_none() => edits.push(SwitcherEdit::Close),
                 _ => {}
@@ -8068,7 +7774,16 @@ fn apply_switcher_query(query: &mut String, selected: &mut usize, edit: &Switche
             query.pop();
             *selected = 0;
         }
-        SwitcherEdit::Up | SwitcherEdit::Down | SwitcherEdit::Confirm | SwitcherEdit::Close => {}
+        SwitcherEdit::Clear => {
+            query.clear();
+            *selected = 0;
+        }
+        SwitcherEdit::Up
+        | SwitcherEdit::Down
+        | SwitcherEdit::Confirm
+        | SwitcherEdit::Close
+        | SwitcherEdit::Scope
+        | SwitcherEdit::Preview => {}
     }
 }
 

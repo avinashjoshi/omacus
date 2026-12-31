@@ -305,6 +305,16 @@ Page settings shows App default, Column or Inline. Folder settings previews Manu
 Do: identify the row by its stable ID through a reorder, and keep the draft and selection in the editor.
 Don't: reveal a locked title or handle, change password scope on a move, or create a folder before confirmation.
 
+### Web page and folder options
+
+The row’s ⋯ names its target and shows the path, with a page handle or folder count. An accent outline marks the target; the selection fill stays on the page being edited. Use the existing anchored menu on wide screens. On phones use a bottom sheet, inset from the safe edges and keyboard. A named dialog has a scrollable body and a separate action row. Cancel or Esc returns to Pages; opening or making a page closes the drawer. Undo takes the first tap.
+
+Rename page previews a heading. Replace an explicit heading; otherwise add one above the existing text. Keep Rename variable at the caret. Page settings offers App default, Column and Inline; Folder settings offers Manual and A–Z for direct entries only. Use a segmented choice with a pressed state and a preview. These choices stay on this device. Name the password scope and keep the handle separate from the title.
+
+Do: show the destination before creating a folder, offer New page and Move a page here when empty, and undo Create and move in one step. Show which items move up one level when removing a folder.
+
+Don’t: use a row number or title as identity, show a locked page’s name or handle, or use Remove folder to send pages to Recently deleted. Delete folder and pages is a separate confirmation.
+
 ### Desktop Settings
 
 At 800×470 or larger, keep a 224px rail beside one scrolling detail pane. Its 40px rows use the sidebar selection and accent bar: Appearance & editing, Sync, Privacy, Data & backups, Updates, Help & About. An update puts a dot on Updates. Below either dimension, use the whole window for the section list with current values. A detail replaces the list. Keep Back, the title and Close above the scroll area. Give each section its own scroll position. Don't nest a second scroll area inside Sync.
@@ -350,6 +360,17 @@ Do: keep focus and shortcuts inside the decision. Keep the selected result in vi
 Don’t: let the page underneath own a command, assume a matching handle means the same source, or resolve a conflict on dismissal.
 
 Web Settings has its own full-height phone layout (see Web Settings below). The heading and Close stay on screen in every section.
+
+### Desktop page review
+
+Ctrl/Cmd+J keeps the high switcher. A result shows the page, its handle and location, and a matching line for a body hit. Keep protected text out of excerpts. Arrows reveal the selection, Enter opens it, Shift+Enter previews it, and Esc returns. Tab changes scope when there is a sync set. The displayed field doesn’t move the editor’s input-method focus.
+
+Preview and Recently deleted temporarily use the whole window. A wide preview pairs the document with sharing choices; narrow windows stack them in one scroll. Back returns to the search or notebook without switching the open page. Plain text includes formulas and current answers. An editable link contains only the page text. Identify linked handles and ask before opening a link against local pages. Recovery has its own read-only list and detail, with Restore above and permanent removal separate. Cancel has initial focus for permanent removal and PDF replacement.
+
+Review changes names the page, shows the alternatives and a changed answer when available, and separates selection from Save choice. Keep both is for one unambiguous change to an unprotected page. Decide later leaves the review available above the page. Never show a locked body or infer which device made an edit.
+
+Do: keep the page ID attached to every action. Show focus with the accent ring.
+Don’t: let the editor’s shortcuts act through a review, or save a choice on dismissal.
 
 ### Toasts
 
@@ -416,7 +437,7 @@ At 800×470 and up, keep a fixed rail with Appearance & editing, Sync, Privacy, 
 Do: scroll the detail pane, including the list of synced devices and the actions after it. Keep the header and rail in place. Open direct links in the requested section.
 Don't: nest another scrollable list in a panel or put controls under the notebook bar.
 
-Use a segmented radio pair for Column and Inline. The sample follows the same app-wide theme and answer display as the editor. Preview and PDF follow the answer display too. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
+Use a segmented radio pair for Column and Inline. The sample shows the app default even if the open page has its own layout. A choice in Page settings overrides the default on this device for that page, its preview and its PDF. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
 
 Privacy shows the idle timer for password-protected pages and folders, not an app lock: 1, 5 (default), 15, 30 or 60 minutes, or Never. Keep the password warning alongside the timer.
 
@@ -555,7 +576,7 @@ Don't: give it a kicker or a serif headline, name a phone brand, say "PWA", or p
 
 ### Preview and PDF typography
 
-The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button on desktop. The web app has a quiet Back button and makes Copy the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
+The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Back or Edit is quiet and Copy is the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
 
 A fenced code block in the on-screen preview uses the hover fill, the border token, an 8px radius, and the monospace face, with 8px of side padding and 6px above and below. A long line wraps. Print and PDF use the paper fill and Courier, above, not the screen accent.
 

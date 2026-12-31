@@ -1968,6 +1968,11 @@ impl Store {
             return false;
         };
         if let Some(idx) = self.idx(page_id) {
+            if line_id == "body" {
+                self.sheets[idx].unlocked = false;
+                self.sheets[idx].cursor = 0;
+                self.page_keys.remove(page_id);
+            }
             self.apply_merged_body(idx, &text);
             self.sheets[idx].mark_dirty();
         }
@@ -2297,6 +2302,18 @@ impl Store {
     fn close_page(&mut self, id: &str) {
         let Some(idx) = self.idx(id) else { return };
         if self.sheets[idx].sealed.is_none() && self.covering_folder(id).is_none() {
+            return;
+        }
+        if !self.sheets[idx].dirty
+            && self.sheets[idx].sealed.is_some()
+            && self
+                .line_conflicts()
+                .iter()
+                .any(|change| change.page_id == id && change.line_id == "body")
+        {
+            self.sheets[idx].text.clear();
+            self.sheets[idx].unlocked = false;
+            self.sheets[idx].cursor = 0;
             return;
         }
         self.refresh_seal(id);
@@ -3784,6 +3801,34 @@ mod tests {
         let again = Store::load_in(Some(root.clone()), "");
         assert_eq!(again.sheets.len(), 1);
         assert_eq!(again.sheets[0].text, "# Shared\nfrom A\nfrom B");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relocking_preserves_a_pending_copy_and_picking_it_replaces_cached_text() {
+        let root = temp_root("sealed-copy");
+        let mut store = Store::load_in(Some(root.clone()), "# Count\n4");
+        let page = store.current().id.clone();
+        store.save().unwrap();
+        store.lock_page(&page, "example").unwrap();
+        let key = store.key_for(&page).unwrap();
+        let wrap = store.wrap_for(&page).unwrap();
+        let other = omacus_engine::lock::seal(&key, "# Count\n7", &wrap, page.as_bytes()).unwrap();
+        std::fs::write(root.join("pages").join(format!("{page}.txt")), other).unwrap();
+        store.current().text = "# Count\n6".into();
+        store.current().mark_dirty();
+        store.save().unwrap();
+        let pending = store.line_conflicts();
+        assert_eq!(pending.len(), 1);
+        store.lock_now();
+        store.save().unwrap();
+        assert_eq!(store.line_conflicts(), pending);
+        store.unlock_page(&page, "example").unwrap();
+        assert!(store.pick_line(&page, "body", true));
+        store.save().unwrap();
+        let mut reopened = Store::load_in(Some(root.clone()), "");
+        reopened.unlock_page(&page, "example").unwrap();
+        assert_eq!(reopened.current().text, "# Count\n7");
         let _ = std::fs::remove_dir_all(root);
     }
 

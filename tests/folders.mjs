@@ -14,6 +14,7 @@ import {
   folders,
   fromPages,
   insertNode,
+  pageTitleEdit,
   pageIds,
   place,
   removeNode,
@@ -28,6 +29,14 @@ const failures = [];
 function check(cond, message) {
   if (!cond) failures.push(message);
 }
+
+for (const body of ["18 * 24", "rate = 45", "// plan", "#ff8800 in hsl", "  \nFirst line", "@trip.cost"]) {
+  const { from, to, insert } = pageTitleEdit(body, "Budget");
+  check(body.slice(0, from) + insert + body.slice(to) === "# Budget\n" + body, `rename overwrote ${body}`);
+}
+const note = "\n  # Before\r\namount = 24";
+const edit = pageTitleEdit(note, "After");
+check(note.slice(0, edit.from) + edit.insert + note.slice(edit.to) === "\n  # After\r\namount = 24", "rename changed a body line");
 
 const order = ["weekend", "trip", "groceries"];
 const migrated = fromPages(order);

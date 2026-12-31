@@ -171,7 +171,8 @@ pub fn bytes(title: &str, blocks: &[Block], answers_column: bool) -> Vec<u8> {
 }
 
 fn font_object(name: &str) -> Vec<u8> {
-    format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name} >>").into_bytes()
+    format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>")
+        .into_bytes()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1077,8 +1078,7 @@ fn pdf_text(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            '£' => out.push_str("\\243"),
-            '¥' => out.push_str("\\245"),
+            '\u{a0}'..='\u{ff}' if c != '×' => out.push_str(&format!("\\{:03o}", c as u32)),
             '€' => out.push_str("\\200"),
             '—' | '–' | '−' => out.push('-'),
             '“' | '”' => out.push('"'),
@@ -1147,6 +1147,16 @@ mod tests {
             .skip(1)
             .filter_map(|s| s.split("endstream").next())
             .collect()
+    }
+
+    #[test]
+    fn euro_and_latin_text_use_win_ansi_fonts() {
+        assert_eq!(pdf_text("Café €80"), "Caf\\351 \\20080");
+        assert!(
+            String::from_utf8(font_object("Helvetica"))
+                .unwrap()
+                .contains("/Encoding /WinAnsiEncoding")
+        );
     }
 
     #[test]
