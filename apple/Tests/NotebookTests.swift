@@ -223,16 +223,18 @@ final class NotebookTests: XCTestCase {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let appWindow = try XCTUnwrap(scene.keyWindow)
-        let window = UIWindow(windowScene: scene)
+        let window = try XCTUnwrap(scene.keyWindow)
+        let parent = try XCTUnwrap(window.rootViewController)
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
-        let parent = UIViewController()
-        window.rootViewController = parent
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
+        defer {
+            controller.view.endEditing(true)
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
         let scale = min(1, window.bounds.width / 820, window.bounds.height / 580)
         controller.view.layer.anchorPoint = .zero
         controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 580)
@@ -240,13 +242,26 @@ final class NotebookTests: XCTestCase {
         controller.view.layoutIfNeeded()
         try await waitFor { workspace.editor != nil }
         let editor = try XCTUnwrap(workspace.editor)
-        XCTAssertTrue(editor.becomeFirstResponder())
+        XCTAssertTrue(editor.window === window && window.isKeyWindow)
+        try await typeAndResize(editor, in: controller, window: window, workspace: workspace)
+        editor.insertText("\n5 ft 11 in in cm\n1234567890 * -1234567890\n// 🍊 café")
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines.count, 6)
+        editor.resignFirstResponder()
+        controller.view.transform = .identity
+        try await checkReadingLayoutAndCopy(editor, in: controller, workspace: workspace)
+    }
+
+    @MainActor
+    private func typeAndResize(_ editor: PageEditor, in controller: UIViewController,
+                               window: UIWindow, workspace: Workspace) async throws {
         let ended = NotificationCenter.default.addObserver(
             forName: UITextView.textDidEndEditingNotification, object: editor, queue: nil
         ) { _ in
-            XCTFail("Editing ended during typing: \(Thread.callStackSymbols.prefix(30))")
+            XCTFail("Editing ended before pasting the current answer")
         }
         defer { NotificationCenter.default.removeObserver(ended) }
+        XCTAssertTrue(editor.becomeFirstResponder())
         editor.insertText("12 × 50")
         await workspace.calculation?.value
         XCTAssertEqual(workspace.answers?.lines, ["600"])
@@ -263,7 +278,6 @@ final class NotebookTests: XCTestCase {
         let horizontal = Regions(division: CGRect(x: 0, y: 280, width: 820, height: 20))
         XCTAssertTrue(editor.isFirstResponder, "Lost focus before the first resize")
         for pass in 1...2 {
-            if pass == 2 { appWindow.makeKey() }
             for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
                                      (320, Regions()), (680, Regions()), (375, Regions())] {
                 controller.view.bounds.size.width = CGFloat(width)
@@ -271,7 +285,7 @@ final class NotebookTests: XCTestCase {
                 controller.view.layoutIfNeeded()
                 await nextFrame()
                 XCTAssertTrue(workspace.editor === editor)
-                XCTAssertTrue(editor.window === scene.keyWindow, "Not in the key window on pass \(pass)")
+                XCTAssertTrue(editor.window === window && window.isKeyWindow, "Not in the key window on pass \(pass)")
                 XCTAssertTrue(editor.isFirstResponder, "Lost focus at \(width)pt, \(regions), pass \(pass)")
                 XCTAssertEqual(editor.selectedRange, caret)
                 let position = try XCTUnwrap(editor.selectedTextRange?.start)
@@ -288,17 +302,15 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(UIPasteboard.general.string, "432")
         editor.selectedRange = NSRange(location: 15, length: 0)
         editor.insertText("\n")
-        guard UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.paste(_:)),
-                                              to: nil, from: nil, for: nil) else {
-            return XCTFail("The key window could not route Paste to the editor")
-        }
+        let pasted = UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.paste(_:)),
+                                                   to: nil, from: nil, for: nil)
+        XCTAssertTrue(pasted, "The key window could not route Paste to the editor")
         try await waitFor { editor.text == "12 × 50\n18 × 24\n432" }
-        NotificationCenter.default.removeObserver(ended)
-        editor.insertText("\n5 ft 11 in in cm\n1234567890 * -1234567890\n// 🍊 café")
-        await workspace.calculation?.value
-        XCTAssertEqual(workspace.answers?.lines.count, 6)
-        editor.resignFirstResponder()
-        controller.view.transform = .identity
+    }
+
+    @MainActor
+    private func checkReadingLayoutAndCopy(_ editor: PageEditor, in controller: UIViewController,
+                                          workspace: Workspace) async throws {
         let pane = try XCTUnwrap(editor.superview as? EditorPane)
         try await waitFor { pane.subviews.compactMap { $0 as? UIButton }.count == 5 }
         for style in [UIUserInterfaceStyle.light, .dark] {
