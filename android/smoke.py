@@ -160,8 +160,8 @@ def run():
     tap(wait("Couldn’t open pages. Try again"), "Couldn’t open pages. Try again")
     wait("Copy 200 cm", text=first)
     key("ENTER")
-    type_text("100000!")
-    nodes = wait("Line 7", text=first + "\n100000!",
+    type_text("200000!")
+    nodes = wait("Line 7", text=first + "\n200000!",
                  description="Line 7. Timed out. Try a smaller calculation.")
     assert not any(label.startswith("Copy ") for label in nodes)
     screen("timed-out")
