@@ -21,5 +21,14 @@ test attachments. Tests write synthetic pages and use the simulator clipboard.
 
 The library is one protected, atomically replaced property list in Application
 Support. The Rust book holds the pages; the envelope adds the active page ID
-and UTF-16 selections. No account, sync, exchange-rate download or widget.
+and UTF-16 selections. No account, sync or exchange-rate download.
 The app copies the normal formatted Omacus answer, not a Swift calculation.
+
+The embedded **Quick calculation** widget is a small, static WidgetKit shortcut.
+Add it from the Home Screen widget gallery, or test its exact link on a running
+simulator with `xcrun simctl openurl booted omacus://quick`. No URL parameters
+are accepted. The extension has no notebook access or shared storage. Only the
+app opens the reserved local page (`local-quick-calculation`), reusing a blank
+last line or adding a newline. Keep that page out of future sync sets. Back
+and a normal relaunch return to the previous page. The simulator tests render
+the widget content in a host and open the URL, not the Home Screen gallery.

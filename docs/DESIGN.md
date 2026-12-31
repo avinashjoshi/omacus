@@ -437,6 +437,12 @@ Use the space the system leaves available. Keep the whole editor and its answers
 
 Set formulas and answers in 16pt JetBrains Mono with a shared right edge, up to 832pt from the start of the notebook. Allocate at least 44pt for each touch row. A wrapped answer gets extra space within its row. Tap the answer to copy it. While editing, keep the line number, Multiply, scrollable current answer and Done above the keyboard. Copy the displayed number and units without the equals sign. Never leave an old value available after typing.
 
+### Quick calculation widget
+
+The small Apple widget is a single shortcut. Use the Omacus icon, accent compose symbol and “Quick calculation” in display type on the app background. Let the system set the margins and corners. Don’t show a page name, formula or answer, even in the gallery.
+
+Open a fresh line on the same local Quick calculation page with the keyboard ready. Reuse an empty last line. Back returns to the previous page and caret. Keep Pages available and don’t replace a note with a matching first line.
+
 ### Empty states
 
 An empty page shows `empty_sheet_hint`: where pages are, and Ctrl+B / Ctrl+J. Secondary text, wrapped, left aligned with the editor. Don't add an illustration, and don't say "sheet".

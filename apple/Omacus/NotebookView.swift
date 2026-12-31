@@ -20,6 +20,7 @@ struct OmacusApp: App {
 struct NotebookView: View {
     let workspace: Workspace
     @State private var showingPages = false
+    @State private var quickAfterDismiss = false
     @State private var collapsed = false
 
     var body: some View {
@@ -48,7 +49,12 @@ struct NotebookView: View {
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 }
-                .sheet(isPresented: $showingPages) { pages.presentationDragIndicator(.visible) }
+                .sheet(isPresented: $showingPages, onDismiss: {
+                    if quickAfterDismiss {
+                        quickAfterDismiss = false
+                        workspace.startQuickCalculation()
+                    }
+                }) { pages.presentationDragIndicator(.visible) }
             }
         }
         .font(Theme.label)
@@ -56,6 +62,15 @@ struct NotebookView: View {
         .tint(Color(Theme.accent))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(Theme.bg).ignoresSafeArea())
+        .onOpenURL { url in
+            guard QuickCalculation.matches(url) else { return }
+            if showingPages {
+                quickAfterDismiss = true
+                showingPages = false
+            } else {
+                workspace.startQuickCalculation()
+            }
+        }
     }
 
     private var pages: some View {
@@ -102,6 +117,13 @@ struct NotebookView: View {
     private func notebook(wide: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.gap) {
+                if workspace.state.returnID != nil {
+                    Button { workspace.returnToPage() } label: {
+                        Image(systemName: "chevron.backward").frame(width: Theme.touch, height: Theme.touch)
+                    }
+                    .accessibilityLabel("Back to previous page")
+                    .keyboardShortcut("[")
+                }
                 Button {
                     if wide { collapsed.toggle() }
                     else {
@@ -133,7 +155,7 @@ struct NotebookView: View {
                 error("Couldn’t calculate this page.") { workspace.recalculate() }
             }
             EditorView(workspace: workspace, page: workspace.state.page, answers: workspace.answers,
-                       editing: workspace.editing, copied: workspace.copied)
+                       editing: workspace.editing, copied: workspace.copied, quickEntry: workspace.quickEntry)
                 .frame(maxWidth: 832, maxHeight: .infinity)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if workspace.editing {

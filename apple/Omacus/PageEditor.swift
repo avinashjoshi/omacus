@@ -6,14 +6,16 @@ struct EditorView: UIViewRepresentable {
     let answers: Answers?
     let editing: Bool
     let copied: Int?
+    let quickEntry: Int
+    @Environment(\.scenePhase) private var phase
 
     func makeUIView(context: Context) -> EditorPane {
         EditorPane(workspace)
     }
 
     func updateUIView(_ pane: EditorPane, context: Context) {
-        pane.display(page, answers: answers, copied: copied)
-        if editing, workspace.editing, !pane.editor.isFirstResponder {
+        pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
+        if phase == .active, editing, workspace.editing, !pane.editor.isFirstResponder {
             pane.editor.becomeFirstResponder()
         }
     }
@@ -41,6 +43,7 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     let editor = PageEditor(usingTextLayoutManager: false)
     private let workspace: Workspace
     private var pageID: String?
+    private var quickEntry = 0
     private var revision: UInt64?
     private var copied: Int?
     private var buttons: [Int: UIButton] = [:]
@@ -79,11 +82,17 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    func display(_ page: Page, answers: Answers?, copied: Int?) {
-        let switching = pageID != page.id
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, workspace.editing { editor.becomeFirstResponder() }
+    }
+
+    func display(_ page: Page, answers: Answers?, copied: Int?, quickEntry: Int) {
+        let switching = pageID != page.id || self.quickEntry != quickEntry
         if switching {
             editor.delegate = nil
             pageID = page.id
+            self.quickEntry = quickEntry
             editor.undoManager?.removeAllActions()
             editor.text = page.text
             let range = workspace.state.selection
