@@ -12,6 +12,7 @@ use super::session::{
     CLIPBOARD_SECS, Chip, LocalPages, PARITY_ROWS, Screen, Session, should_clear,
 };
 
+mod apple_peer;
 mod mobile_peer;
 
 const HARBOR_ID: &str = "p3";

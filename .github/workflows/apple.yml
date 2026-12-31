@@ -4,6 +4,7 @@ on:
     paths:
       - 'apple/**'
       - 'mobile/**'
+      - 'src/sync/parity/apple_peer.rs'
       - 'doc/**'
       - 'engine/**'
       - 'Cargo.*'
@@ -45,7 +46,14 @@ jobs:
         run: bash apple/simulator.sh "${{ matrix.model }}" build
         timeout-minutes: 5
       - name: Test on Simulator
-        run: bash apple/simulator.sh "${{ matrix.model }}" test
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: 0
+        run: |
+          if [[ "${{ matrix.model }}" == phone ]]; then
+            cargo test --locked -p omacus apple_foreground_peer -- --ignored --nocapture
+          else
+            bash apple/simulator.sh "${{ matrix.model }}" test
+          fi
         timeout-minutes: 20
       - name: Export test attachments
         if: always()

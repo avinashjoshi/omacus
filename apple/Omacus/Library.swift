@@ -48,7 +48,7 @@ private enum BookError: Error {
     case invalid, bridge(Int32)
 }
 
-private func borrowed<T>(_ data: Data, _ call: (OmacusBytes) throws -> T) rethrows -> T {
+func borrowed<T>(_ data: Data, _ call: (OmacusBytes) throws -> T) rethrows -> T {
     try data.withUnsafeBytes {
         try call(OmacusBytes(data: $0.bindMemory(to: UInt8.self).baseAddress, len: $0.count))
     }
@@ -182,7 +182,8 @@ actor Library {
         }
     }
 
-    func save(_ state: Notebook) throws {
+    @discardableResult
+    func save(_ state: Notebook) throws -> Data {
         let bytes = try withBook(state) { book in
             if let bytes = book.encoded { return bytes }
             let bytes = try take(omacus_save(book.pointer))
@@ -196,5 +197,6 @@ actor Library {
                                                 withIntermediateDirectories: true)
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         committed = bytes
+        return bytes
     }
 }

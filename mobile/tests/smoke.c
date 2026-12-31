@@ -82,6 +82,17 @@ static void read_book(const char *path) {
 
 int main(int argc, char **argv) {
     assert(argc == 3);
+    OmacusPairing *pair = NULL;
+    OmacusSession *session = NULL;
+    OmacusRelay relay = {0};
+    assert(omacus_pair(relay, BYTES("bad"), BYTES("phone"), &pair) == OMACUS_INVALID_INPUT && !pair);
+    assert(omacus_sync_open(BYTES("bad"), &session) == OMACUS_INVALID_INPUT && !session);
+    failed(omacus_pair_match(NULL), OMACUS_INVALID_INPUT);
+    failed(omacus_sync_checkpoint(NULL), OMACUS_INVALID_INPUT);
+    failed(omacus_sync_snapshot(NULL), OMACUS_INVALID_INPUT);
+    assert(omacus_sync_exchange(NULL, relay) == OMACUS_INVALID_INPUT);
+    omacus_pair_close(NULL);
+    omacus_sync_close(NULL);
     assert(omacus_new(NULL) == OMACUS_INVALID_INPUT);
     omacus_close(NULL);
     failed(omacus_save(NULL), OMACUS_INVALID_INPUT);

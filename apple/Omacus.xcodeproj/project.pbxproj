@@ -8,6 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		06782225CC481126083CC1C3 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19340A091309BF92F24EC5D0 /* Theme.swift */; };
+		192EA245DB083732CBC90210 /* ForegroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90211 /* ForegroundSync.swift */; };
+		192EA245DB083732CBC90212 /* SyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90213 /* SyncStore.swift */; };
+		192EA245DB083732CBC90214 /* SyncRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90215 /* SyncRelay.swift */; };
+		192EA245DB083732CBC90216 /* SyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192EA245DB083732CBC90217 /* SyncTests.swift */; };
 		1E47A093EB5012DE5DBDB912 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3A50C03E81D42F2E7CB888BA /* JetBrainsMono-Regular.ttf */; };
 		38A3018AEB9B832A890409CF /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80822827276980A5C94DCCBB /* Workspace.swift */; };
 		3E68127C82A1C5283E430A61 /* QuickCalculation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D328119873A805BACD582DE9 /* QuickCalculation.swift */; };
@@ -84,6 +88,10 @@
 		80822827276980A5C94DCCBB /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		9048F4810697BACE92DEC161 /* QuickWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickWidget.swift; sourceTree = "<group>"; };
 		93E70585B8FFF40DACB2C3ED /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		192EA245DB083732CBC90211 /* ForegroundSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ForegroundSync.swift; sourceTree = "<group>"; };
+		192EA245DB083732CBC90213 /* SyncStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncStore.swift; sourceTree = "<group>"; };
+		192EA245DB083732CBC90215 /* SyncRelay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncRelay.swift; sourceTree = "<group>"; };
+		192EA245DB083732CBC90217 /* SyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncTests.swift; sourceTree = "<group>"; };
 		99AFC89A6AB787A00DE3EAF2 /* Palette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Palette.swift; path = Generated/Palette.swift; sourceTree = "<group>"; };
 		BA84F5E4C5A3A0C022A57210 /* NotebookTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
 		CD921C790F382B83C900868E /* Inter-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Inter-Regular.ttf"; sourceTree = "<group>"; };
@@ -179,6 +187,9 @@
 			isa = PBXGroup;
 			children = (
 				93E70585B8FFF40DACB2C3ED /* Library.swift */,
+				192EA245DB083732CBC90211 /* ForegroundSync.swift */,
+				192EA245DB083732CBC90213 /* SyncStore.swift */,
+				192EA245DB083732CBC90215 /* SyncRelay.swift */,
 				4C7DD6B009ECD301D0695D0B /* NotebookView.swift */,
 				563B37D6539DC4B517126017 /* PageEditor.swift */,
 				73B9BFDF0ABE0AEC335B276F /* Regions.swift */,
@@ -194,6 +205,7 @@
 			isa = PBXGroup;
 			children = (
 				BA84F5E4C5A3A0C022A57210 /* NotebookTests.swift */,
+				192EA245DB083732CBC90217 /* SyncTests.swift */,
 			);
 			name = Tests;
 			path = Tests;
@@ -387,6 +399,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AF9821B277946211D75911B5 /* NotebookTests.swift in Sources */,
+				192EA245DB083732CBC90216 /* SyncTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -395,6 +408,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				A7B82585CE6C3835D6FABFEA /* Library.swift in Sources */,
+				192EA245DB083732CBC90210 /* ForegroundSync.swift in Sources */,
+				192EA245DB083732CBC90212 /* SyncStore.swift in Sources */,
+				192EA245DB083732CBC90214 /* SyncRelay.swift in Sources */,
 				C750D795D57EE620BA99E43E /* NotebookView.swift in Sources */,
 				F839FC7EE9CC9C8BD9E8A4CD /* PageEditor.swift in Sources */,
 				8998BC055DA9C1DE48337A48 /* Regions.swift in Sources */,
