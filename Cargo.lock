@@ -2892,6 +2892,7 @@ dependencies = [
 name = "omacus-mobile"
 version = "1.0.24"
 dependencies = [
+ "libc",
  "omacus-doc",
  "omacus-engine",
  "omacus-sync-web",

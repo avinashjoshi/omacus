@@ -9,6 +9,9 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libc = "0.2.191"
+
 [dependencies]
 omacus-doc = { path = "../doc" }
 omacus-engine = { path = "../engine" }
