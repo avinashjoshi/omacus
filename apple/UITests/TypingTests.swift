@@ -2,6 +2,53 @@ import XCTest
 
 final class TypingTests: XCTestCase {
     @MainActor
+    func testQuickCalculationLink() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let editor = app.textViews["editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        app.buttons["New page"].tap()
+        editor.typeText("17 + 25")
+        XCTAssertTrue(app.buttons["copy-current"].wait(for: \.label, toEqual: "Copy 42", timeout: 10))
+        app.open(try XCTUnwrap(URL(string: "omacus://quick?text=0")))
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, "17 + 25")
+        let url = try XCTUnwrap(URL(string: "omacus://quick"))
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        app.terminate()
+        app.open(url)
+        let back = app.buttons["Back to previous page"]
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        editor.typeText("12")
+        app.buttons["Multiply"].tap()
+        editor.typeText("50")
+        let current = app.buttons["copy-current"]
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 600", timeout: 10))
+        back.tap()
+        XCTAssertEqual(editor.value as? String, "17 + 25")
+        app.buttons["Pages"].tap()
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        app.open(url)
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        editor.typeText("18")
+        app.buttons["Multiply"].tap()
+        editor.typeText("24")
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 432", timeout: 10))
+        XCTAssertTrue((editor.value as? String)?.hasSuffix("12 × 50\n18 × 24") == true)
+        capture("quick-entry")
+        current.tap()
+        XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertEqual(editor.value as? String, "17 + 25")
+        editor.typeText("0")
+        XCTAssertEqual(editor.value as? String, "17 + 250")
+    }
+
+    @MainActor
     func testBackgroundAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

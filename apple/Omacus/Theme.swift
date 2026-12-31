@@ -8,6 +8,7 @@ enum Theme {
         ?? UIFont.monospacedSystemFont(ofSize: 16, weight: .regular)
     static let label = Font.custom("Inter-Regular", size: 14, relativeTo: .body)
     static let title = Font.custom("Inter-Regular", size: 16, relativeTo: .headline)
+    static let display = Font.custom("Inter-Regular", size: 22, relativeTo: .title2).bold()
     static let caption = Font.custom("Inter-Regular", size: 12, relativeTo: .caption)
 
     static func color(_ light: Int, _ dark: Int) -> UIColor {

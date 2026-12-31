@@ -16,6 +16,9 @@ final class Workspace {
     private var change = 0
     private var saved = 0
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    private var pendingQuick = false
+    private(set) var quickEntry = 0
+    var showingPages = false
     var editing = false
     var regions = Regions()
     @ObservationIgnored weak var editor: PageEditor?
@@ -33,7 +36,8 @@ final class Workspace {
         openFailed = false
         do {
             state = try await library.open()
-            changed()
+            if pendingQuick { startQuickCalculation() }
+            else { changed() }
         } catch {
             openFailed = true
         }
@@ -42,8 +46,45 @@ final class Workspace {
     func select(_ index: Int) {
         editor?.unmarkText()
         guard index != state.index else { return }
+        state.returnID = nil
         state.index = index
         changed()
+    }
+
+    func startQuickCalculation() {
+        pendingQuick = state.pages.isEmpty || showingPages
+        if pendingQuick {
+            showingPages = false
+            return
+        }
+        editor?.unmarkText()
+        if state.page.id != Page.quickID {
+            state.returnID = state.page.id
+            if let index = state.pages.firstIndex(where: { $0.id == Page.quickID }) {
+                state.index = index
+            } else {
+                state.pages.append(Page(id: Page.quickID))
+                state.index = state.pages.count - 1
+            }
+        }
+        if !state.page.text.isEmpty, state.page.text.utf8.last != 10 {
+            state.pages[state.index].text.append("\n")
+        }
+        state.selection = NSRange(location: state.page.text.utf16.count, length: 0)
+        quickEntry += 1
+        editing = true
+        changed()
+    }
+
+    func pagesDismissed() {
+        if pendingQuick { startQuickCalculation() }
+    }
+
+    func returnToPage() {
+        guard let id = state.returnID,
+              let index = state.pages.firstIndex(where: { $0.id == id }) else { return }
+        select(index)
+        editing = true
     }
 
     func addPage() {
