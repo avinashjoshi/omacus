@@ -7,13 +7,15 @@ use eframe::egui::{
     Vec2,
 };
 
-use crate::design;
 use crate::theme::{self, Theme};
 use omacus_engine::markdown::{self, Block, Inline, Rich};
 use omacus_engine::{Kind, LineResult};
 
 pub enum Action {
     Close,
+    Snapshot,
+    Link,
+    Markdown,
     Print,
     Export,
     Copy(String),
@@ -36,69 +38,51 @@ pub fn answers(results: &[LineResult]) -> Vec<Option<String>> {
 pub fn blocks(text: &str, results: &[LineResult]) -> Vec<Block> {
     let owned = answers(results);
     let refs: Vec<Option<&str>> = owned.iter().map(|s| s.as_deref()).collect();
-    markdown::render(text, &refs)
+    let mut blocks = if incomplete_links(text, results) {
+        markdown::render(LINK_WARNING, &[])
+    } else {
+        Vec::new()
+    };
+    blocks.extend(markdown::render(text, &refs));
+    blocks
 }
 
-pub fn show(
+const LINK_WARNING: &str =
+    "Incomplete: a linked value is unavailable. Check totals before using them.";
+
+fn incomplete_links(text: &str, results: &[LineResult]) -> bool {
+    text.split('\n').zip(results).any(|(line, result)| {
+        result.hint && result.note.is_some() && omacus_engine::xref::contains_page_ref(line)
+    })
+}
+
+pub fn snapshot(
+    text: &str,
+    results: &[LineResult],
+    format: fn(&str, &[LineResult]) -> String,
+) -> String {
+    let body = format(text, results);
+    if incomplete_links(text, results) {
+        format!("{LINK_WARNING}\n\n{body}")
+    } else {
+        body
+    }
+}
+
+pub fn document(
     ui: &mut egui::Ui,
     theme: &Theme,
     text: &str,
     results: &[LineResult],
     column: bool,
-    ready: bool,
 ) -> Option<Action> {
     let mut action = None;
-    ui.horizontal(|ui| {
-        let edit = design::primary(ui, theme, "Edit");
-        if edit.on_hover_text("Back to the page (Esc)").clicked() {
-            action = Some(Action::Close);
+    for (n, block) in blocks(text, results).into_iter().enumerate() {
+        if let Some(copy) = block_ui(ui, theme, n, block, column) {
+            action = Some(Action::Copy(copy));
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let export = ui.add_enabled(ready, bar_button(theme, "Export PDF"));
-            if export.on_hover_text("Save this preview as a PDF").clicked() {
-                action = Some(Action::Export);
-            }
-            let print = ui.add_enabled(ready, bar_button(theme, "Print"));
-            if print.on_hover_text("Open this preview to print").clicked() {
-                action = Some(Action::Print);
-            }
-        });
-    });
-    ui.add_space(8.0);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let owned = answers(results);
-            let refs: Vec<Option<&str>> = owned.iter().map(|s| s.as_deref()).collect();
-            // A reading measure, centered, so a wide window does not stretch the note.
-            let measure = ui.available_width().min(680.0);
-            let pad = ((ui.available_width() - measure) / 2.0).max(0.0);
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| {
-                    ui.set_width(measure);
-                    for (n, block) in markdown::render(text, &refs).into_iter().enumerate() {
-                        if let Some(copy) = block_ui(ui, theme, n, block, column) {
-                            action = Some(Action::Copy(copy));
-                        }
-                    }
-                });
-            });
-        });
+    }
     action
-}
-
-fn bar_button<'a>(theme: &'a Theme, label: &'a str) -> egui::Button<'a> {
-    egui::Button::new(
-        RichText::new(label)
-            .size(theme::token::TYPE_BODY)
-            .color(theme.text()),
-    )
-    .fill(theme.background)
-    .stroke(egui::Stroke::new(1.0, theme.border()))
-    .corner_radius(CornerRadius::same(theme::token::RADIUS_MD))
-    .min_size(Vec2::new(0.0, theme::token::HIT))
 }
 
 fn block_ui(
@@ -316,6 +300,22 @@ fn inlines_ui(ui: &mut egui::Ui, theme: &Theme, inlines: &[Inline], size: f32, s
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_values_are_disclosed_in_copied_and_printed_totals() {
+        let engine = omacus_engine::Engine::new(Default::default());
+        let sheet = "# Chairs\nchairs = 40 * @rental.cost\ntotal";
+        let results = omacus_engine::xref::eval_pages(
+            &engine,
+            &[omacus_engine::xref::Page::new("chairs", "Chairs", sheet)],
+        );
+        let results = &results[0];
+        for format in [omacus_engine::with_answers, omacus_engine::markdown_table] {
+            assert!(super::snapshot(sheet, results, format).starts_with(super::LINK_WARNING));
+        }
+        let pdf = crate::pdf::bytes("Chairs", &super::blocks(sheet, results), true);
+        assert!(String::from_utf8_lossy(&pdf).contains("Incomplete:"));
+    }
+
     #[test]
     fn preview_only_offers_current_answers() {
         let engine = omacus_engine::Engine::new(Default::default());

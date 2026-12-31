@@ -142,10 +142,14 @@ fn segments<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]
 
 impl OmacusApp {
     pub(super) fn inline_answers(&self) -> bool {
+        self.inline_answers_for(&self.store.sheets[self.store.active].id)
+    }
+
+    pub(super) fn inline_answers_for(&self, id: &str) -> bool {
         self.store
             .views
             .inline
-            .get(&self.store.sheets[self.store.active].id)
+            .get(id)
             .copied()
             .unwrap_or(self.settings.hide_answers)
     }
@@ -512,7 +516,7 @@ impl OmacusApp {
                 self.store.expand_folder(id);
                 self.store.set_cursor(text.chars().count());
                 self.side_query.clear();
-                self.page_preview = false;
+                self.page_preview = None;
                 self.sheet_switched();
             }
             Panel::RenameFolder => {

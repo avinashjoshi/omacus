@@ -232,6 +232,8 @@ fn text(value: &str) -> Event {
     Event::Text(value.into())
 }
 
+mod reviews;
+
 fn switch_and_type(app: &mut OmacusApp, key: Event, up: Event) {
     frame(
         app,
