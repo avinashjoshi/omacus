@@ -91,7 +91,10 @@ final class NotebookTests: XCTestCase {
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
+        let scale = min(1, window.bounds.width / 820, window.bounds.height / 580)
+        controller.view.layer.anchorPoint = .zero
         controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 580)
+        controller.view.transform = CGAffineTransform(scaleX: scale, y: scale)
         controller.view.layoutIfNeeded()
         try await waitFor { workspace.editor != nil }
         let editor = try XCTUnwrap(workspace.editor)
@@ -112,13 +115,16 @@ final class NotebookTests: XCTestCase {
         let horizontal = Regions(division: CGRect(x: 0, y: 280, width: 820, height: 20))
         for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
                                  (320, Regions()), (680, Regions()), (375, Regions())] {
-            controller.view.frame.size.width = CGFloat(width)
+            controller.view.bounds.size.width = CGFloat(width)
             workspace.regions = regions
             controller.view.layoutIfNeeded()
-            await Task.yield()
+            await nextFrame()
             XCTAssertTrue(workspace.editor === editor)
-            XCTAssertTrue(editor.isFirstResponder)
+            XCTAssertTrue(editor.isFirstResponder, "Lost focus at \(width)pt, \(regions)")
             XCTAssertEqual(editor.selectedRange, caret)
+            let position = try XCTUnwrap(editor.selectedTextRange?.start)
+            let cursor = editor.convert(editor.caretRect(for: position), to: window)
+            XCTAssertTrue(window.bounds.contains(cursor), "Off-screen caret \(cursor) at \(width)pt")
         }
         editor.insertText("0")
         XCTAssertEqual(editor.text, "12 × 50\n18 × 204")
@@ -135,6 +141,7 @@ final class NotebookTests: XCTestCase {
         await workspace.calculation?.value
         XCTAssertEqual(workspace.answers?.lines.count, 6)
         editor.resignFirstResponder()
+        controller.view.transform = .identity
         let pane = try XCTUnwrap(editor.superview as? EditorPane)
         try await waitFor { pane.subviews.compactMap { $0 as? UIButton }.count == 5 }
         for style in [UIUserInterfaceStyle.light, .dark] {
