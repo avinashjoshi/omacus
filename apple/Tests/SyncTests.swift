@@ -181,11 +181,57 @@ final class SyncTests: XCTestCase {
     }
 
     @MainActor
+    func testLegacyAndRestoredAppearance() async throws {
+        func capture(_ workspace: Workspace, _ name: String) async throws {
+            await workspace.calculation?.value
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: NotebookView(workspace: workspace))
+            window.rootViewController = host
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                host.overrideUserInterfaceStyle = style
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(200))
+                let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "opening-\(name)-" + (style == .light ? "light" : "dark")
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+        let url = root.appendingPathComponent("Notebook.plist")
+        let local = Library(url: url)
+        var original = try await local.open()
+        original.pages = [Page(id: "ferry", text: "Ferry\n5 × 6")]
+        try await local.save(original)
+        let peer = DelayedPeer()
+        let first = Workspace(library: Library(url: url), client: peer)
+        await first.open()
+        try await capture(first, "legacy")
+        first.select(0, shared: true)
+        first.edit("Ferry\n5 × 6\n18 × 2", selection: NSRange(location: 18, length: 0))
+        first.flush()
+        await first.write?.value
+        await first.shared.worker?.value
+        let restored = Workspace(library: Library(url: url), client: peer)
+        await restored.open()
+        XCTAssertTrue(restored.sharing)
+        try await capture(restored, "restored")
+    }
+
+    @MainActor
     func testOpenWaitsForProtectedPositionAndQuickReturnsToIt() async throws {
         let url = root.appendingPathComponent("Notebook.plist")
         let local = Library(url: url)
         var original = try await local.open()
-        original.pages = [Page(id: "map", text: "Local only")]
+        original.pages = [Page(id: "map", text: "Map\n5 × 6")]
         original.selection = NSRange(location: 3, length: 0)
         try await local.save(original)
         let peer = DelayedPeer()

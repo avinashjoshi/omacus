@@ -67,13 +67,7 @@ final class TypingTests: XCTestCase {
         XCTAssertTrue(status.wait(for: \.label, toEqual: "Pending", timeout: 10))
         app.terminate()
         launch(0)
-        let appearance = XCUIDevice.shared.appearance
-        defer { XCUIDevice.shared.appearance = appearance }
-        XCUIDevice.shared.appearance = .light
-        capture("reopened-light")
-        XCUIDevice.shared.appearance = .dark
-        capture("reopened-dark")
-        XCUIDevice.shared.appearance = appearance
+        capture("reopened")
         XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6\n18 × 2")
         XCTAssertEqual(status.label, "Pending")
         XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 36", timeout: 10))
