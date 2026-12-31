@@ -44,6 +44,8 @@ const test = base.extend({
         if (name === "index.html") body = body.replaceAll(/src="(\w+\.js)"/g, `src="v/${build}/$1"`);
         if (name === "sw.js") body = body.replace(/const APP_FILES = \[[\s\S]*?\];/, (list) =>
           list.replaceAll(/"([^"]+\.(?:m?js|wasm|webmanifest))"/g, `"v/${build}/$1"`));
+        if (name === "sw.js" && host.highlights) body = body.replace("const RELEASE_HIGHLIGHTS = [];",
+          `const RELEASE_HIGHLIGHTS = ${JSON.stringify(host.highlights)};`);
       }
       res.writeHead(200, {
         "content-type": types[extname(name)], "cache-control": "no-store",
@@ -71,9 +73,157 @@ async function installed(page, url) {
 async function offer(page, host) {
   host.version = next;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.locator("[data-update-banner]")).toBeVisible();
+  await expect(page.locator("[data-open-update]")).toBeVisible();
   await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting)).toBe(true);
 }
+
+test("a failed manual check can retry without claiming an update is ready", async ({ page, host }) => {
+  await installed(page, host.url);
+  await page.keyboard.press("Control+,");
+  await page.locator("[data-settings-tab=updates]").click();
+  const check = page.locator("[data-check-update]");
+  const status = page.locator("[data-update-status]");
+  await check.click();
+  await expect(status).toHaveText("No update is waiting.");
+  host.offline = true;
+  await check.click();
+  await expect(status).toContainText("Couldn’t check");
+  await expect(check).toHaveText("Try again");
+  await expect(page.locator("[data-open-update]")).toBeHidden();
+  await expect(page.locator("[data-settings-reload]")).toBeHidden();
+  host.offline = false;
+  host.version = next;
+  await check.click();
+  await expect(page.locator("[data-settings-reload]")).toBeVisible();
+  await expect(page.locator("[data-update-title]")).toContainText(next);
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", version);
+});
+
+test("the installed app offers notes without moving the notebook or taking the caret", async ({ page, host }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  await installed(page, host.url);
+  const shortcut = page.locator("[data-open-update]");
+  await expect(shortcut).toBeHidden();
+  const editor = page.locator(".cm-content");
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("# Workshop estimate for the afternoon\n18 * 24");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".res").last()).toHaveText("432");
+  const geometry = () => page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return [rect("[data-title]"), rect(".cm-line:last-child"), rect(".res"),
+      document.querySelector(".cm-scroller").scrollTop, getSelection().focusOffset];
+  });
+  const before = await geometry();
+  host.highlights = ["Keep the <total> in view", "Copy a line"];
+  await offer(page, host);
+  await expect(editor).toBeFocused();
+  expect(await geometry()).toEqual(before);
+  await page.keyboard.insertText("3");
+  await expect(editor).toContainText("18 * 234");
+  await shortcut.focus();
+  await page.keyboard.press("Enter");
+  const detail = page.locator("#panel-updates");
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText("Installed web app");
+  await expect(detail).toContainText(`Omacus ${next} is ready`);
+  await expect(detail.locator("li")).toHaveText(host.highlights);
+  await expect(detail.getByRole("link")).toHaveAttribute("href", `https://omacus.com/updates/#v${next}`);
+  await expect(detail).not.toContainText("Install as an app");
+  await page.getByRole("button", { name: "Later" }).click();
+  await expect(detail).toBeHidden();
+  await expect(shortcut).toBeFocused();
+  await expect(shortcut).toHaveClass(/quiet/);
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", version);
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting.state)).toBe("installed");
+});
+
+async function refuseWrites(page) {
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const set = Storage.prototype.setItem;
+    IDBObjectStore.prototype.put = Storage.prototype.setItem = () => { throw new Error("Full"); };
+    window.allowWrites = () => {
+      IDBObjectStore.prototype.put = put;
+      Storage.prototype.setItem = set;
+    };
+  });
+}
+
+test("Reload retries a failed ordinary save after the debounce and both write queues are empty", async ({ page, host }) => {
+  await installed(page, host.url);
+  await offer(page, host);
+  await refuseWrites(page);
+  const editor = page.locator(".cm-content");
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("# Packing\ncases = 38");
+  await expect(page.locator("[data-toast]")).toContainText("Couldn't save");
+  await page.evaluate(async () => (await import(new URL("store.js", document.querySelector('script[type=module]').src))).drained());
+  await page.locator("[data-open-update]").click();
+  await expect(page.locator("[data-update-highlights]")).toBeHidden();
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.locator("[data-toast]")).toContainText("Not saved");
+  await expect(page.locator("#panel-updates")).toBeHidden();
+  await expect(editor).toContainText("cases = 38");
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting.state)).toBe("installed");
+  await page.evaluate(() => window.allowWrites());
+  await page.locator("[data-open-update]").click();
+  await page.getByRole("button", { name: "Retry save and reload" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
+  await expect(editor).toContainText("cases = 38");
+  await page.reload();
+  await expect(editor).toContainText("cases = 38");
+});
+
+test("an edit during activation vetoes Reload, even when that edit has finished saving", async ({ page, host }) => {
+  await installed(page, host.url);
+  await offer(page, host);
+  await page.evaluate(() => {
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (data, ...args) {
+      if (data.type !== "skip-waiting") return post.call(this, data, ...args);
+      window.activate = () => post.call(this, data, ...args);
+    };
+  });
+  await page.locator("[data-open-update]").click();
+  await page.getByRole("button", { name: "Reload" }).click();
+  await page.waitForFunction(() => !!window.activate);
+  const editor = page.locator(".cm-content");
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("# Packing\nboxes = 41");
+  await expect.poll(async () => JSON.stringify(await page.context().storageState({ indexedDB: true }))).toContain("boxes = 41");
+  await page.evaluate(() => window.activate());
+  await expect(page.locator("[data-toast]")).toContainText("Your page changed");
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", version);
+  await expect(editor).toBeFocused();
+  await page.locator("[data-open-update]").click();
+  await page.getByRole("button", { name: "Save and reload" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
+  await expect(editor).toContainText("boxes = 41");
+});
+
+test("Reload retries the restored index, not a failed folder creation that was cancelled", async ({ page, host }) => {
+  await installed(page, host.url);
+  await offer(page, host);
+  await page.locator("[data-side-create-toggle]").click();
+  await page.locator("[data-side-create] [data-action=new-folder]").click();
+  const sheet = page.locator("[data-item-sheet]");
+  await sheet.locator("input").fill("Cancelled folder");
+  await refuseWrites(page);
+  await sheet.locator("[data-item-actions] .primary").click();
+  await expect(sheet).toContainText("Couldn't save");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.allowWrites());
+  await page.locator("[data-open-update]").click();
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
+  await expect(page.locator(".cm-content")).toContainText("Welcome");
+  await expect(page.locator(".side-name", { hasText: "Cancelled folder" })).toHaveCount(0);
+});
 
 test("Reload asks before saving a shared edit, and Cancel keeps it private", async ({ page, host }) => {
   await installed(page, host.url + mural);
@@ -85,6 +235,7 @@ test("Reload asks before saving a shared edit, and Cancel keeps it private", asy
   await expect(editor).toContainText("varnish = 27");
   await offer(page, host);
   const reload = page.getByRole("button", { name: "Reload" });
+  await page.locator("[data-open-update]").click();
   await reload.click();
   const question = page.locator("[data-confirm]");
   await expect(question).toContainText("shared page");
@@ -94,6 +245,7 @@ test("Reload asks before saving a shared edit, and Cancel keeps it private", asy
   const data = await page.context().storageState({ indexedDB: true });
   expect(JSON.stringify(data)).not.toContain("varnish = 27");
   expect(JSON.stringify(data)).not.toContain(mural.slice(1));
+  await page.locator("[data-open-update]").click();
   await reload.click();
   host.offline = true;
   await question.getByRole("button", { name: "Save and reload" }).click();
@@ -120,17 +272,12 @@ test("a refused copy stays open until Reload can save it", async ({ page, host }
   await page.keyboard.insertText("\nvarnish = 27");
   await offer(page, host);
   const reload = page.getByRole("button", { name: "Reload" });
+  await page.locator("[data-open-update]").click();
   await reload.click();
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    const set = Storage.prototype.setItem;
-    IDBObjectStore.prototype.put = Storage.prototype.setItem = () => { throw new Error("Full"); };
-    window.allowWrites = () => {
-      IDBObjectStore.prototype.put = put;
-      Storage.prototype.setItem = set;
-    };
-  });
+  await refuseWrites(page);
   await page.locator("[data-confirm-yes]").click();
+  await expect(page.locator("[data-toast]")).toContainText("Not saved");
+  await page.locator("[data-open-update]").click();
   await expect(reload).toBeEnabled();
   await expect(editor).toContainText("varnish = 27");
   await page.evaluate(() => window.allowWrites());
@@ -155,7 +302,7 @@ test("a missing editor cannot displace the installed shell, even offline", async
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect.poll(() => host.misses).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).installing)).toBe(false);
-  await expect(page.locator("[data-update-banner]")).toBeHidden();
+  await expect(page.locator("[data-open-update]")).toBeHidden();
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("html")).toHaveAttribute("data-running-version", version);
   await expect(page.locator(".cm-content")).toContainText("Welcome");
@@ -164,10 +311,11 @@ test("a missing editor cannot displace the installed shell, even offline", async
   await expect(page.locator('meta[name="omacus-version"]')).toHaveAttribute("content", version);
   await expect(page.locator("html")).toHaveAttribute("data-running-version", version);
   await expect(page.locator(".cm-content")).toContainText("Welcome");
-  await expect(page.locator("[data-update-banner]")).toBeHidden();
+  await expect(page.locator("[data-open-update]")).toBeHidden();
   host.offline = false;
   host.missing = false;
   await offer(page, host);
+  await page.locator("[data-open-update]").click();
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
   host.offline = true;

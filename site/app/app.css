@@ -200,6 +200,34 @@ html.standalone body.app-page {
   gap: var(--space-1);
 }
 
+.update-slot {
+  flex: 0 0 var(--hit);
+  width: var(--hit);
+}
+
+.bar .update-slot button:not(.quiet) {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.bar .update-slot button.quiet {
+  color: var(--app-dim);
+}
+
+.bar .update-slot button:hover {
+  background: var(--app-hover);
+}
+
+.bar .update-slot svg {
+  width: var(--space-5);
+  height: var(--space-5);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .bar .btn {
   padding: 8px 14px;
   font-size: 14px;
@@ -757,22 +785,6 @@ body.dragging-side .sheet-list {
   font-size: var(--type-body);
 }
 
-.update-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--app-line);
-  background: var(--app-accent-soft);
-  color: var(--app-fg);
-  font-size: var(--type-body);
-}
-
-.update-banner p {
-  flex: 1;
-  margin: 0;
-}
-
 .shared-banner b {
   color: var(--text);
 }
@@ -1148,7 +1160,7 @@ body.answers-inline .res {
 }
 
 .app-page:has(.preview-banner:not([hidden]), .page-preview:not([hidden])) .bar :is(.sheets-toggle, .bar-actions, .sync-setup),
-.sheet:has(.preview-banner:not([hidden])) > :is([data-shared], [data-pending], .install-banner, .update-banner, .rates-note) {
+.sheet:has(.preview-banner:not([hidden])) > :is([data-shared], [data-pending], .install-banner, .rates-note) {
   display: none;
 }
 
@@ -2022,6 +2034,41 @@ body.answers-inline .res {
   text-decoration: none;
 }
 
+.update-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  color: var(--app-dim);
+  font-size: var(--type-caption);
+}
+
+[data-update-highlights] {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+  line-height: 1.7;
+}
+
+[data-update-status].error {
+  color: var(--app-danger);
+}
+
+[data-release-notes] {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  color: var(--app-accent);
+}
+
+.settings-tabs [role="tab"][data-settings-tab="updates"].ready::after {
+  content: "";
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  margin-left: auto;
+  background: var(--app-accent);
+}
+
 .answer-choice {
   display: flex;
   flex: none;
@@ -2658,7 +2705,6 @@ body.answers-inline .res {
   body.app-page:has(.page-preview:not([hidden])) .editor,
   body.app-page .shared-banner,
   body.app-page .rates-note,
-  body.app-page .update-banner,
   body.app-page .install-banner,
   body.app-page .confirm,
   body.app-page .loading,

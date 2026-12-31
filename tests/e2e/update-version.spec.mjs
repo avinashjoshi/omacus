@@ -50,10 +50,12 @@ test("an open copy reloads onto the next version and keeps its pages", async ({ 
 
     generation(2);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    const banner = page.locator("[data-update-banner]");
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText("Update ready");
-    await page.locator('[data-action="apply-update"]').click();
+    const shortcut = page.getByRole("button", { name: /Update ready/ });
+    await expect(shortcut).toBeVisible();
+    await expect(shortcut).toHaveAttribute("title", /Update ready/);
+    await shortcut.click();
+    await expect(page.locator("[data-update-title]")).toContainText("-e2e2");
+    await page.getByRole("button", { name: "Reload" }).click();
     await page.waitForFunction((prev) => {
       const running = document.documentElement.dataset.runningVersion || "";
       return running && running !== prev;

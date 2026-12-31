@@ -384,7 +384,15 @@ A surface card, border, radius 12, centered at the bottom. It rises above the on
 
 ### Banners
 
-The web install banner, the shared-page banner, the rates note, and the update banner use `--app-accent-soft` (the accent at 14%) and the border token. The update banner says "Update ready" and its button is Reload. It stays up until the open page has been saved. If a shared page has edits, Reload asks before saving a copy. Save and reload is primary. Cancel or Esc keeps the edits on screen without saving them. One banner does not cover the first line of the page. Dismiss is a quiet control. The rates note says when cached exchange rates could not be refreshed. A short note in About says when this browser refused to keep saved pages, and points at Export.
+The web install banner, the shared-page banner and the rates note use `--app-accent-soft` (the accent at 14%) and the border token. One banner does not cover the first line of the page. Dismiss is a quiet control. The rates note says when cached exchange rates could not be refreshed. A short note in About says when this browser refused to keep saved pages, and points at Export.
+
+### Web updates
+
+Reserve one button in the notebook bar, including when Pages is closed. Only a waiting update or a new worker taking over shows the circled up arrow. Use the accent on its soft fill, with a tooltip and accessible name. Never open Settings, move the page title or push the notebook down when the arrow appears.
+
+The arrow, Settings and Help & About lead to the same Updates section. Show the running version and a manual check. When ready, show Reload, Later and the offered version’s highlights. Only use the version and headings from that worker. Keep a link to the full notes even when the preview is unavailable. Later closes Settings and quiets the arrow.
+
+Reload checks local saves, not delivery to another device. Ask before saving an edited shared page. Cancel or Esc keeps the draft. If a save fails or another edit arrives, keep the editor open and offer a retry in Updates.
 
 ### Saved pages when the app cannot start
 
@@ -439,7 +447,7 @@ Use a segmented radio pair for Column and Inline. The sample shows the app defau
 
 Privacy shows the idle timer for password-protected pages and folders, not an app lock: 1, 5 (default), 15, 30 or 60 minutes, or Never. Keep the password warning alongside the timer.
 
-Data & backups separates Export everything (pages, folders, settings and Recently deleted, with locks intact) from additive Import pages and the confirmed Reset app action. Don’t promise a desktop restore. Updates shows the running version, release notes link, install options and Reload only when offered by the existing updater. Help & About groups searchable keyboard shortcuts, syntax and tips above About. Show build hashes there in wrapping monospace caption text; an unpublished copy says Not a published build.
+Data & backups separates Export everything (pages, folders, settings and Recently deleted, with locks intact) from additive Import pages and the confirmed Reset app action. Don’t promise a desktop restore. Help & About groups searchable keyboard shortcuts, syntax and tips above About. Keep install options there, separate from Updates. Show build hashes there in wrapping monospace caption text; an unpublished copy says Not a published build.
 
 ### About
 

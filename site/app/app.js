@@ -696,15 +696,35 @@ setInterval(() => {
 // Storage: IndexedDB, with localStorage as the previous store and the fallback
 // when persistent storage is denied. `storeReady()` runs before the first read.
 
+const unconfirmed = new Map();
+
+function trackLocalWrite(key, value, job) {
+  if (key.startsWith("page:") || ["index", "library-doc", "trash", "settings", "folder-deletes"].includes(key)) {
+    const write = { value, failed: false };
+    unconfirmed.set(key, write);
+    const finish = ok => {
+      if (unconfirmed.get(key) !== write) return;
+      if (ok) unconfirmed.delete(key);
+      else write.failed = true;
+    };
+    job.then(finish, () => finish(false));
+  }
+  return job;
+}
+
 const store = {
   get: (key) => storeGet(key),
   set(key, value) {
-    return storeSet(key, value).catch(() => {
+    return trackLocalWrite(key, value, storeSet(key, value)).catch(() => {
       toast("Couldn't save: this browser's storage is full or turned off.");
       return false;
     });
   },
-  remove: (key) => storeRemove(key),
+  remove: (key) => trackLocalWrite(key, null, storeRemove(key)),
+  rollback(key, value) {
+    storeAdopt(key, value);
+    if (unconfirmed.has(key)) unconfirmed.set(key, { value, failed: true });
+  },
 };
 
 // Colors live in site/css/tokens.css (data-app-theme). Auto follows this device.
@@ -866,6 +886,7 @@ function compactSettings() {
 }
 
 function showSettingsTab(name, resizing = false) {
+  if (name === "updates") describeUpdate();
   const compact = compactSettings();
   const index = compact && !name;
   if (name) lastSection = name;
@@ -2270,6 +2291,7 @@ function currentText() {
 }
 
 let pendingSave = null;
+let editRevision = 0;
 let editedAt = 0;
 let hintTimer = null;
 
@@ -2318,6 +2340,7 @@ function reconcileUnlocks() {
 }
 
 function onInput() {
+  editRevision++;
   editedAt = performance.now();
   armHintTimer();
   noteActivity();
@@ -4537,21 +4560,22 @@ function openInApp() {
   }, 1600);
 }
 
-const unsavedCopies = new Set();
+let sharedCopyPending = false;
 
 async function saveShared() {
   if (!state.shared) return;
   const id = addSheet(state.shared.text);
   if (!id) return;
+  sharedCopyPending = true;
   state.shared = null;
   showSheet();
   try {
     await storeDrained();
+    if (unconfirmed.has("page:" + id) || unconfirmed.has("index")) return;
+    sharedCopyPending = false;
     rememberSharedDraft();
     toast("Saved to your pages.");
-  } catch {
-    unsavedCopies.add(id);
-  }
+  } catch {}
 }
 
 // ---------------------------------------------------------------------------------
@@ -4706,8 +4730,6 @@ async function action(name) {
     installPrompt?.prompt();
   } else if (name === "dismiss-install") {
     dismissInstall();
-  } else if (name === "apply-update") {
-    applyUpdate();
   } else if (name === "back-trash") {
     if (preview) backToTrash(preview.id);
   } else if (name === "restore-trash") {
@@ -5299,7 +5321,7 @@ function renamePage(id) {
       if (state.texts.get(id) !== stored) return itemError(changedItem);
       if (!saved) {
         state.texts.set(id, before);
-        storeAdopt("page:" + id, before);
+        store.rollback("page:" + id, before);
         return itemError(saveFailed);
       }
       closeItem();
@@ -5344,7 +5366,7 @@ async function saveLayout(tree, removed, restored) {
     if (!ok && state.tree === tree) {
       state.tree = before;
       syncOrder();
-      storeAdopt("index", oldIndex);
+      store.rollback("index", oldIndex);
       indexNoted = JSON.stringify([state.tree, [...state.handles]]);
     }
   }
@@ -7072,34 +7094,125 @@ noteIsland();
 
 let settleSync = async () => {};
 
-function offerUpdate() {
-  if (!navigator.serviceWorker.controller) return;
-  const banner = $("[data-update-banner]");
-  if (banner) banner.hidden = false;
-  $("#summary-updates").textContent = "Update ready";
-  $("[data-update-note]").textContent = "An update is ready. Reload to use it.";
-  $("[data-settings-reload]").hidden = false;
+const updateShortcut = $("[data-open-update]");
+const checkButton = $("[data-check-update]");
+const reloadButton = $("[data-settings-reload]");
+const laterButton = $("[data-update-later]");
+let offeredWorker;
+
+function describeUpdate() {
+  $("[data-update-platform]").textContent = standalone() ? "Installed web app" : "Web app";
+  if (!offeredWorker) return;
+  $("[data-update-note]").textContent = dirtyShared()
+    ? "You’ve edited a shared page. Reload will ask before saving a copy."
+    : "Reload when you’re ready. Omacus saves your changes in this browser first.";
 }
 
-$("[data-settings-reload]").addEventListener("click", () => {
+function updateStatus(text, error = false) {
+  const status = $("[data-update-status]");
+  status.hidden = !text;
+  status.textContent = text;
+  status.classList.toggle("error", error);
+}
+
+function offerUpdate(worker) {
+  if (!navigator.serviceWorker.controller || !worker || worker === offeredWorker) return;
+  offeredWorker = worker;
+  updateShortcut.hidden = false;
+  updateShortcut.classList.remove("quiet");
+  $("#summary-updates").textContent = "Update ready";
+  $('[data-settings-tab="updates"]').classList.add("ready");
+  const title = $("[data-update-title]");
+  const notes = $("[data-update-notes-title]");
+  const highlights = $("[data-update-highlights]");
+  const link = $("[data-release-notes]");
+  title.textContent = "An update is ready";
+  notes.textContent = "What’s new";
+  highlights.hidden = true;
+  link.hash = "";
+  describeUpdate();
+  updateStatus("");
+  reloadButton.hidden = laterButton.hidden = false;
+  if (document.activeElement === checkButton) laterButton.focus({ preventScroll: true });
+  checkButton.hidden = true;
+  const { port1, port2 } = new MessageChannel();
+  const timeout = setTimeout(() => port1.close(), 3000);
+  port1.onmessage = ({ data }) => {
+    clearTimeout(timeout);
+    port1.close();
+    if (worker !== offeredWorker || typeof data?.version !== "string" ||
+        !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(data.version)) return;
+    title.textContent = `Omacus ${data.version} is ready`;
+    notes.textContent = `What’s new in ${data.version}`;
+    link.hash = `v${data.version}`;
+    highlights.replaceChildren();
+    if (!Array.isArray(data.highlights)) return;
+    for (const text of data.highlights) {
+      if (typeof text !== "string" || !text.trim()) continue;
+      const item = document.createElement("li");
+      item.textContent = text;
+      highlights.append(item);
+    }
+    highlights.hidden = !highlights.childElementCount;
+  };
+  try {
+    worker.postMessage({ type: "update-info" }, [port2]);
+  } catch {
+    clearTimeout(timeout);
+    port1.close();
+  }
+}
+
+updateShortcut.addEventListener("click", () => openSettings("updates"));
+laterButton.addEventListener("click", () => {
+  updateShortcut.classList.add("quiet");
+  closeSettings();
+});
+reloadButton.addEventListener("click", () => {
   closeSettings();
   applyUpdate();
+});
+
+checkButton.addEventListener("click", async () => {
+  checkButton.disabled = true;
+  updateStatus("Checking for updates…");
+  let timer = setTimeout(() => finish(false), 20000);
+  function finish(ok) {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    checkButton.disabled = false;
+    if (offeredWorker) return;
+    updateStatus(ok ? "No update is waiting." : "Couldn’t check for updates. Check your connection and try again.", !ok);
+    checkButton.textContent = ok ? "Check again" : "Try again";
+  }
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg || !navigator.serviceWorker.controller) return finish(false);
+    if (!reg.waiting && !reg.installing) await reg.update();
+    if (reg.waiting) offerUpdate(reg.waiting);
+    const installing = reg.installing;
+    if (!installing) return finish(true);
+    installing.addEventListener("statechange", () => finish(installing.state !== "redundant"), { once: true });
+  } catch {
+    finish(false);
+  }
 });
 
 function watchUpdate(reg) {
   let controller = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (controller) offerUpdate();
+    if (controller) offerUpdate(navigator.serviceWorker.controller);
     controller = navigator.serviceWorker.controller;
   });
   const installed = (worker) => {
     worker?.addEventListener("statechange", () => {
-      if (worker.state === "installed" && reg.waiting) offerUpdate();
+      if (worker.state === "installed") offerUpdate(reg.waiting);
     });
   };
   reg.addEventListener("updatefound", () => installed(reg.installing));
   installed(reg.installing);
-  if (reg.waiting) offerUpdate();
+  if (reg.waiting) offerUpdate(reg.waiting);
 }
 
 function activateUpdate(waiting) {
@@ -7118,8 +7231,27 @@ function activateUpdate(waiting) {
   });
 }
 
+function stopReload(message, retry) {
+  updateStatus(message, true);
+  reloadButton.textContent = retry;
+  updateShortcut.classList.remove("quiet");
+  toast(message, { label: "Updates", run: () => openSettings("updates") }, 10000);
+}
+
+async function saveBeforeReload() {
+  if (pendingSave && !await flushSave()) return false;
+  for (const [key, write] of unconfirmed) {
+    if (!write.failed || store.get(key) !== write.value) continue;
+    if (write.value === null) store.remove(key);
+    else store.set(key, write.value);
+  }
+  await storeDrained();
+  return !unconfirmed.size;
+}
+
 async function applyUpdate() {
-  if (state.shared && state.shared.text !== state.shared.original) {
+  if (!offeredWorker || reloadButton.disabled) return;
+  if (dirtyShared()) {
     if (state.active !== "shared") select("shared");
     const sources = linkedSources(state.shared.text, pageCatalog(null)).names;
     el.confirmText.textContent = "Save a copy of this shared page before reloading?" + (sources
@@ -7130,35 +7262,40 @@ async function applyUpdate() {
     $("[data-confirm-no]").focus();
     return;
   }
-  const button = $('[data-action="apply-update"]');
-  button.disabled = true;
+  reloadButton.disabled = true;
+  updateStatus("Checking local changes…");
   const doc = view.state.doc;
   const shared = state.shared?.text;
+  const page = state.active;
+  const revision = editRevision;
+  const target = offeredWorker;
+  const changed = () => editRevision !== revision || state.active !== page || view.state.doc !== doc ||
+    state.shared?.text !== shared || pendingSave;
+  const review = () => stopReload("Your page changed. Review your edits before reloading.", "Save and reload");
+  const notSaved = () => stopReload("Not saved. Check your browser’s storage and try again.", "Retry save and reload");
+  const failed = () => stopReload("Couldn’t reload. Your page is still open.", "Try reloading again");
   try {
-    if (pendingSave && !await flushSave()) return;
-    await storeDrained();
-    for (const id of unsavedCopies) {
-      if (state.texts.has(id)) {
-        saveIndex();
-        const saved = saveSheet(id);
-        await storeDrained();
-        if (!await saved) return;
-      }
-      unsavedCopies.delete(id);
-    }
+    if (!await saveBeforeReload().catch(() => false)) return notSaved();
+    if (changed()) return review();
     try {
       await settleSync();
     } catch {
       // Pages stay in this browser. Reloading does not remove them.
     }
     const reg = await navigator.serviceWorker.getRegistration();
-    if (reg?.waiting && !await activateUpdate(reg.waiting)) return;
-    if (view.state.doc !== doc || state.shared?.text !== shared) return;
+    if (changed()) return review();
+    if (unconfirmed.size) return notSaved();
+    if (!reg || (reg.waiting && reg.waiting !== target)) return failed();
+    if (reg.waiting && !await activateUpdate(reg.waiting)) return failed();
+    if (changed()) return review();
+    if (unconfirmed.size) return notSaved();
+    if (reg.active !== target) return failed();
+    if (sharedCopyPending) forgetSharedDraft();
     location.reload();
   } catch {
-    toast("Couldn't reload. Your page is still open.");
+    failed();
   } finally {
-    button.disabled = false;
+    reloadButton.disabled = false;
   }
 }
 
@@ -7168,7 +7305,7 @@ async function lookForUpdate() {
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg || reg.installing) return;
-  if (reg.waiting) return offerUpdate();
+  if (reg.waiting) return offerUpdate(reg.waiting);
   try {
     const res = await fetch(new URL("version.json", document.baseURI), { cache: "no-store" });
     if (res.ok && (await res.json())?.version === APP_VERSION) return;
@@ -7176,7 +7313,7 @@ async function lookForUpdate() {
     // The worker check is the other way an open copy notices.
   }
   try { await reg.update(); } catch { /* Offline. The next open tries again. */ }
-  if (reg.waiting) offerUpdate();
+  if (reg.waiting) offerUpdate(reg.waiting);
 }
 
 async function goOffline() {

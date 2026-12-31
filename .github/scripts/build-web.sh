@@ -186,7 +186,9 @@ test -s "$out/examples.js"
 grep -q 'seed.js?v=' "$out/app.js"
 grep -q 'examples.js?v=' "$out/seed.js"
 python3 - "$out" <<'PY'
-import pathlib, re, shutil, sys
+import json, pathlib, re, shutil, sys
+sys.path.insert(0, ".github/scripts")
+import release_notes
 out = pathlib.Path(sys.argv[1])
 html = (out / "index.html").read_text()
 version = re.search(r'name="omacus-version" content="([^"]+)"', html).group(1)
@@ -206,6 +208,10 @@ def query_for(name):
 
 sw_path = out / "sw.js"
 sw = sw_path.read_text()
+notes = release_notes.section(pathlib.Path("CHANGELOG.md").read_text(), version) or ""
+lines = release_notes.COMMENT.sub("", notes).splitlines()
+highlights = [title[1] for line in lines if (title := release_notes.TITLE.fullmatch(line.strip()))][:3]
+sw = sw.replace("const RELEASE_HIGHLIGHTS = [];", f"const RELEASE_HIGHLIGHTS = {json.dumps(highlights)};")
 match = re.search(r"const APP_FILES = \[[\s\S]*?\];", sw)
 if not match:
     raise SystemExit("sw.js has no shell list")
