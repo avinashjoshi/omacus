@@ -2356,6 +2356,7 @@ function renderSidebar({ keepPlace = false } = {}) {
   if (!preview) {
     const name = state.active === "shared" ? title(state.shared?.text ?? "") : pageConcealed(state.active) ? LOCKED_PAGE : title(shownPlain(state.active));
     if (el.title.textContent !== name) el.title.textContent = name;
+    noteHeading();
     if (document.title !== `${name} · Omacus`) document.title = `${name} · Omacus`;
   }
   renderDeleted();
@@ -2617,6 +2618,7 @@ function showPreview(item) {
   if (el.editor) el.editor.hidden = true;
   hideGate();
   if (el.title) el.title.textContent = name;
+  el.title.classList.remove("in-page");
   document.title = `${locked ? LOCKED_PAGE : title(item.text)} · Omacus`;
   setDrawer(false);
   renderSidebar();
@@ -2845,7 +2847,7 @@ function restoreTrashed(id) {
 
 // ---------------------------------------------------------------------------------
 // The editor: CodeMirror (editor.js, bundled by site/tools/editor). Lines wrap at the
-// full width. Each answer floats at the right edge of its line, unless Settings hides
+// reading width. Each answer floats at the right edge of its line, unless Settings hides
 // that column: then the answer sits inline after the line. A long line still drops
 // the answer onto the row below.
 
@@ -3594,6 +3596,10 @@ const editorExtensions = [
     },
   }),
   EditorView.lineWrapping,
+  EditorView.decorations.compute(["selection", "doc"], state => {
+    const line = state.doc.lineAt(state.selection.main.head);
+    return Decoration.set([Decoration.line({ class: "math-active" }).range(line.from)]);
+  }),
   syntaxField,
   sheetField,
   autocompletion({ override: [completions], defaultKeymap: false, icons: false }),
@@ -3651,6 +3657,14 @@ function completionOpen(state) {
 }
 
 const view = new EditorView({ state: EditorState.create({ doc: "", extensions: editorExtensions }) });
+
+function noteHeading() {
+  const first = view.state.doc.line(1).text;
+  el.title.classList.toggle("in-page", !el.editor.hidden && /^#\s/.test(first) &&
+    title(first) === el.title.textContent && view.scrollDOM.scrollTop < 1);
+}
+
+view.scrollDOM.addEventListener("scroll", noteHeading, { passive: true });
 
 const lineTools = $("[data-line-tools]");
 const lineCopy = $("[data-line-copy]");
@@ -4308,9 +4322,10 @@ async function action(name) {
     el.confirm.dataset.id = preview.id;
   } else if (name === "collapse-side") {
     setSide(false);
-    setDrawer(false);
   } else if (name === "expand-side") {
     setSide(true);
+  } else if (name === "find-page") {
+    if (pagesReady) openSwitcher();
   } else if (name === "turn-on-sync") {
     setDrawer(false);
     globalThis.omacusTurnOnSync?.();
@@ -4541,44 +4556,51 @@ function commitDeleteFolder(id) {
   for (const page of pages) syncDeleted(page.id);
 }
 
+const phoneWidth = matchMedia("(max-width: 760px)");
+const overlayWidth = matchMedia("(max-width: 903px)");
+
 function setDrawer(open) {
+  if (!overlayWidth.matches) return;
   if (open) el.page.classList.remove("instant-side-close");
   el.page.classList.toggle("drawer", open);
-  $(".sheets-toggle")?.setAttribute("aria-expanded", String(open));
+  applySide();
 }
 
 const SIDE_MIN = 168;
 const SIDE_MAX = 480;
 
 function setSide(open) {
+  if (overlayWidth.matches) return setDrawer(open);
   store.set("side", open ? "1" : "0");
   applySide();
 }
 
 function applySide() {
   if (!el.workspace) return;
-  const open = store.get("side") !== "0";
-  el.workspace.classList.toggle("collapsed", !open);
-  // An inline width beats the collapsed rail's 52px, so drop it while closed.
-  if (!open) {
-    el.workspace.style.removeProperty("--side-w");
-    return;
-  }
+  if (!overlayWidth.matches) el.page.classList.remove("drawer");
+  const open = overlayWidth.matches ? el.page.classList.contains("drawer") : store.get("side") !== "0";
+  const toggle = $(".sheets-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.dataset.action = open ? "collapse-side" : "expand-side";
+  $(".side-body").inert = !open;
+  el.workspace.classList.toggle("collapsed", !open && !phoneWidth.matches);
   const width = Number(store.get("sidew"));
   if (width >= SIDE_MIN && width <= SIDE_MAX) {
-    el.workspace.style.setProperty("--side-w", `${width}px`);
+    el.page.style.setProperty("--saved-side", `${width}px`);
   } else {
-    el.workspace.style.removeProperty("--side-w");
+    el.page.style.removeProperty("--saved-side");
   }
 }
 
+phoneWidth.addEventListener("change", applySide);
+overlayWidth.addEventListener("change", applySide);
 applySide();
 
 const resize = $("[data-resize]");
 if (resize) {
   resize.addEventListener("pointerdown", (e) => {
     if (!el.workspace || el.workspace.classList.contains("collapsed")) return;
-    if (matchMedia("(max-width: 760px)").matches) return;
+    if (overlayWidth.matches) return;
     e.preventDefault();
     const startX = e.clientX;
     const startW = el.workspace.getBoundingClientRect
@@ -4586,7 +4608,7 @@ if (resize) {
       : SIDE_MIN;
     const move = (ev) => {
       const next = Math.min(SIDE_MAX, Math.max(SIDE_MIN, startW + ev.clientX - startX));
-      el.workspace.style.setProperty("--side-w", `${next}px`);
+      el.page.style.setProperty("--saved-side", `${next}px`);
     };
     const up = (ev) => {
       resize.releasePointerCapture?.(ev.pointerId);
@@ -4594,6 +4616,7 @@ if (resize) {
       window.removeEventListener("pointerup", up);
       const next = Math.round(document.getElementById("side").getBoundingClientRect().width);
       store.set("sidew", String(Math.min(SIDE_MAX, Math.max(SIDE_MIN, next))));
+      applySide();
     };
     resize.setPointerCapture?.(e.pointerId);
     window.addEventListener("pointermove", move);
@@ -5334,8 +5357,7 @@ document.addEventListener("click", (e) => {
       queueMicrotask(() => focusMenuItem(0));
     }
   } else if (!e.target.closest?.("[data-menu]")) closeMenu();
-  if (e.target.closest?.(".sheets-toggle")) setDrawer(!el.page.classList.contains("drawer"));
-  else if (e.target.closest?.("[data-scrim]")) setDrawer(false);
+  if (e.target.closest?.("[data-scrim]")) setDrawer(false);
 });
 
 function showMenuPanel(name) {
@@ -5422,7 +5444,7 @@ addEventListener(
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      if (matchMedia("(max-width: 760px)").matches) {
+      if (overlayWidth.matches) {
         setDrawer(!el.page.classList.contains("drawer"));
       } else if (el.workspace) {
         setSide(el.workspace.classList.contains("collapsed"));
@@ -5743,7 +5765,11 @@ function swatchOr(color) {
 
 function answerLabel(display) {
   const b = document.createElement("b");
-  b.textContent = display;
+  if (display.length > 24 && display.includes(",")) {
+    const groups = display.split(",");
+    b.append(groups.shift());
+    for (const group of groups) b.append(",", document.createElement("wbr"), group);
+  } else b.textContent = display;
   return b;
 }
 
@@ -5860,24 +5886,58 @@ function standalone() {
 // bar and the page move back down to where the screen is looking. Together
 // the two keep the whole app inside what is visible: the bar at the top, and
 // the last line of the page just above the keys.
-let keyboardUp = false;
+let keyboardHeight = 0;
+
+function revealCaret() {
+  if (!view.hasFocus) return;
+  view.requestMeasure({
+    key: revealCaret,
+    read(view) {
+      const box = view.scrollDOM.getBoundingClientRect();
+      const caret = view.coordsAtPos(view.state.selection.main.head, -1);
+      if (!caret) return 0;
+      const row = view.contentDOM.querySelector(".math-active")?.getBoundingClientRect();
+      const target = row && row.height <= box.height ? row : caret;
+      if (target.top < box.top) return Math.floor(target.top - box.top);
+      if (target.bottom > box.bottom) return Math.ceil(target.bottom - box.bottom);
+      return 0;
+    },
+    write(delta, view) {
+      if (delta && view.hasFocus) view.scrollDOM.scrollTop += delta;
+    },
+  });
+}
 
 function noteKeyboard() {
   const vv = window.visualViewport;
   // A pinch-zoom also shrinks the visual viewport. That is not a keyboard.
   const plain = vv && Math.abs(vv.scale - 1) < 0.01;
   const top = plain ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-  const covered = plain ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+  const lost = plain ? Math.max(0, Math.round(window.innerHeight - vv.height)) : 0;
+  const covered = Math.max(0, lost - top);
   document.documentElement.style.setProperty("--vv-top", `${top}px`);
   document.body.style.setProperty("--kb", `${covered}px`);
-  const up = covered > 80;
-  if (up && !keyboardUp && view?.hasFocus) {
-    // The page just got shorter. Keep the caret in what is left of it.
-    requestAnimationFrame(() => view.dispatch({ selection: view.state.selection, scrollIntoView: true }));
-  }
-  keyboardUp = up;
-  // The sidebar has about half its height left. It drops what it can spare.
+  const up = lost > 80;
   el.page.classList.toggle("kb-up", up);
+  if (up && !keyboardHeight) paintLineTools(view.state);
+  if (up && lost !== keyboardHeight) revealCaret();
+  keyboardHeight = up ? lost : 0;
+}
+
+function noteSegments() {
+  const segments = window.viewport?.segments ?? window.visualViewport?.segments;
+  const root = document.documentElement;
+  delete root.dataset.panels;
+  if (segments?.length !== 2) return;
+  const [a, b] = Array.from(segments).sort((a, b) => a.top - b.top || a.left - b.left);
+  if (a.right < b.left) {
+    root.dataset.panels = "book";
+    root.style.setProperty("--panel-left", `${a.right}px`);
+    root.style.setProperty("--panel-right", `${b.left}px`);
+  } else if (a.bottom < b.top) {
+    root.dataset.panels = "stacked";
+    root.style.setProperty("--panel-bottom", `${a.bottom}px`);
+  }
 }
 
 // The unfolded Home Screen can extend under the camera or end at the native
@@ -5898,7 +5958,14 @@ function noteIsland() {
 if (window.visualViewport) {
   visualViewport.addEventListener("resize", noteKeyboard);
   visualViewport.addEventListener("scroll", noteKeyboard);
+  noteKeyboard();
 }
+for (const axis of ["horizontal", "vertical"]) {
+  matchMedia(`(${axis}-viewport-segments: 2)`).addEventListener("change", noteSegments);
+}
+addEventListener("resize", noteSegments);
+noteSegments();
+new ResizeObserver(revealCaret).observe(view.scrollDOM);
 addEventListener("resize", noteIsland);
 noteIsland();
 
@@ -6328,6 +6395,7 @@ async function compileEngine() {
 async function start() {
   setPagesReady(false);
   [engineModule] = await Promise.all([compileEngine(), storeReady()]);
+  applySide();
   settings = loadSettings();
   applySettings();
   const persistNote = $("[data-persist-note]");

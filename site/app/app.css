@@ -23,10 +23,11 @@ html:has(body.app-page) {
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--sab, var(--probed-bottom, 0px)));
   --safe-left: max(env(safe-area-inset-left, 0px), var(--sal, var(--probed-left, 0px)));
   --safe-right: max(env(safe-area-inset-right, 0px), var(--sar, var(--probed-right, 0px)));
-  --side-w: 240px;
+  --side-w: min(var(--saved-side, 240px), 100vw - 608px);
+  --page-inset: calc(var(--space-5) + var(--space-1));
+  --reading-width: 832px;
   --line-h: 1.7;
   --font-size: 15px;
-  --res-w: 12ch;
   /* Safari: fixed to the visual viewport. 100vh there includes the toolbar.
      The Home Screen rule below is the one that fills the phone. */
   position: fixed;
@@ -141,9 +142,9 @@ html.standalone body.app-page {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-2);
   height: calc(var(--bar) + var(--safe-top));
-  padding: var(--safe-top) max(14px, var(--safe-right), var(--island, 0px)) 0 max(14px, var(--safe-left));
+  padding: var(--safe-top) max(var(--space-2), var(--safe-right), var(--island, 0px)) 0 var(--safe-left);
   border-bottom: 1px solid var(--app-line-strong);
   background-color: var(--app-bg);
   background-image: none;
@@ -152,29 +153,51 @@ html.standalone body.app-page {
   backdrop-filter: none;
 }
 
+.bar .bar-start {
+  flex: none;
+  gap: var(--space-3);
+  padding: 0;
+  padding-left: calc((52px - var(--hit)) / 2);
+  justify-content: flex-start;
+  color: var(--app-fg);
+}
+
 .bar .brand {
-  font-size: 16px;
+  font-size: var(--type-title);
+  gap: var(--space-2);
+}
+
+@media (min-width: 904px) {
+  .app-page:has(.workspace:not(.collapsed)) .bar-start {
+    width: calc(var(--side-w) - var(--safe-left) + var(--page-inset) - var(--space-2));
+  }
+
+  .app-page:has(.workspace:not(.collapsed)) .bar-title.in-page {
+    visibility: hidden;
+  }
+}
+
+@media (min-width: 761px) {
+  .bar .bar-start {
+    padding-right: var(--space-2);
+  }
 }
 
 .bar-title {
-  flex: 1;
+  flex: 0 1 auto;
+  margin-right: auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--app-fg);
+  color: var(--app-dim);
   font: 500 var(--type-body) / 1.3 var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.bar-title::before {
-  content: "/ ";
-  color: var(--app-dim);
-}
-
 .bar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-1);
 }
 
 .bar .btn {
@@ -183,8 +206,11 @@ html.standalone body.app-page {
 }
 
 .bar .icon-btn {
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
   color: var(--app-fg);
-  border-color: var(--app-line-strong);
+  border-color: transparent;
   background-color: var(--app-bg);
   background-image: none;
   opacity: 1;
@@ -205,7 +231,7 @@ html.standalone body.app-page {
   cursor: pointer;
 }
 
-.icon-btn:hover {
+.icon-btn:hover, .bar .icon-btn:hover {
   color: var(--app-fg);
   background: var(--app-hover);
 }
@@ -223,24 +249,11 @@ html.standalone body.app-page {
   font-size: 16px;
 }
 
-/* Sheets button on phones: three bars. */
-.sheets-toggle {
-  display: none;
-  position: relative;
+.bar .sheets-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
 }
-
-.sheets-toggle span {
-  position: absolute;
-  left: 10px;
-  width: 15px;
-  height: 1.5px;
-  border-radius: 2px;
-  background: currentColor;
-}
-
-.sheets-toggle span:nth-child(1) { top: 12px; }
-.sheets-toggle span:nth-child(2) { top: 17px; }
-.sheets-toggle span:nth-child(3) { top: 22px; }
 
 /* ---------- Menu ---------- */
 
@@ -350,12 +363,6 @@ html.standalone body.app-page {
   font: 500 var(--type-caption) / 1.2 var(--sans);
 }
 
-.side-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .side-resize {
   position: absolute;
   top: 0;
@@ -370,28 +377,24 @@ html.standalone body.app-page {
   display: none;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   width: 100%;
-  /* The sidebar button sits level with where the open sidebar has it, the logo
-     at the bottom. The top padding clears the bar. The side's own padding
-     clears the notch and the home indicator. */
+  min-height: 0;
+  overflow-y: auto;
   flex: 1;
-  padding: calc(10px + var(--bar) + var(--safe-top)) 0 14px;
+  margin-top: calc(var(--bar) + var(--safe-top));
+  padding-block: var(--space-2);
   cursor: pointer;
   pointer-events: auto;
 }
 
-/* Sidebar buttons: drawn icons, quiet until hovered, like the rows.
-   The gear sits at the bottom of the collapsed rail, just above the logo. */
+/* Sidebar buttons: drawn icons, quiet until hovered, like the rows. */
 .rail .rail-settings {
   margin-top: auto;
 }
 
-.rail img {
-  margin-top: 6px;
-}
-
 .side-btn {
+  flex: none;
   display: grid;
   place-items: center;
   width: var(--hit);
@@ -405,8 +408,7 @@ html.standalone body.app-page {
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
-.side-btn:hover,
-.rail:hover > [data-action="expand-side"] {
+.side-btn:hover {
   background: var(--app-hover);
   color: var(--app-fg);
 }
@@ -847,12 +849,15 @@ body.dragging-side .sheet-list {
 .cm-editor .cm-scroller {
   /* Room to scroll the last line up the page. With the keyboard up that
      room is the keyboard, so the padding gives it back. */
-  padding: 22px max(28px, var(--safe-right)) calc(max(var(--space-5), 40vh - var(--kb, 0px)) + var(--safe-bottom)) max(28px, var(--safe-left));
+  padding: var(--space-5) max(var(--page-inset), var(--safe-right)) calc(max(var(--space-5), 40vh - var(--kb, 0px)) + var(--safe-bottom)) var(--page-inset);
   font: inherit;
   line-height: inherit;
 }
 
 .cm-editor .cm-content {
+  min-width: 0;
+  width: 100%;
+  max-width: var(--reading-width);
   padding: 0;
   caret-color: var(--app-accent);
 }
@@ -861,16 +866,31 @@ body.dragging-side .sheet-list {
   display: none;
 }
 
+.kb-up .install-banner {
+  display: none;
+}
+
+.kb-up .cm-editor .cm-scroller {
+  padding-bottom: var(--space-5);
+}
+
 @media (pointer: coarse) {
+  .kb-up:not(.drawer, .embed) .editor:has(> .cm-host:focus-within, > .line-tools:focus-within) {
+    display: flex;
+    flex-direction: column;
+  }
+
   .kb-up:not(.drawer, .embed) .editor:has(> .cm-host:focus-within, > .line-tools:focus-within) > .cm-host {
-    bottom: calc(var(--hit) + 1px);
+    position: relative;
+    inset: auto;
+    flex: 1;
+    min-height: 0;
   }
 
   .kb-up:not(.drawer, .embed) .editor:has(> .cm-host:focus-within, > .line-tools:focus-within) > .line-tools {
     display: flex;
     align-items: center;
-    position: absolute;
-    inset: auto 0 0;
+    flex: none;
     padding-inline: max(var(--space-1), var(--safe-left)) max(var(--space-1), var(--safe-right));
     border-top: 1px solid var(--app-line);
     background: var(--app-side);
@@ -916,11 +936,17 @@ body.dragging-side .sheet-list {
     gap: var(--space-1);
     color: var(--app-accent);
     font-family: var(--mono);
+    height: auto;
+    min-height: var(--hit);
+    padding-block: var(--space-1);
   }
 
   .line-tools [data-line-copy] span {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-height: 4lh;
+    overflow: auto;
+    text-align: right;
   }
 
   .line-tools [data-line-copy] svg {
@@ -929,12 +955,19 @@ body.dragging-side .sheet-list {
   }
 
   .kb-up:has(.cm-host:focus-within, .line-tools:focus-within) .toast {
-    bottom: calc(var(--hit) + var(--space-2) + var(--kb, 0px));
+    top: calc(var(--vv-top, 0px) + var(--bar) + var(--safe-top) + var(--space-2));
+    bottom: auto;
   }
 }
 
 .cm-editor .cm-line {
   padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.cm-focused .math-active:has(.res:not(.note)) {
+  background: color-mix(in srgb, var(--app-accent) 6%, transparent);
+  border-radius: var(--radius-xs);
 }
 
 /* CodeMirror's cursor spacer is an img. The site rule `img { display: block }`
@@ -960,29 +993,36 @@ img.cm-widgetBuffer {
 
 .cm-editor .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground,
+.cm-editor .cm-content::selection,
 .cm-editor .cm-content ::selection {
+  color: var(--app-fg);
   background: color-mix(in srgb, var(--app-accent) 28%, transparent) !important;
 }
 
 /* Hidden answers column: the answer follows the line instead of floating right. */
 body.answers-inline .res {
   float: none;
-  margin-left: 1.2em;
+  --answer-gap: 1.2em;
+  vertical-align: top;
 }
 
 /* The answer: at the right edge, beside its line when there's room, else just below. */
 .res {
+  --answer-gap: var(--space-6);
   float: right;
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  margin: 0 -4px 0 3ch;
-  padding: 0 4px;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: calc(100% - var(--answer-gap));
+  margin: 0 calc(-1 * var(--space-1)) 0 var(--answer-gap);
+  padding: 0 var(--space-1);
   color: var(--app-accent);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
   cursor: pointer;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 
 .res.stale {
@@ -992,9 +1032,7 @@ body.answers-inline .res {
 
 .res b {
   min-width: 0;
-  overflow: hidden;
   font-weight: inherit;
-  text-overflow: ellipsis;
 }
 
 .res:hover {
@@ -2304,7 +2342,9 @@ body.answers-inline .md .pill {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  width: max-content;
   max-width: min(560px, calc(100vw - var(--space-6)));
+  overflow-wrap: anywhere;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--app-line);
   border-radius: var(--radius-md);
@@ -2391,15 +2431,23 @@ body.answers-inline .md .pill {
     /* iOS Safari zooms the page when the focused editor is under 16px.
        16px keeps the layout at 1:1 while typing; pinch-zoom stays on. */
     --font-size: 16px;
+    --page-inset: var(--space-4);
   }
 
-  .sheets-toggle {
-    display: grid;
+  .bar {
+    gap: var(--space-1);
+  }
+
+  .bar .bar-start {
+    padding-left: var(--space-1);
+  }
+
+  .bar .rename-bar {
+    padding-inline: var(--space-2);
   }
 
   .rail,
-  .side-resize,
-  [data-action="collapse-side"] {
+  .side-resize {
     display: none !important;
   }
 
@@ -2445,7 +2493,17 @@ body.answers-inline .md .pill {
   }
 
   .cm-editor .cm-scroller {
-    padding: 16px max(16px, var(--safe-right)) calc(max(var(--space-5), 40vh - var(--kb, 0px)) + var(--safe-bottom)) max(16px, var(--safe-left));
+    padding-top: var(--page-inset);
+    padding-left: max(var(--page-inset), var(--safe-left));
+  }
+
+  .res {
+    --answer-gap: var(--space-3);
+  }
+
+  body:not(.answers-inline) .res:not(.note)::before {
+    content: "=";
+    color: var(--app-comment);
   }
 
   /* Settings sits under the bar, full width, so the title and Close are visible. */
@@ -2464,7 +2522,9 @@ body.answers-inline .md .pill {
     padding-bottom: calc(var(--space-4) + var(--safe-bottom));
   }
 
-  /* Tap the sheet beside the drawer to dismiss it. Above the page, below the drawer and the bar. */
+}
+
+@media (max-width: 903px) {
   .drawer-scrim {
     position: fixed;
     z-index: 35;
@@ -2507,7 +2567,9 @@ body.answers-inline .md .pill {
   .drawer-scrim:focus-visible {
     outline: none;
   }
+}
 
+@media (max-width: 760px) {
   .menu-list .phone-only {
     display: block;
   }
@@ -2704,6 +2766,19 @@ body.answers-inline .md .pill {
   .sync-chip[data-state="ask"] .sync-chip-word,
   .sync-chip[data-state="list"] .sync-chip-word {
     display: inline;
+  }
+}
+
+@media (max-width: 420px) {
+  .bar .sync-chip {
+    max-width: 32vw;
+  }
+  .bar .sync-chip-word {
+    white-space: normal;
+  }
+  .bar .rename-bar {
+    padding-inline: var(--space-1);
+    font-size: var(--type-caption);
   }
 }
 
@@ -3568,14 +3643,6 @@ body.answers-inline .md .pill {
     height: 40px;
   }
 
-  .sheets-toggle span {
-    left: 12px;
-  }
-
-  .sheets-toggle span:nth-child(1) { top: 14px; }
-  .sheets-toggle span:nth-child(2) { top: 19px; }
-  .sheets-toggle span:nth-child(3) { top: 24px; }
-
   /* A small button keeps its size and takes a 44px press. */
   .icon-btn.small,
   .settings-card > .settings-head .icon-btn {
@@ -3869,8 +3936,67 @@ html[data-island="tall"] .bar {
 /* An unfolded phone gets the wide layout. The list is wide enough for a
    finger and for a page name. A width someone dragged still wins. */
 @media (pointer: coarse) and (min-width: 761px) {
-  .workspace:not(.collapsed) {
-    --side-w: 280px;
+  .app-page {
+    --side-w: min(var(--saved-side, 280px), 100vw - 608px);
+  }
+}
+
+@media (min-width: 761px) and (max-width: 903px) {
+  .workspace {
+    grid-template-columns: calc(52px + var(--safe-left)) minmax(0, 1fr);
+  }
+
+  .drawer .side {
+    width: calc(300px + var(--safe-left));
+    z-index: 40;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .workspace.collapsed .side-body {
+    display: flex;
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 300px;
+    transform: translateX(-100%);
+  }
+
+  .side-resize { display: none; }
+}
+
+html[data-panels="book"] .side-resize { display: none; }
+
+@media (min-width: 761px) {
+  html[data-panels="book"] .workspace {
+    grid-template-columns: var(--panel-left) minmax(0, 1fr);
+    column-gap: calc(var(--panel-right) - var(--panel-left));
+  }
+
+  html[data-panels="book"] .app-page .bar .bar-start {
+    width: calc(var(--panel-right) - var(--safe-left) + var(--page-inset) - var(--space-2));
+  }
+
+  html[data-panels="book"] .workspace.collapsed .side {
+    width: var(--side-w);
+  }
+
+  html[data-panels="book"] .drawer .side {
+    width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  html[data-panels="book"] :is(.workspace, .bar, .side) {
+    width: var(--panel-left);
+  }
+}
+
+html[data-panels="stacked"] .app-page {
+  padding-bottom: max(var(--kb, 0px), 100vh - var(--panel-bottom));
+}
+
+@media (max-width: 760px) {
+  html[data-panels="stacked"] .side {
+    bottom: max(0px, 100vh - var(--panel-bottom) - var(--kb, 0px));
   }
 }
 
@@ -3991,12 +4117,13 @@ html[data-island="tall"] .bar {
 }
 .sheet-list .side-row { flex-shrink: 0; }
 .sheet-list .side-name { font-family: var(--sans); font-size: var(--type-body); }
+.sheet-list :is([aria-current="true"], [data-kind="folder"]) .side-name { font-weight: 500; }
+.sheet-list [data-kind="folder"] { color: var(--app-fg); }
 .side-foot { display: none; }
 .side-tools { padding: var(--space-1) var(--space-2) var(--space-2); }
 .side-btn svg, .side-foot-row svg { stroke-width: 1.5; stroke-linejoin: round; }
 @media (pointer: fine) {
-  .sheet-list .side-row, .sheet-list .side-name { height: 28px; }
-  .sheet-list .side-name { font-size: 13px; }
+  .sheet-list .side-row, .sheet-list .side-name { height: var(--hit); }
 }
 @media (pointer: coarse) {
   .side-tools { flex-direction: column; flex-wrap: nowrap; }
@@ -4014,6 +4141,18 @@ html[data-island="tall"] .bar {
 }
 @media (max-width: 760px) {
   .side { width: 100%; max-width: none; }
+}
+
+@media (max-height: 440px) {
+  .app-page { --bar: 48px; }
+  .cm-editor .cm-scroller { padding-top: var(--space-2); }
+  .side-body {
+    margin-top: calc(var(--bar) + var(--safe-top));
+    padding-top: 0;
+    overflow-y: auto;
+  }
+  .sheet-list { min-height: calc(2 * var(--hit)); }
+  .app-page.kb-up .sheet-list { min-height: var(--hit); }
 }
 .sheet-list .side-sync-label { padding-top: var(--space-1); }
 .sheet-list .side-sync-label:not(:first-child) { margin-top: var(--space-2); }
