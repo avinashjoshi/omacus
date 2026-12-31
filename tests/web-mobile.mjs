@@ -302,7 +302,9 @@ check(/\.row-menu \{[^}]*inset: auto/.test(css), "the top layer does not stretch
 check(css.includes(".row-menu:popover-open"), "an open row menu stays a menu in the top layer");
 check(/\.app-page\.drawer \.cm-content \{[^}]*user-select: none/.test(css), "an open drawer does not select page text");
 check(css.includes(".app-page.drawer-swallow .cm-editor"), "a closing tap cannot fall through to the editor");
-check(js.slice(js.indexOf('name === "new"'), js.indexOf('name === "lock"')).includes("setDrawer(false)"), "a new page closes the phone drawer");
+check(js.slice(js.indexOf('name === "new"'), js.indexOf('name === "lock"')).includes("createPage(") &&
+  js.slice(js.indexOf("function createPage("), js.indexOf("function newPageHere(")).includes("setDrawer(false)"),
+  "a new page closes the phone drawer");
 check(html.includes('<meta name="theme-color" content="#1a1b26" media="(prefers-color-scheme: dark)">'), "dark theme-color matches the page");
 check(html.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">'), "light theme-color matches the page");
 check(html.includes('apple-mobile-web-app-status-bar-style" content="black-translucent"'), "the Home Screen page draws under the status bar");

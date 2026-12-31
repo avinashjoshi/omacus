@@ -1393,6 +1393,255 @@ body.answers-inline .res {
   display: block;
 }
 
+.app-page .row-menu {
+  width: min(264px, calc(100vw - var(--space-4)));
+  max-height: calc(100dvh - var(--kb, 0px) - var(--vv-top, 0px) - var(--space-4));
+  overscroll-behavior: contain;
+}
+
+.row-menu > .item-label {
+  padding: var(--space-2);
+}
+
+.row-menu button {
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.sheet-list .side-row[data-target] {
+  outline: 1px solid var(--app-accent);
+  outline-offset: -1px;
+}
+
+.empty-folder {
+  margin: var(--space-1) var(--space-2) var(--space-2) calc(var(--space-5) + var(--depth) * var(--space-4));
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--app-line);
+  color: var(--app-dim);
+  font: var(--type-body) / 1.5 var(--sans);
+}
+
+.empty-folder button, .item-sheet button:not(.btn) {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  background: none;
+  border: 0;
+  min-height: var(--hit);
+  padding: 0;
+  font: 500 var(--type-body) / 1.4 var(--sans);
+  color: var(--app-accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item-sheet {
+  position: fixed;
+  inset: var(--vv-top, 0px) 0 var(--kb, 0px);
+  width: min(424px, calc(100vw - var(--space-4)));
+  max-width: none;
+  max-height: calc(100dvh - var(--kb, 0px) - var(--vv-top, 0px) - var(--safe-top) - var(--safe-bottom) - var(--space-4));
+  margin: auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-md);
+  background: var(--app-side);
+  color: var(--app-fg);
+  box-shadow: var(--shadow-lg);
+  font: var(--type-body) / 1.45 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+.item-sheet::backdrop {
+  background: color-mix(in srgb, var(--black) 38%, transparent);
+}
+
+.item-body, [data-item-content], .item-detail, .item-sheet label, .item-route {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.item-body, [data-item-content] {
+  gap: var(--space-4);
+}
+
+.item-body {
+  padding: var(--space-4);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.item-sheet h2, .item-sheet p {
+  margin: 0;
+}
+
+.item-sheet h2 {
+  font: 600 var(--type-title) / 1.4 var(--sans);
+}
+
+.item-sheet p, .item-label, .item-sheet small, .item-icon {
+  color: var(--app-dim);
+}
+
+.item-label strong, .item-sheet strong {
+  color: var(--app-fg);
+  font: 600 var(--type-body) / 1.4 var(--sans);
+}
+
+.item-label small, .item-sheet small, .empty-folder small {
+  display: block;
+  font: 400 var(--type-caption) / 1.45 var(--sans);
+}
+
+.item-label, .item-line, .item-route span, .item-sample, [data-item-actions] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.item-label > span, .item-line > :not(button) {
+  min-width: 0;
+}
+
+.item-icon, .item-line svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.item-sheet input, .item-sheet select {
+  width: 100%;
+  min-width: 0;
+  min-height: max(40px, var(--hit));
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--app-line-strong);
+  background: var(--app-bg);
+  color: var(--app-fg);
+  font: var(--type-body) var(--sans);
+}
+
+.item-sheet code, .item-sheet input, .item-sample {
+  font-family: var(--mono);
+}
+
+.item-group {
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-sm);
+  background: var(--app-bg);
+}
+
+.item-detail, .item-group > .item-label, .item-sheet .item-group > button {
+  padding: var(--space-3);
+}
+
+.item-group > * + *, .item-sheet .item-group > button + button {
+  border-top: 1px solid var(--app-line);
+}
+
+.item-sheet .item-group > button {
+  width: 100%;
+  border-radius: var(--radius-xs);
+}
+
+.item-sheet .item-group button:not(:disabled):hover, .empty-folder button:hover {
+  background: var(--app-hover);
+}
+
+.item-sheet button:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.item-route span + span {
+  margin-left: var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--app-line);
+}
+
+.item-route span:nth-child(3) {
+  margin-left: var(--space-6);
+}
+
+.item-sheet .item-accent, .item-accent .item-icon, .empty-folder .item-icon {
+  color: var(--app-accent);
+}
+
+.item-sheet #item-error {
+  color: var(--app-danger);
+}
+
+.item-segments {
+  display: flex;
+  padding: var(--space-1);
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-sm);
+  background: var(--app-side);
+}
+
+.item-sheet .item-segments button {
+  flex: 1;
+  justify-content: center;
+  text-align: center;
+  color: var(--app-fg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+}
+
+.item-sheet .item-segments button[aria-pressed=true] {
+  border-color: var(--app-line-strong);
+  background: var(--app-bg);
+  font-weight: 600;
+}
+
+.item-line button, .item-sample.column span {
+  margin-left: auto;
+  flex: none;
+}
+
+[data-item-actions] {
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--app-line);
+}
+
+@media (pointer: coarse) {
+  .item-sheet input, .item-sheet select {
+    font-size: var(--type-title);
+  }
+}
+
+@media (max-width: 760px) {
+  .item-sheet, .app-page .row-menu[data-target] {
+    margin: 0 auto !important;
+    inset: auto 0 calc(var(--safe-bottom) + var(--kb, 0px) + var(--space-2)) !important;
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--kb, 0px) - var(--vv-top, 0px) - var(--space-4));
+    width: min(480px, calc(100vw - var(--space-4)));
+  }
+
+  .row-menu[data-target]::backdrop {
+    background: color-mix(in srgb, var(--black) 38%, transparent);
+    pointer-events: auto;
+  }
+
+  .confirm:is([data-lock], [data-handle]) {
+    top: auto;
+    bottom: calc(var(--safe-bottom) + var(--kb, 0px) + var(--space-2));
+    max-height: calc(100dvh - var(--bar) - var(--safe-top) - var(--safe-bottom) - var(--kb, 0px) - var(--vv-top, 0px) - var(--space-4));
+    overflow-wrap: anywhere;
+  }
+}
+
 .switcher {
   position: fixed;
   z-index: 45;
