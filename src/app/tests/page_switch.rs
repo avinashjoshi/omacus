@@ -1,3 +1,4 @@
+use super::super::options::Panel;
 use super::super::{OmacusApp, SheetAction};
 use super::{Event, ImeEvent, Key, Modifiers as Mods, press, release, vec2};
 use Key::*;
@@ -373,6 +374,164 @@ fn confirm_dialog(app: &mut OmacusApp) {
 
 const REORDER: &str = r#"{"sidebar":[{"type":"page","id":"cafe"},{"type":"page","id":"park"}]}"#;
 const TRASH_PARK: &str = r#"{"trash":[{"id":"park"}]}"#;
+
+#[test]
+fn pointer_press_and_release_on_another_rows_dots_keep_the_editor_selection() {
+    run_in_profile(|app| {
+        frame(app, [command(A), release(A)]);
+        let editor = app.editor_id.unwrap();
+        let selection = |app: &OmacusApp| {
+            egui::TextEdit::load_state(&app.ctx, editor)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap()
+        };
+        let before = selection(app);
+        assert!(!before.is_empty());
+        let pos = egui::pos2(
+            app.store.sidebar_width - 25.0,
+            sidebar_label(&paint(app, []), "Café").y + 6.0,
+        );
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Mods::NONE,
+        };
+        frame(app, [Event::PointerMoved(pos), click(true)]);
+        frame(app, []);
+        frame(app, [click(false)]);
+        frame(app, []);
+        assert!(egui::Popup::is_any_open(&app.ctx));
+        assert_eq!(selection(app), before);
+        frame(
+            app,
+            [press(ArrowDown, Mods::NONE, false), release(ArrowDown)],
+        );
+        frame(app, []);
+        confirm_dialog(app);
+        frame(app, []);
+        assert!(app.options.is_some());
+        frame(app, [press(Escape, Mods::NONE, false), release(Escape)]);
+        frame(app, []);
+        frame(app, []);
+        assert!(app.options.is_none());
+        assert_eq!(selection(app), before);
+    });
+}
+
+#[test]
+fn rename_page_tracks_a_nonactive_twin_without_touching_selection() {
+    run_in_profile(|app| {
+        app.store.sheets[0].text = "# Café\nseats = 18\nseats * 24".into();
+        let handle = app.store.sheets[0].handle.clone();
+        app.apply(SheetAction::Select(1));
+        frame(app, []);
+        frame(app, [text(" draft")]);
+        frame(app, [press(A, Mods::COMMAND, false), release(A)]);
+        let editor = app.editor_id.unwrap();
+        let selection = |app: &OmacusApp| {
+            egui::TextEdit::load_state(&app.ctx, editor)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap()
+        };
+        let selected = selection(app);
+        assert_ne!(selected.primary.index, selected.secondary.index);
+        let draft = app.store.current().text.clone();
+        app.apply(SheetAction::Options(Panel::RenamePage, "park".into()));
+        frame(app, []);
+        frame(app, [text("Harbor")]);
+        app.store.apply_shared(REORDER);
+        confirm_dialog(app);
+        frame(app, []);
+        assert!(app.options.is_none());
+        assert_eq!(app.store.current().id, "cafe");
+        assert_eq!(app.store.current().text, draft);
+        assert_eq!(selection(app), selected);
+        assert!(app.ctx.memory(|m| m.has_focus(editor)));
+        assert_eq!(app.store.sheets[1].text, "# Harbor\nseats = 18\nseats * 24");
+        assert_eq!(app.store.sheets[1].handle, handle);
+    });
+}
+
+#[test]
+fn page_names_never_overwrite_math_comments_or_a_changed_first_line() {
+    run_in_profile(|app| {
+        for line in [
+            "18 * 24",
+            "seats = 18",
+            "# 18 * 24",
+            "# cost = 95",
+            "# @other.price",
+            "// Note",
+            "Note",
+            "#123456",
+        ] {
+            let text_before = format!("\r\n{line}\r\nseat = 4\r\n");
+            app.store.sheets[0].text = text_before.clone();
+            app.apply(SheetAction::Options(Panel::RenamePage, "park".into()));
+            frame(app, []);
+            frame(app, [text("A title")]);
+            confirm_dialog(app);
+            assert_eq!(
+                app.store.sheets[0].text,
+                format!("# A title\r\n{text_before}")
+            );
+        }
+        app.apply(SheetAction::Options(Panel::RenamePage, "park".into()));
+        frame(app, []);
+        frame(app, [text("Mine")]);
+        app.store.sheets[0].text = "# New from sync\n5".into();
+        confirm_dialog(app);
+        assert!(app.options.is_some());
+        assert_eq!(app.store.sheets[0].text, "# New from sync\n5");
+        app.store.apply_shared(TRASH_PARK);
+        confirm_dialog(app);
+        assert!(app.options.is_none());
+        assert_eq!(app.store.current().id, "cafe");
+    });
+}
+
+#[test]
+fn new_folder_waits_for_confirmation_and_does_not_steal_page_shortcuts() {
+    run_in_profile(|app| {
+        app.apply(SheetAction::NewFolderAt(None));
+        frame(app, []);
+        frame(app, [text("Quotes")]);
+        frame(app, [press(N, Mods::COMMAND, false), release(N)]);
+        frame(app, [press(Escape, Mods::NONE, false), release(Escape)]);
+        assert!(app.options.is_none());
+        assert!(app.store.folders().is_empty());
+        assert_eq!(app.store.sheets.len(), 2);
+        assert_eq!(app.store.current().text, "# Park\n6");
+        app.apply(SheetAction::NewFolderAt(None));
+        frame(app, []);
+        confirm_dialog(app);
+        assert!(app.options.is_some());
+        assert!(app.store.folders().is_empty());
+        frame(app, []);
+        frame(app, [text("Quotes")]);
+        confirm_dialog(app);
+        let folder = &app.store.folders()[0];
+        assert_eq!(folder.name, "Quotes");
+        app.apply(SheetAction::Options(Panel::NewPage, folder.id.clone()));
+        frame(app, []);
+        frame(app, [text("Venue")]);
+        confirm_dialog(app);
+        frame(app, []);
+        frame(app, [text("18 * 24")]);
+        assert_eq!(app.store.current().text, "# Venue\n18 * 24");
+        assert_eq!(
+            app.store
+                .folder_of(&app.store.sheets[app.store.active].id)
+                .as_ref(),
+            Some(&folder.id)
+        );
+    });
+}
 
 #[test]
 fn delete_dialog_follows_the_page_after_sync() {

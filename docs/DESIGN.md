@@ -290,11 +290,22 @@ A fresh library opens on Welcome to Omacus. That page is the first row, above th
 Do: keep the ⋯ column lined up with the buttons in the top bar.
 Don't: wrap a name onto a second line, or paint the row border in the selection color. Don't leave the row menu inside the page, where the sidebar can cover it.
 
+### Desktop page and folder options
+
+Each row has a visible ⋯. Outline its target in the accent while keeping the selection fill and bar on the open page. Start the menu and dialog with the name, path and handle or page count. Rename page, Move to and Page settings come first; More keeps sharing, export and the other page commands. Rename variable belongs to the editor and F2. Preview the heading before replacing it. If the first line might be a calculation or a note, add a heading above it instead.
+
+Use a `design::dialog_pad` frame with a scrollable body and a fixed action row. Keep the name field, destination and preview together. New folder lives beside New page in the + menu and inside Move to. An empty folder offers New page and Move a page here. Remove folder names the destination for its contents; Delete folder and pages names the count going to Recently deleted. Only offer Undo for the actual change, never a rollback of page text.
+
+Page settings shows App default, Column or Inline. Folder settings previews Manual or A–Z for direct entries only. Both views stay on this device. Use the existing password and handle flows for separate changes.
+
+Do: identify the row by its stable ID through a reorder, and keep the draft and selection in the editor.
+Don't: reveal a locked title or handle, change password scope on a move, or create a folder before confirmation.
+
 ### Desktop Settings
 
 At 800×470 or larger, keep a 224px rail beside one scrolling detail pane. Its 40px rows use the sidebar selection and accent bar: Appearance & editing, Sync, Privacy, Data & backups, Updates, Help & About. An update puts a dot on Updates. Below either dimension, use the whole window for the section list with current values. A detail replaces the list. Keep Back, the title and Close above the scroll area. Give each section its own scroll position. Don't nest a second scroll area inside Sync.
 
-Setting descriptions wrap; stack controls below them when space runs out. Column and Inline are two choices for one app-wide setting (`hide_answers` means Inline), including previews and PDFs. The example uses the engine, editor highlighting and current answer placement. Privacy explains which pages and folders the inactivity timer can lock.
+Setting descriptions wrap; stack controls below them when space runs out. Column and Inline set the app default (`hide_answers` means Inline). A choice in Page settings takes precedence for that page, its preview and its PDF. The example uses the engine, editor highlighting and the app default. Privacy explains which pages and folders the inactivity timer can lock.
 
 In Data & backups, keep Export everything, Restore backup…, PDF settings and Reset app… distinct. Show the actual PDF folder. Restore replaces the local library; it isn't an additive import. After the file picker, the shared dialog shows the backup’s page count and explains what it will replace. “Restore and quit” is a danger button, with Cancel beside it. Sync is off on this computer when Omacus reopens.
 
