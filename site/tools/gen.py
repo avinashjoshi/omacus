@@ -515,20 +515,27 @@ def download_cards(indent):
 
   <article class="dl" id="mac">
     <header><svg aria-hidden="true"><use href="/img/sprite.svg#apple"/></svg><h2>macOS <small>Apple Silicon &amp; Intel</small></h2></header>
-    <p>The one-liner picks the build for your Mac's chip, installs <code>Omacus.app</code> into Applications and opens without a security prompt.</p>
+    <p>Open the .dmg for your chip and drag Omacus to Applications. Or run this command to pick the right build automatically.</p>
     {INSTALL_CMD}
+    <p class="or-ps">Or with Homebrew:</p>
+    <div class="cmd"><span class="prompt">$</span><code>brew install --cask avinashjoshi/tap/omacus</code><button class="copy" data-copy="brew install --cask avinashjoshi/tap/omacus"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
     <div class="links">
       {btn(f"{DL}/omacus-macos-arm64.dmg", "download", "Apple Silicon .dmg", attrs=' data-arch="arm64"')}
       {btn(f"{DL}/omacus-macos-x86_64.dmg", "download", "Intel .dmg", attrs=' data-arch="x86_64"')}
     </div>
-    <p class="note">Not sure which? Apple menu → About This Mac shows the chip. The app isn't notarized yet. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
+    <p class="note">Apple menu → About This Mac shows the chip. If macOS can’t verify the app, check that you downloaded it from this release before proceeding. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
   </article>
 
   <article class="dl" id="windows">
     <header><svg aria-hidden="true"><use href="/img/sprite.svg#windows"/></svg><h2>Windows <small>64-bit</small></h2></header>
-    <p>The installer puts Omacus in Start and opens it, with no admin prompt. It updates itself. A portable <code>omacus.exe</code> is there too.</p>
-    <div class="links">{btn(f"{DL}/omacus-windows-x86_64-setup.exe", "download", "Download installer", "btn primary")}{btn(f"{DL}/omacus-windows-x86_64.zip", "download", "Portable .zip")}</div>
-    <p class="note">Omacus isn't signed yet, so a downloaded installer may get a SmartScreen warning: choose <b>More info → Run anyway</b>.</p>
+    <p>The installer puts Omacus in Start and opens it, with no admin prompt. It updates itself.</p>
+    <div class="links">
+      {btn(f"{DL}/omacus-windows-x86_64-setup.exe", "download", "Download installer", "btn primary")}
+      {btn(f"{DL}/omacus-windows-x86_64.zip", "download", "Portable .zip")}
+    </div>
+    <p class="or-ps">Or in PowerShell:</p>
+    <div class="cmd"><span class="prompt">PS&gt;</span><code>irm https://omacus.com/install.ps1 | iex</code><button class="copy" data-copy="irm https://omacus.com/install.ps1 | iex"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
+    <p class="note">Omacus isn't signed yet, so a downloaded installer may get a SmartScreen warning: choose <b>More info → Run anyway</b>. The PowerShell line doesn't get one. Uninstall from <b>Settings → Apps</b>; your pages stay.</p>
   </article>
 
   <article class="dl" id="linux">
@@ -550,26 +557,31 @@ def fill_downloads():
 
     meta = {"path": "/download/", "h1": "Download Omacus",
             "title": "Download Omacus: free notepad calculator for Linux, macOS and Windows",
-            "description": "Download Omacus, the free and open-source notepad calculator: a one-line installer for "
-                           "Omarchy, Linux and macOS, .dmg for Apple Silicon and Intel Macs, a portable Windows .exe, "
-                           "and .deb, .rpm and .tar.gz packages."}
+            "description": "Download Omacus for Linux, macOS (.dmg) or Windows, or open the web app. "
+                           "Check iPhone and iPad TestFlight availability and Android development status."}
     page = head(meta, []) + header("/download/") + f'''
 
 <main class="wrap download-page">
   <div class="section-head center">
     <span class="kicker">// download</span>
     <h1>Get <em class="serif">Omacus</em>.</h1>
-    <p>Free and MIT licensed. <span data-version-text>The latest release</span>, for every platform. Once installed, Omacus tells you when there's a new version and updates in a click.</p>
+    <p>Free and MIT licensed. <span data-version-text>The latest release</span> for Linux, macOS and Windows.</p>
   </div>
 
-  <div class="try-web web-first">
-    <p class="phone-note">On a phone or tablet? The downloads below are for computers. Omacus runs in your browser instead, and works offline once you add it to your Home Screen.</p>
+  <div class="try-web web-first" id="mobile">
     <a class="web-app-link" href="https://app.omacus.com" target="_blank" rel="noopener">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
       <span><b>Open the web app</b><small>Runs in your browser. Nothing to install.</small></span>
       <svg class="arrow" aria-hidden="true"><use href="/img/sprite.svg#arrow"/></svg>
     </a>
-    <span class="or">or download the app</span>
+    <div class="mobile-status">
+      <h2>Phones and tablets</h2>
+      <p>Use the web app today. Add it to your Home Screen for offline use.</p>
+      <p><b>iPhone and iPad:</b> We’re preparing the TestFlight beta. There’s no public invitation yet.</p>
+      <p><b>Android:</b> The native app is in development.</p>
+      <a href="/#mobile">Preview the Quick calculation widget</a>
+    </div>
+    <span class="or">Desktop downloads</span>
   </div>
 
 {download_cards("  ")}
@@ -621,7 +633,7 @@ def sitemap(paths):
         extra = ""
         if p == "/":
             extra = "".join(f"\n    <image:image><image:loc>https://omacus.com/img/screens/{n}.webp</image:loc></image:image>"
-                            for n in ("examples-dark", "web-examples", "unfold-dark", "matte-black", "tokyo-night", "help-syntax"))
+                            for n in ("examples-dark", "web-examples", "unfold-dark", "widget-ios", "quick-ios", "matte-black", "tokyo-night", "help-syntax"))
         entries.append(f"  <url>\n    <loc>https://omacus.com{p}</loc>\n    <lastmod>{{{{lastmod}}}}</lastmod>{extra}\n  </url>")
     (SITE / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'

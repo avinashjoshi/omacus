@@ -22,6 +22,17 @@ test.describe("public calculator pages", () => {
   test.describe("without JavaScript", () => {
     test.use({ javaScriptEnabled: false });
 
+    test("mobile previews lead to availability and a working web option", async ({ page }) => {
+      await page.goto("/");
+      await page.locator('.hero a[href="#mobile"]').click();
+      await expect(page.locator("#mobile h2")).toBeInViewport();
+      await page.locator('#mobile a[href="/download/#mobile"]').click();
+      await expect(page.locator("#mobile .web-app-link")).toBeInViewport();
+      await expect(page.locator("#mobile .web-app-link")).toHaveAttribute("href", "https://app.omacus.com");
+      await expect(page.locator("#mobile")).toContainText("TestFlight");
+      await expect(page.locator("#mobile")).toContainText("Android");
+    });
+
     for (const [section, title, answer] of examples) {
       test(`the homepage leads directly to ${title} and its answer`, async ({ page }) => {
         await page.goto("/");
@@ -37,6 +48,20 @@ test.describe("public calculator pages", () => {
       });
     }
   });
+});
+
+test("an iPad requesting the desktop site isn't offered a Mac installer as its system", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      userAgentData: { value: undefined },
+      userAgent: { value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15" },
+      platform: { value: "MacIntel" },
+      maxTouchPoints: { value: 5 },
+    });
+  });
+  await page.goto("/download/");
+  await expect(page.locator(".yours-tag")).toHaveCount(0);
+  await expect(page.locator("#mac a[data-arch]")).toHaveCount(2);
 });
 
 for (const [section, title, answer] of examples) {

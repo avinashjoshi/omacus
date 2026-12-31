@@ -2179,21 +2179,63 @@ kbd {
   margin: 0 auto 44px;
 }
 
-.phone-note {
-  display: none;
-  max-width: 460px;
+.mobile-link,
+.mobile-status a {
+  color: var(--accent-hi);
+  font-size: var(--type-body);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+}
+
+#mobile .split-text p a:not(.btn) {
+  color: var(--accent-hi);
+  text-decoration: underline;
+}
+
+.quick-preview {
+  display: grid;
+  justify-self: center;
+  width: min(100%, 26rem);
   margin: 0;
+  gap: var(--space-4);
+}
+
+.quick-preview img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.quick-preview img:first-child {
+  width: 38%;
+}
+
+.quick-preview figcaption {
+  color: var(--faint);
+  font-size: var(--type-caption);
+}
+
+.mobile-status {
+  max-width: 36rem;
+  margin-block: var(--space-4);
   color: var(--text-2);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: var(--type-body);
   text-align: center;
 }
 
-@media (max-width: 760px), (pointer: coarse) and (max-width: 1100px) {
-  .phone-note {
-    display: block;
-  }
+.mobile-status h2 {
+  font-size: var(--type-display);
+  color: var(--text);
+}
 
+.mobile-status p {
+  margin: var(--space-2) 0 0;
+}
+
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1100px) {
   /* On a phone the homepage leads with the web app. Desktop stays install, then "or". */
   .hero .wrap {
     display: flex;
@@ -2208,6 +2250,7 @@ kbd {
   .hero .stage { order: 6; }
 
   .hero .try-web .web-app-link { order: 1; }
+  .hero .mobile-link { order: 1; }
   .hero .try-links { order: 1; column-gap: var(--space-3); }
   .hero .try-web .or { order: 2; }
 }
