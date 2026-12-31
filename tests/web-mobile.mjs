@@ -254,7 +254,7 @@ check(css.includes(".boot-fail"), "the saved-pages notice is styled");
 check(css.includes(".cm-announced"), "the screen reader line is not drawn on the page");
 check(sw.includes('type === "skip-waiting"') && sw.includes("self.skipWaiting()"), "a new version waits until the page asks");
 check(!sw.includes("self.registration.unregister"), "the worker stays registered so an offline check can use it");
-check(html.includes("Update ready") && html.includes('data-action="apply-update"'), "an update offers a reload");
+check(html.includes("Update ready") && html.includes("data-open-update") && html.includes("data-settings-reload"), "an update offers a reload from Updates");
 check(js.includes("async function applyUpdate") && js.includes("await flushSave()") && js.includes("await storeDrained()") && js.includes("settleSync"), "reload saves the open edit and lets sync finish");
 check(js.includes("lookForUpdate") && js.includes("visibilitychange") && js.includes("version.json"), "an open copy looks for a new version");
 check(js.includes('new URL("sw.js", document.baseURI)'), "the worker stays at the page address when the script moves");

@@ -7,6 +7,7 @@
 // own store. This file never opens that store.
 
 const APP_VERSION = "1.0.24";
+const RELEASE_HIGHLIGHTS = [];
 const CACHE = `omacus-app-${APP_VERSION}`;
 
 const APP_FILES = [
@@ -233,6 +234,10 @@ async function installedPage() {
 }
 
 self.addEventListener("message", (e) => {
+  if (e.data?.type === "update-info") {
+    e.ports[0]?.postMessage({ version: APP_VERSION, highlights: RELEASE_HIGHLIGHTS });
+    return;
+  }
   if (e.data?.type === "skip-waiting") {
     e.waitUntil(self.skipWaiting());
     return;

@@ -40,6 +40,11 @@
     <span class="bar-title" data-title></span>
     <button class="sync-setup" type="button" data-turn-on-sync data-action="turn-on-sync">Turn on sync</button>
     <div class="bar-actions">
+      <div class="update-slot">
+        <button class="icon-btn" type="button" data-open-update hidden aria-label="Update ready. View release notes" title="Update ready. View release notes" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 17V7m-4 4 4-4 4 4"/></svg>
+        </button>
+      </div>
       <button class="btn small rename-bar" type="button" data-action="rename" hidden>Rename</button>
       <div class="menu">
         <button class="icon-btn" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu-button>
@@ -138,10 +143,6 @@
         <button class="btn small primary" type="button" data-action="save-shared">Save to my pages</button>
       </div>
       <p class="rates-note" hidden data-rates-note>Exchange rates may be stale.</p>
-      <div class="update-banner" hidden data-update-banner>
-        <p>Update ready. The open page is saved first.</p>
-        <button class="btn small primary" type="button" data-action="apply-update">Reload</button>
-      </div>
       <div class="install-banner" hidden data-install-banner>
         <img src="/img/apple-touch-icon.png" alt="" width="36" height="36">
         <p data-install-text></p>
@@ -433,20 +434,25 @@
       </div>
       <div id="panel-updates" data-settings-panel="updates" hidden>
         <section>
-          <h3>Omacus <span data-settings-version></span></h3>
+          <div class="update-heading">
+            <img src="/img/icon.svg" width="40" height="40" alt="">
+            <div>
+              <span data-update-platform>Web app</span> · <span data-settings-version></span>
+              <h3 data-update-title>Omacus</h3>
+            </div>
+          </div>
           <p data-update-note>The web app checks automatically. When an update is ready, choose Reload to use it.</p>
+          <p data-update-status role="status" hidden></p>
           <div class="setting-actions">
             <button type="button" class="btn small primary" data-settings-reload hidden>Reload</button>
-            <a class="btn small" href="https://omacus.com/updates/" target="_blank" rel="noopener">What’s new</a>
+            <button type="button" class="btn small" data-update-later hidden>Later</button>
+            <button type="button" class="btn small" data-check-update>Check for updates</button>
           </div>
         </section>
         <section>
-          <h3>Use Omacus as an app</h3>
-          <p>On iPhone or iPad, choose Share, then Add to Home Screen. The desktop app also lets you choose a PDF folder. Here, the browser decides where PDFs go.</p>
-          <div class="setting-actions">
-            <button class="btn small" type="button" data-action="install" hidden data-install>Install as an app</button>
-            <a class="btn small" href="https://omacus.com/download/" target="_blank" rel="noopener">Get the desktop app</a>
-          </div>
+          <h3 data-update-notes-title>What’s new</h3>
+          <ul data-update-highlights hidden></ul>
+          <a data-release-notes href="https://omacus.com/updates/" target="_blank" rel="noopener">Full release notes ↗</a>
         </section>
       </div>
       <div id="panel-about" data-settings-panel="about" hidden>
@@ -496,6 +502,14 @@
           <div class="about-links">
             <button type="button" data-show-updates>Updates</button>
             <a href="https://omacus.com">Website</a><a href="https://omacus.com/docs/">Docs</a><a href="https://omacus.com/updates/">What's new</a><a href="https://omacus.com/privacy/">Privacy</a><a href="https://github.com/avinashjoshi/omacus">Source</a>
+          </div>
+        </section>
+        <section>
+          <h3>Use Omacus as an app</h3>
+          <p>On iPhone or iPad, choose Share, then Add to Home Screen. The desktop app also lets you choose a PDF folder. Here, the browser decides where PDFs go.</p>
+          <div class="setting-actions">
+            <button class="btn small" type="button" data-action="install" hidden data-install>Install as an app</button>
+            <a class="btn small" href="https://omacus.com/download/" target="_blank" rel="noopener">Get the desktop app</a>
           </div>
         </section>
         <section>
