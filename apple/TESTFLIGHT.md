@@ -1,9 +1,24 @@
-# TestFlight Internal Only
+# TestFlight uploads
 
-This is a one-owner upload, not a release. It does not create Apple resources,
-invite testers, change the workspace version or run on pushes or pull requests.
+This is an owner-approved upload, not a release. It does not create groups,
+assign builds, submit for review, invite testers, create links, change the
+workspace version or run on pushes or pull requests.
 **Internal Only still allows other internal testers.** Stop if anyone else can
 receive the build, or any item below is unresolved.
+
+Choose the audience **before** uploading. Both use the same private archive
+and protected `ios-internal` environment (who can sign, not who can test).
+Only the [Xcode upload option](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+`testFlightInternalTestingOnly` changes:
+
+| Choice | Flag | Exact owner approval comment |
+| --- | --- | --- |
+| `internal-only` (default) | true | `internal-only SHA VERSION BUILD` |
+| `external-eligible` | false | `external-eligible SHA VERSION BUILD` |
+
+An internal build **cannot be promoted**. For external testing, explicitly
+choose `external-eligible` for a fresh build. This regular App Store Connect
+upload also permits later App Store submission. It does not publish the app.
 
 ## Owner setup, separate from this change
 
@@ -42,12 +57,12 @@ dependencies. Require green unsigned archive checks. Resolve required-reason
 APIs, privacy manifests and export compliance with the owner **before approval**.
 Sync uses Rust cryptography in addition to Apple frameworks; no exemption is
 assumed. Confirm both IDs and a fresh, increasing build number in App Store
-Connect. Use Actions → **TestFlight Internal Only** → Run workflow on `main`
-as the owner. Enter the reviewed full SHA, iOS version and build number.
+Connect. Use Actions → **TestFlight upload** → Run workflow on `main`
+as the owner. Select the audience and enter the reviewed full SHA, iOS version and build number.
 These inputs and the approval comment are public; never put credentials there.
 
-Check the pending deployment's workflow, commit, version and build. Approve
-only that deployment, with the exact `internal-only SHA VERSION BUILD` comment
+Check the pending deployment's workflow, audience, commit, version and build. Approve
+only that deployment, with the exact audience-specific comment
 printed by preflight. Reject anything unexpected. A rerun is not a new approval.
 
 The disposable Mac compiles the [private Rust library](README.md#private-testflight-rust-build)
@@ -57,19 +72,33 @@ the signed archive before a single `xcodebuild -exportArchive` upload. Only
 that manual export gets `-allowProvisioningUpdates` for portal access (manual
 signing may download profiles; no automatic signing or device registration).
 No shared caches, raw signing logs or archive artifacts are published.
-On failure, check Apple’s build list before another dispatch. Never fall back
-to an ordinary upload.
+On failure, check Apple’s build list before another dispatch. Never change
+audience as a fallback.
 
-Wait for the exact processed build marked **Internal** (`INTERNAL_ONLY`).
-The owner must settle any Apple compliance questions. Manually assign only
-that build to an internal group containing **Avinash alone**. Verify installation,
-launch and Quick calculation on his phone. No public link, external testing
-or App Review.
+## After processing (separate owner actions)
+
+Check the exact build, intended audience and compliance status. Stop on any
+mismatch. Verify launch and Quick calculation on the owner's device first.
+
+- **Internal only:** require the **Internal** (`INTERNAL_ONLY`) mark. Manually
+  assign only to an internal group containing **Avinash alone**. Stop there.
+- **External eligible:** require a regular build, not **Internal**. Keep it
+  owner-only until separately authorized. Before external review, check
+  [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
+  including public distribution intent (§2.2) and an accessible in-app and
+  metadata privacy policy (§5.1.1). Complete Test Information and review
+  contacts. Create an internal group first, then an empty external group.
+  Adding a build can start Beta App Review. Supply What to Test, leave
+  automatic notifications off and wait for approval. Only then, with owner
+  permission, [invite by email or enable a public link](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/).
+  A public link can be forwarded. Neither route requires giving testers
+  access to App Store Connect.
 
 ## Safe checks
 
 Run `python3 apple/testflight_test.py` anywhere. On the CI Xcode version,
 `python3 -I apple/testflight.py dry-run` inspects the installed export help
-and both targets’ resolved settings with synthetic IDs. Neither command signs
+and both targets’ resolved settings with synthetic IDs, and checks both
+export plists without invoking export. Neither command signs
 or uploads. The [unsigned private archive check](README.md#private-testflight-rust-build) verifies
 the real iPhoneOS products separately; it does not prove Apple acceptance.

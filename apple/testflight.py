@@ -1,4 +1,4 @@
-"""Manual GitHub-hosted TestFlight Internal Only delivery. See TESTFLIGHT.md."""
+"""Manual GitHub-hosted TestFlight uploads. See TESTFLIGHT.md."""
 
 import base64
 from contextlib import ExitStack
@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 REPO = "avinashjoshi/omacus"
 ENVIRONMENT = "ios-internal"
+INTERNAL_ONLY = {"internal-only": True, "external-eligible": False}
 PROJECT = ["xcodebuild", "-project", "apple/Omacus.xcodeproj", "-configuration", "Release"]
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
@@ -39,7 +40,8 @@ def check_dispatch(env):
     require(re.fullmatch("[0-9a-f]{40}", sha) and sha == env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"])
     require(re.fullmatch(r"(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]?)){2}", env["IOS_VERSION"]))
     require(re.fullmatch("[1-9][0-9]{0,3}", env["IOS_BUILD"]))
-    return f"internal-only {sha} {env['IOS_VERSION']} {env['IOS_BUILD']}"
+    require(env.get("IOS_AUDIENCE") in INTERNAL_ONLY)
+    return f"{env['IOS_AUDIENCE']} {sha} {env['IOS_VERSION']} {env['IOS_BUILD']}"
 
 
 def check_environment(environment):
@@ -81,7 +83,7 @@ def check_xcode():
     result = subprocess.run(["xcodebuild", "-help"], capture_output=True, text=True, check=True)
     help_text = result.stdout + result.stderr
     option = re.search(r"(?m)^\s*testFlightInternalTestingOnly\s*:\s*Bool\s*\n\s*(.+)", help_text)
-    require(option and "external TestFlight" in option[1] and "App Store" in option[1])
+    require(option and "When enabled, this build cannot be distributed via external TestFlight or the App Store" in option[1])
     require("app-store-connect" in help_text and "manageAppVersionAndBuildNumber" in help_text)
     print(option[0].strip())
 
@@ -121,11 +123,11 @@ def settings(team, app, version, build, profiles):
     return args
 
 
-def export_options(team, profiles, fingerprint):
+def export_options(team, profiles, fingerprint, audience):
     return {
         "method": "app-store-connect",
         "destination": "upload",
-        "testFlightInternalTestingOnly": True,
+        "testFlightInternalTestingOnly": INTERNAL_ONLY[audience],
         "manageAppVersionAndBuildNumber": False,
         "uploadSymbols": False,
         "signingStyle": "manual",
@@ -221,10 +223,11 @@ def deliver(token, config):
         verify_archive(directory, archive, team, app, version, build, embedded, fingerprint)
         check_main(token, approved=True)
         options = directory / "ExportOptions.plist"
-        options.write_bytes(plistlib.dumps(export_options(team, profiles, fingerprint)))
+        audience = os.environ["IOS_AUDIENCE"]
+        options.write_bytes(plistlib.dumps(export_options(team, profiles, fingerprint, audience)))
         private = directory / "AuthKey.p8"
         private.write_bytes(key)
-        print("Submitting to TestFlight Internal Only.", flush=True)
+        print(f"Uploading to App Store Connect: {audience}.", flush=True)
         run("xcodebuild", "-exportArchive", "-archivePath", archive, "-exportOptionsPlist", options,
             "-exportPath", directory / "export", "-allowProvisioningUpdates", "-authenticationKeyPath", private,
             "-authenticationKeyID", config["TF_KEY_ID"], "-authenticationKeyIssuerID", config["TF_ISSUER"])
@@ -251,13 +254,19 @@ if __name__ == "__main__":
         ]), check=True)
     elif sys.argv[1:] == ["dry-run"]:
         check_xcode()
-        settings("ABC1234567", "org.example.Notebook", "1.2.3", "42", {
+        profiles = {
             "org.example.Notebook": "00000000-0000-0000-0000-000000000001",
             "org.example.Notebook.QuickWidget": "00000000-0000-0000-0000-000000000002",
-        })
+        }
+        settings("ABC1234567", "org.example.Notebook", "1.2.3", "42", profiles)
+        for audience in INTERNAL_ONLY:
+            options = export_options("ABC1234567", profiles, "A" * 40, audience)
+            flag = plistlib.loads(plistlib.dumps(options))["testFlightInternalTestingOnly"]
+            require(flag is (audience == "internal-only"))
+            print(f"{audience}: app-store-connect upload, testFlightInternalTestingOnly={flag}")
         print("Separate manual app and widget settings verified. No signing or upload.")
     else:
         try:
             main()
         except Exception:
-            sys.exit("Internal delivery stopped. Check prerequisites; never retry as a normal upload.")
+            sys.exit("Delivery stopped. Check prerequisites and processing; never switch audiences to retry.")

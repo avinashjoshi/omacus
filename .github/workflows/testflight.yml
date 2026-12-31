@@ -1,8 +1,17 @@
-name: TestFlight Internal Only
+name: TestFlight upload
+run-name: TestFlight upload · ${{ inputs.audience }} · ${{ inputs.version }} (${{ inputs.build }})
 
 on:
   workflow_dispatch:
     inputs:
+      audience:
+        description: Upload eligibility (external-eligible also allows later App Store submission)
+        required: true
+        type: choice
+        default: internal-only
+        options:
+          - internal-only
+          - external-eligible
       reviewed_sha:
         description: Reviewed full main commit (40 lowercase hex digits)
         required: true
@@ -25,6 +34,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  IOS_AUDIENCE: ${{ inputs.audience }}
   REVIEWED_SHA: ${{ inputs.reviewed_sha }}
   IOS_VERSION: ${{ inputs.version }}
   IOS_BUILD: ${{ inputs.build }}
@@ -61,7 +71,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - name: Compile Rust without signing credentials
         run: bash apple/testflight-rust.sh iphoneos
-      - name: Verify approval, sign both targets and upload internal only
+      - name: Verify approval, sign both targets and upload (${{ inputs.audience }})
         env:
           GH_TOKEN: ${{ github.token }}
           TF_TEAM: ${{ secrets.TF_TEAM }}
