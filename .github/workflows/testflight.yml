@@ -1,0 +1,76 @@
+name: TestFlight Internal Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Reviewed full main commit (40 lowercase hex digits)
+        required: true
+        type: string
+      version:
+        description: Approved iOS version (major.minor.patch)
+        required: true
+        type: string
+      build:
+        description: Next unused iOS build (1-9999)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: omacus-internal-testflight
+  cancel-in-progress: false
+
+env:
+  REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+  IOS_VERSION: ${{ inputs.version }}
+  IOS_BUILD: ${{ inputs.build }}
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'avinashjoshi/omacus' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.run_attempt == 1 &&
+      github.sha == inputs.reviewed_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check main and owner protection before scheduling a deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I apple/testflight.py preflight
+
+  deliver:
+    needs: preflight
+    environment: ios-internal
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - *checkout
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Compile Rust without signing credentials
+        run: bash apple/prepare.sh iphoneos release
+      - name: Verify approval, sign both targets and upload internal only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TF_TEAM: ${{ secrets.TF_TEAM }}
+          TF_APP_ID: ${{ secrets.TF_APP_ID }}
+          TF_APP_PROFILE: ${{ secrets.TF_APP_PROFILE }}
+          TF_WIDGET_PROFILE: ${{ secrets.TF_WIDGET_PROFILE }}
+          TF_P12: ${{ secrets.TF_P12 }}
+          TF_PASSWORD: ${{ secrets.TF_PASSWORD }}
+          TF_KEY_ID: ${{ secrets.TF_KEY_ID }}
+          TF_ISSUER: ${{ secrets.TF_ISSUER }}
+          TF_KEY: ${{ secrets.TF_KEY }}
+        run: python3 -I apple/testflight.py deliver

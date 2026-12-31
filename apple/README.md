@@ -35,7 +35,10 @@ xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release
 python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
 ```
 
-For a signed archive use the approved Apple Developer team and the app’s
+For the owner’s private hosted build see [TestFlight Internal Only](TESTFLIGHT.md).
+It is a separate, manually approved workflow, not a release or a PR build.
+
+For a local signed archive use the approved Apple Developer team and the app’s
 registered ID. The widget ID is the app ID plus `.QuickWidget`. Both need
 matching provisioning on that team. Do **not** override
 `PRODUCT_BUNDLE_IDENTIFIER` or a single profile for both targets.
