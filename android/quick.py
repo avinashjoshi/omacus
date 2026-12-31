@@ -78,6 +78,9 @@ def route():
     keyboard(False)
     screen("quick-wide")
     shell("cmd", "uimode", "night", "yes")
+    wait("On this device", "Copy 5", "Back", text=text)
+    keyboard(False)
+    screen("quick-wide-dark")
     shell("wm", "size", "800x1600")
     wait("Pages", "Copy 5", "Back", text=text)
     keyboard(False)
@@ -95,7 +98,7 @@ def route():
     screen("quick-return")
 
 
-def find(label):
+def find(label, expand=None):
     end = time.monotonic() + 15
     nodes = []
     while time.monotonic() < end:
@@ -108,6 +111,12 @@ def find(label):
             if label in (node.get("content-desc"), node.get("text"),
                          node.get("resource-id").split("/")[-1]):
                 return node
+        if expand:
+            for node in nodes:
+                if node.get("text") == expand and node.get("class") == "android.widget.TextView":
+                    tap({expand: node}, expand)
+                    expand = None
+                    break
     ids = {node.get("resource-id") for node in nodes}
     raise AssertionError(f"Launcher: expected {label}, visible: {ids}")
 
@@ -120,7 +129,8 @@ def launcher():
     tap({"Widgets": find("Widgets")}, "Widgets")
     tap({"Search": find("widgets_search_bar_edit_text")}, "Search")
     type_text("Omacus")
-    preview = find(title)
+    preview = find("widget_name", expand="Omacus")
+    assert preview.get("text") == title
     screen("widget-picker")
     x, y, right, _ = map(int, re.findall(r"\d+", preview.get("bounds")))
     shell("input", "draganddrop", (x + right) // 2, y - 100, 400, 650, 1200)
