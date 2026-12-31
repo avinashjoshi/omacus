@@ -401,6 +401,7 @@ fn sample(ui: &mut egui::Ui, theme: &Theme, engine: &omacus_engine::Engine, inli
                 ui.label(job);
                 let answer = egui::RichText::new(result)
                     .font(font.clone())
+                    .line_height(Some(font.size + SPACE_2))
                     .color(theme.accent);
                 if inline {
                     ui.label(answer);
