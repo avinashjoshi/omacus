@@ -274,6 +274,11 @@ html.standalone body.app-page {
   box-shadow: var(--shadow-lg);
 }
 
+.bar .menu-list {
+  max-height: calc(100vh - var(--bar) - var(--safe-top) - var(--safe-bottom) - var(--vv-top, 0px) - var(--kb, 0px) - var(--space-4));
+  overflow: auto;
+}
+
 .menu-list button,
 .menu-list a {
   display: flex;
@@ -1139,6 +1144,47 @@ body.answers-inline .res {
   color: var(--app-fg);
   font: var(--font-size) / var(--line-h) var(--mono);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-page:has(.preview-banner:not([hidden]), .page-preview:not([hidden])) .bar :is(.sheets-toggle, .bar-actions, .sync-setup),
+.sheet:has(.preview-banner:not([hidden])) > :is([data-shared], [data-pending], .install-banner, .update-banner, .rates-note) {
+  display: none;
+}
+
+.app-page:has(.preview-banner:not([hidden])) .side {
+  pointer-events: none;
+}
+
+.shared-banner:is(.preview-banner, [data-shared], [data-pending]) {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-height: 55%;
+  overflow: auto;
+  padding: var(--space-3) max(var(--space-4), var(--island, 0px)) var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.shared-banner.preview-banner {
+  background: var(--app-side);
+  color: var(--app-dim);
+}
+
+.preview-banner span {
+  flex: 1 1 12rem;
+}
+
+.shared-banner.preview-banner .btn {
+  margin: 0;
+}
+
+.app-page [data-action="purge-trash"].btn {
+  color: var(--app-danger);
+}
+
+.preview-banner b {
+  display: block;
+  font-weight: 600;
 }
 
 .confirm {
@@ -1182,6 +1228,39 @@ body.answers-inline .res {
 .confirm div {
   display: flex;
   gap: 8px;
+}
+
+.confirm:is([data-confirm], [data-pick]) {
+  --question-top: max(18vh, calc(var(--bar) + var(--safe-top) + var(--space-3)));
+  top: calc(var(--question-top) + var(--vv-top, 0px));
+  max-height: calc(100vh - var(--question-top) - var(--vv-top, 0px) - var(--kb, 0px) - var(--safe-bottom) - var(--space-3));
+  overflow-wrap: anywhere;
+}
+
+.confirm:is([data-confirm], [data-pick]) > div {
+  flex-wrap: wrap;
+}
+
+[data-confirm-text] {
+  white-space: pre-line;
+}
+
+.confirm[data-pick] {
+  width: min(592px, calc(100vw - var(--space-6)));
+}
+
+[data-pick-title] {
+  font: 600 var(--type-title) / 1.4 var(--sans);
+}
+
+.confirm [data-pick-before], .confirm [data-pick-after] {
+  font: var(--type-body) / 1.5 var(--mono);
+  white-space: pre-wrap;
+  padding: var(--space-2);
+}
+
+.confirm [data-pick-lines] :empty {
+  display: none;
 }
 
 .confirm [data-pick-lines] {
@@ -1324,7 +1403,7 @@ body.answers-inline .res {
   position: absolute;
   inset: 0;
   border: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: color-mix(in srgb, var(--black) 53%, transparent);
   cursor: pointer;
 }
 
@@ -1333,52 +1412,108 @@ body.answers-inline .res {
   z-index: 1;
   left: 50%;
   /* Never under the bar on a short screen. */
-  top: max(14vh, calc(var(--bar) + var(--safe-top) + var(--space-3)));
+  --picker-top: max(14vh, calc(var(--bar) + var(--safe-top) + var(--space-3)));
+  top: calc(var(--picker-top) + var(--vv-top, 0px));
   transform: translateX(-50%);
-  width: min(420px, calc(100vw - 32px));
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--app-bg);
-  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.35);
-}
-
-.switcher-card input {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0 0 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--app-side);
-  color: var(--app-fg);
-  font: 15px var(--sans);
-}
-
-.switcher-hits {
-  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(544px, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--picker-top) - var(--vv-top, 0px) - var(--kb, 0px) - var(--safe-bottom) - var(--space-3));
   overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-md);
+  background: var(--app-bg);
+  box-shadow: var(--shadow-lg);
 }
 
-.switcher-hits button {
+.switcher-top, .switcher-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-2);
+  color: var(--app-dim);
+  font: var(--type-caption) / 1.4 var(--sans);
+}
+
+.switcher-card input, .switcher-card select {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--hit);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-sm);
+  background: var(--app-side);
+  color: var(--app-fg);
+  font: var(--type-body) var(--sans);
+}
+
+.switcher-card input {
+  flex: 1;
+}
+
+.switcher-hits {
+  min-height: var(--hit);
+  max-height: 400px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.switcher-hits button {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--app-fg);
-  font: 14px var(--mono);
+  font: var(--type-body) / 1.4 var(--sans);
   text-align: left;
   cursor: pointer;
 }
 
-.switcher-hits button[aria-selected="true"],
 .switcher-hits button:hover {
+  background: var(--app-hover);
+}
+
+.switcher-hits button[aria-selected="true"] {
   background: var(--app-sel);
+}
+
+.switcher-hits small, .page-context {
+  color: var(--app-dim);
+  font: var(--type-caption) / 1.4 var(--sans);
+}
+
+.switcher-hits small + small {
+  color: var(--app-fg);
+  font-family: var(--mono);
+}
+
+.switcher-hits mark {
+  background: none;
+  font-weight: 600;
+  color: var(--app-accent);
+}
+
+.switcher-foot {
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--app-line);
+}
+
+@media (max-width: 600px) {
+  .switcher-card {
+    --picker-top: calc(var(--bar) + var(--safe-top));
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+  .switcher-hits { flex: 1; max-height: none; }
+  .switcher-foot kbd, .page-preview-hint { display: none; }
 }
 
 .handle-field {
@@ -1971,10 +2106,10 @@ body.answers-inline .res {
 
 /* Ctrl+P: rendered notes. Answers sit in brackets after their line. */
 .page-preview {
-  position: absolute;
+  position: fixed;
   /* Under the bar, so Edit, Print and Export PDF can be reached. */
-  inset: calc(var(--bar) + var(--safe-top)) 0 0;
-  z-index: 5;
+  inset: calc(var(--bar) + var(--safe-top) + var(--vv-top, 0px)) 0 var(--kb, 0px);
+  z-index: 42;
   display: flex;
   flex-direction: column;
   background: var(--app-bg);
@@ -1985,14 +2120,14 @@ body.answers-inline .res {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 10px max(16px, var(--island, 0px)) 10px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-2);
+  padding: var(--space-2) max(var(--space-4), var(--island, 0px)) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--app-line);
 }
 
 .page-preview-hint {
-  color: var(--app-comment);
-  font: 12px var(--mono);
+  color: var(--app-dim);
+  font: var(--type-body) var(--sans);
 }
 
 .page-preview-spacer { flex: 1; }
@@ -2001,7 +2136,73 @@ body.answers-inline .res {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 28px 36px 64px;
+  padding: var(--space-6) max(var(--space-5), var(--safe-right)) calc(var(--space-6) + var(--safe-bottom)) max(var(--space-5), var(--safe-left));
+  display: grid;
+  grid-template-columns: minmax(0, 40rem) minmax(16rem, 19rem);
+  align-items: start;
+  justify-content: center;
+  gap: var(--space-6);
+  overflow-wrap: anywhere;
+}
+
+.page-context {
+  margin: 0 0 var(--space-4);
+}
+
+[data-formulas] {
+  margin: 0;
+  white-space: pre-wrap;
+  font: var(--type-title) / 1.6 var(--mono);
+}
+
+.output-options {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--app-side);
+  border: 1px solid var(--app-line);
+  border-radius: var(--radius-md);
+  font: var(--type-body) / 1.5 var(--sans);
+}
+
+.output-options h2 {
+  margin: 0;
+  font: 600 var(--type-title) / 1.4 var(--sans);
+}
+
+.output-options label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: var(--hit);
+  cursor: pointer;
+}
+
+.output-options input {
+  accent-color: var(--app-accent);
+}
+
+.output-options small, .output-options p {
+  display: block;
+  color: var(--app-dim);
+  font-size: var(--type-caption);
+  white-space: pre-line;
+  margin: 0;
+}
+
+.output-options [data-output-sources] {
+  border-top: 1px solid var(--app-line);
+  padding-top: var(--space-3);
+}
+
+.output-options p:empty { display: none; }
+
+@media (max-width: 800px) {
+  .page-preview-body {
+    grid-template-columns: minmax(0, 40rem);
+    align-content: start;
+    gap: var(--space-5);
+  }
 }
 
 .md {
@@ -2204,6 +2405,7 @@ body.answers-inline .md .pill {
 
   body.app-page .bar,
   body.app-page .side,
+  body.app-page .lock-gate,
   body.app-page:has(.page-preview:not([hidden])) .editor,
   body.app-page .shared-banner,
   body.app-page .rates-note,
@@ -2213,6 +2415,8 @@ body.answers-inline .md .pill {
   body.app-page .loading,
   body.app-page .toast,
   body.app-page .settings,
+  body.app-page .output-options,
+  body.app-page .page-context,
   body.app-page .page-preview-bar,
   body.app-page [data-preview-body] {
     display: none !important;
@@ -2232,6 +2436,7 @@ body.answers-inline .md .pill {
   body.app-page .page-preview[hidden] { display: none !important; }
 
   body.app-page .page-preview-body {
+    display: block;
     padding: 0;
     overflow: visible;
   }
@@ -4118,6 +4323,22 @@ body.answers-inline .md .pill {
    would cross the footer. */
 .deleted {
   min-height: calc(var(--hit) + 2 * var(--space-1) + 1px);
+}
+
+@media (max-height: 540px) {
+  .side-body:has(.deleted-head[aria-expanded="true"]) {
+    margin-top: calc(var(--bar) + var(--safe-top));
+    padding-top: 0;
+    overflow-y: auto;
+  }
+
+  .side-body:has(.deleted-head[aria-expanded="true"]) .sheet-list {
+    min-height: var(--hit);
+  }
+
+  .deleted:has(.deleted-head[aria-expanded="true"]) {
+    min-height: calc(3 * var(--hit) + var(--space-3));
+  }
 }
 
 /* With the keyboard up the sidebar is about half as tall. The pages may go
