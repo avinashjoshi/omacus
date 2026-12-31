@@ -36,46 +36,20 @@ jobs:
         run: |
           bash apple/testflight-rust.sh iphoneos
           archive="$RUNNER_TEMP/Internal.xcarchive"
+          runtime="$(xcrun --sdk iphoneos clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
+          test -f "$runtime"
           xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$archive" \
             -derivedDataPath "$RUNNER_TEMP/InternalBuild" \
             LIBRARY_SEARCH_PATHS="$PWD/target/testflight/aarch64-apple-ios/release" \
+            OTHER_LDFLAGS="\"$runtime\" \$(inherited)" \
             LD_GENERATE_MAP_FILE=YES \
             CODE_SIGNING_ALLOWED=NO OMACUS_BUNDLE_ID=org.example.Notebook \
             MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=42 archive
           test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
           python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
-      - name: Locate live callers in the device link map
-        run: |
-          rustup component add llvm-tools-preview
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin"
-          app="$RUNNER_TEMP/Internal.xcarchive/Products/Applications/Omacus.app/Omacus"
-          "$bin/llvm-objdump" --macho --disassemble "$app" > "$RUNNER_TEMP/linked.txt"
-          python3 - <<'PY'
-          from pathlib import Path
-          import os, re, bisect
-          root = Path(os.environ["RUNNER_TEMP"])
-          for path in (root / "InternalBuild").rglob("*LinkMap*.txt"):
-              print(path)
-              if "QuickWidget" in path.name:
-                  continue
-              data = path.read_text(errors="replace").split("# Dead Stripped Symbols")[0]
-              objects = dict(re.findall(r"^\[\s*(\d+)\]\s+(.*)$", data, re.M))
-              symbols = sorted((int(a, 16), obj, name) for a, obj, name in re.findall(
-                  r"^(0x\w+)\s+0x\w+\s+\[\s*(\d+)\]\s+(.*)$", data, re.M))
-              print(len(symbols), "live map entries")
-              for a, obj, name in symbols:
-                  if re.search(r"4mmap|_fstat|_lstat|symbolize.*gimli|2fs4read|buffer_capacity_required|Unwind_Backtrace", name):
-                      print(hex(a), obj, name[:200])
-              with (root / "linked.txt").open() as f:
-                  for line in f:
-                      if re.search(r"_fstat\b|_lstat\b", line):
-                          print(line[:240])
-                          at = re.match(r"\s*([0-9a-fA-F]+):",line)
-                          if at and symbols:
-                              index = bisect.bisect_right(symbols, (int(at[1],16),"~")) - 1
-                              print("caller", symbols[index], objects.get(symbols[index][1]))
-          PY
+          find "$RUNNER_TEMP/InternalBuild" -name 'Omacus-LinkMap*.txt' -exec \
+            awk '/Dead Stripped Symbols/ {exit} /isPlatformVersionAtLeast|isOSVersionAtLeast|os_version_check|lookup_version|2fs4read5inner|_fstat|4mmap|_Unwind_Backtrace/' {} \;
       - name: Exercise the same Rust panic settings on macOS
         run: bash apple/testflight-rust.sh test
       - name: Compile Rust for arm64 iOS
@@ -87,10 +61,13 @@ jobs:
           archive="$RUNNER_TEMP/Omacus.xcarchive"
           xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -derivedDataPath "$RUNNER_TEMP/StdBuild" LD_GENERATE_MAP_FILE=YES \
             CODE_SIGNING_ALLOWED=NO OMACUS_BUNDLE_ID=org.example.Notebook \
             MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=42 archive
           python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
           test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
+          find "$RUNNER_TEMP/StdBuild" -name 'Omacus-LinkMap*.txt' -exec \
+            awk '/Dead Stripped Symbols/ {exit} /isPlatformVersionAtLeast|isOSVersionAtLeast|os_version_check|lookup_version|2fs4read5inner|_fstat|4mmap|_Unwind_Backtrace/' {} \;
       - name: Enforce private archive API check
         run: python3 apple/check_archive.py --testflight "$RUNNER_TEMP/Internal.xcarchive" org.example.Notebook 1.2.3 42
 
