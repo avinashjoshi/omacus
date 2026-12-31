@@ -96,31 +96,41 @@ struct Book {
     replies: Receiver<Result<Vec<u8>>>,
 }
 
+fn spawn_worker(run: impl FnOnce() + Send + 'static) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("omacus-notebook".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            #[cfg(target_vendor = "apple")]
+            unsafe {
+                libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0);
+            }
+            run();
+        })
+}
+
 impl Book {
     fn start(saved: Option<Vec<u8>>) -> Result<Self> {
         let (requests, inbox) = channel();
         let (outbox, replies) = channel();
-        thread::Builder::new()
-            .name("omacus-notebook".into())
-            .stack_size(8 * 1024 * 1024)
-            .spawn(move || {
-                let mut notebook = match Notebook::open(saved) {
-                    Ok(notebook) => notebook,
-                    Err(status) => {
-                        let _ = outbox.send(Err(status));
-                        return;
-                    }
-                };
-                if outbox.send(Ok(Vec::new())).is_err() {
+        spawn_worker(move || {
+            let mut notebook = match Notebook::open(saved) {
+                Ok(notebook) => notebook,
+                Err(status) => {
+                    let _ = outbox.send(Err(status));
                     return;
                 }
-                for command in inbox {
-                    if outbox.send(notebook.run(command)).is_err() {
-                        break;
-                    }
+            };
+            if outbox.send(Ok(Vec::new())).is_err() {
+                return;
+            }
+            for command in inbox {
+                if outbox.send(notebook.run(command)).is_err() {
+                    break;
                 }
-            })
-            .map_err(|_| INTERNAL)?;
+            }
+        })
+        .map_err(|_| INTERNAL)?;
         replies.recv().map_err(|_| INTERNAL)??;
         Ok(Self { requests, replies })
     }
@@ -321,6 +331,23 @@ unsafe extern "C" fn omacus_free_reply(reply: Reply) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn worker_matches_user_initiated_bridge_and_keeps_large_stack() {
+        spawn_worker(|| {
+            let mut qos = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+            let worker = unsafe { libc::pthread_self() };
+            let status =
+                unsafe { libc::pthread_get_qos_class_np(worker, &mut qos, ptr::null_mut()) };
+            assert_eq!(status, 0);
+            assert!(matches!(qos, libc::qos_class_t::QOS_CLASS_USER_INITIATED));
+            assert!(unsafe { libc::pthread_get_stacksize_np(worker) } >= 8 * 1024 * 1024);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn editing_and_switching_pages_never_copies_an_old_dependency() {

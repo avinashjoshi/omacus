@@ -46,6 +46,34 @@ final class NotebookTests: XCTestCase {
     }
 
     @MainActor
+    func testRapidEditsCopyAndFlushOnlyTheLatestRevision() async throws {
+        let workspace = Workspace(library: Library(url: url))
+        await workspace.open()
+        _ = try XCTUnwrap(workspace.state.pages.first)
+        for factor in [12, 34, 56, 78] {
+            let stale = workspace.state.revision
+            UIPasteboard.general.string = "unchanged"
+            let text = "12 × 50\n\(factor) × 3"
+            for end in text.indices {
+                let prefix = String(text[...end])
+                workspace.edit(prefix, selection: NSRange(location: prefix.utf16.count, length: 0))
+                await Task.yield()
+            }
+            workspace.flush()
+            workspace.copy(1, revision: stale)
+            XCTAssertEqual(UIPasteboard.general.string, "unchanged")
+            await workspace.calculation?.value
+            workspace.copy(workspace.line, revision: workspace.state.revision)
+            XCTAssertEqual(UIPasteboard.general.string, String(factor * 3))
+            await workspace.write?.value
+            XCTAssertFalse(workspace.saveFailed)
+            let reopened = try await Library(url: url).open()
+            XCTAssertEqual(reopened.page.text, text)
+            XCTAssertEqual(reopened.selection, workspace.state.selection)
+        }
+    }
+
+    @MainActor
     func testFailedWriteRetainsEditForRetry() async throws {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()

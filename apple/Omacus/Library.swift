@@ -106,7 +106,7 @@ private final class Book {
 
 actor Library {
     #if canImport(Darwin)
-    private let queue = DispatchSerialQueue(label: "com.omacus.notebook", qos: .default)
+    private let queue = DispatchSerialQueue(label: "com.omacus.notebook", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
     #endif
 
