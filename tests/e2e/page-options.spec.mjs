@@ -256,6 +256,43 @@ test("a failed write keeps its input and does not leave a duplicate", async ({ p
   await expect(page.locator(".side-name", { hasText: "Books" })).toHaveCount(1);
 });
 
+test("New from the collapsed rail opens usable choices for the right vault and parent", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 670 });
+  await page.route("**/app/sync.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: `export function mountSync(api) {
+      api.setSyncPlaces({ vaultName: "Notebook", localIds: ["ledger"], move(ids, vault) {
+        globalThis.moved = { ids, vault };
+      } });
+    }`,
+  }));
+  await page.reload();
+  await expect(page.locator("[data-vault-label]")).toHaveText("All pages");
+  const rail = page.locator(".rail [data-action=new]");
+  const choices = page.locator("[data-side-create]");
+  const open = async () => {
+    if (!await rail.isVisible()) await page.keyboard.press("Control+b");
+    await rail.click();
+    await expect(choices.getByText("New page in Notebook")).toBeFocused();
+  };
+  await open();
+  await choices.getByText("New folder in Notebook").click();
+  await field(page).fill("Paperwork");
+  await sheet(page).locator("select").selectOption("west");
+  await save(page).click();
+  await page.locator(".empty-folder").getByText("New page", { exact: true }).click();
+  await field(page).fill("Receipt");
+  await save(page).click();
+  const receipt = await index(page);
+  expect(receipt.tree.find(node => node.id === "west").children[0]).toMatchObject({
+    name: "Paperwork", children: [pageNode(receipt.active)],
+  });
+  expect(await stored(page, "page:" + receipt.active)).toBe("# Receipt\n");
+  await open();
+  await choices.getByText("New page on this device").click();
+  expect(await page.evaluate(() => globalThis.moved)).toEqual({ ids: [(await index(page)).active], vault: false });
+});
+
 test("locked pages stay concealed and cannot lose protection on move or removal", async ({ page }) => {
   await option(page, "west", "Lock…");
   await page.locator("[data-lock-password]").fill("test-only-password");

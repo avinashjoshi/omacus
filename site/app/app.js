@@ -4604,6 +4604,7 @@ async function action(name) {
   } else if (name === "new") {
     flushSave();
     if (syncPlaces && sideScope === "all") {
+      if (el.workspace.classList.contains("collapsed")) setSide(true);
       renderCreateChoices();
       createMenu.hidden = false;
       createToggle.setAttribute("aria-expanded", "true");
