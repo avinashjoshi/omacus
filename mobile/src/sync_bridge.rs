@@ -1,5 +1,5 @@
 use super::sync::{Error, Pairing, Request, Session};
-use super::{Bytes, INVALID_INPUT, OK, Page, Reply, Result, Snapshot, guard};
+use super::{Bytes, INVALID_INPUT, OK, Page, Reply, Result, guard};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use std::ptr;
@@ -152,6 +152,12 @@ extern "C" fn omacus_sync_checkpoint(session: Option<&Session>) -> Reply {
 
 #[unsafe(no_mangle)]
 extern "C" fn omacus_sync_snapshot(session: Option<&Session>) -> Reply {
+    #[derive(serde::Serialize)]
+    struct SharedSnapshot {
+        pages: Vec<Page>,
+        pending: bool,
+    }
+
     guard(|| {
         let session = session.ok_or(INVALID_INPUT)?;
         let pages = session
@@ -161,7 +167,11 @@ extern "C" fn omacus_sync_snapshot(session: Option<&Session>) -> Reply {
                 text: session.page(id).unwrap().into(),
             })
             .collect();
-        serde_json::to_vec(&Snapshot { pages }).map_err(|_| INVALID_INPUT)
+        serde_json::to_vec(&SharedSnapshot {
+            pages,
+            pending: session.has_pending_changes(),
+        })
+        .map_err(|_| INVALID_INPUT)
     })
     .into()
 }

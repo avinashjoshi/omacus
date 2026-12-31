@@ -8,17 +8,41 @@ use std::time::Duration;
 #[test]
 #[ignore = "runs the built Apple simulator suite with a disposable desktop peer"]
 fn apple_foreground_peer() {
+    let (service, _, receipt) = peer(false);
+    let (ui, relay, edited) = peer(true);
+    let result = Command::new("bash")
+        .args(["apple/simulator.sh", "phone", "test"])
+        .env("TEST_RUNNER_OMACUS_PEER_PORT", service.to_string())
+        .env("TEST_RUNNER_OMACUS_UI_CONTROL", ui.to_string())
+        .env("TEST_RUNNER_OMACUS_UI_RELAY", relay.to_string())
+        .status()
+        .unwrap();
+    assert!(result.success());
+    for received in [receipt, edited] {
+        received
+            .recv_timeout(Duration::from_secs(5))
+            .expect("Simulator did not complete desktop exchange");
+    }
+}
+
+fn peer(ui: bool) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (done, received) = std::sync::mpsc::channel();
+    let (origin, access) = start_relay();
+    let relay = origin.rsplit(':').next().unwrap().parse::<u16>().unwrap();
     std::thread::spawn(move || {
         let dir = tempfile::tempdir().unwrap();
-        let (origin, access) = start_relay();
         let (mut desktop, _reader) = linked_pair(dir.path(), &origin, &access);
-        for action in [
-            "redirect", "large", "start", "match", "approve", "return", "check", "conflict",
-            "delete", "finish",
-        ] {
+        let actions: &[&str] = if ui {
+            &["start", "match", "approve", "return", "edited"]
+        } else {
+            &[
+                "redirect", "large", "start", "match", "approve", "return", "check", "conflict",
+                "delete", "finish",
+            ]
+        };
+        for &action in actions {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -46,8 +70,7 @@ fn apple_foreground_peer() {
                 }
                 "start" => {
                     desktop.start_invite().unwrap();
-                    json!({"port":origin.rsplit(':').next().unwrap().parse::<u16>().unwrap(),
-                           "code":desktop.invite_code()})
+                    json!({"port":relay,"code":desktop.invite_code()})
                 }
                 "match" => {
                     desktop.poll_requests().unwrap();
@@ -63,8 +86,16 @@ fn apple_foreground_peer() {
                     desktop.sync_now().unwrap();
                     assert!(desktop.page_text("ferry") == Some("Ferry\n5 × 6"));
                     assert!(desktop.page_text("private_note").is_none());
+                    assert!(desktop.page_text("local-quick-calculation").is_none());
                     desktop.note_edit("map", "Map\nroute 7");
                     desktop.sync_now().unwrap();
+                    json!({})
+                }
+                "edited" => {
+                    desktop.sync_now().unwrap();
+                    assert!(desktop.page_text("ferry") == Some("Ferry\n5 × 6\n18 × 24"));
+                    assert!(desktop.page_text("private_note").is_none());
+                    assert!(desktop.page_text("local-quick-calculation").is_none());
                     json!({})
                 }
                 "check" => {
@@ -102,13 +133,5 @@ fn apple_foreground_peer() {
         }
         done.send(()).unwrap();
     });
-    let result = Command::new("bash")
-        .args(["apple/simulator.sh", "phone", "test"])
-        .env("TEST_RUNNER_OMACUS_PEER_PORT", port.to_string())
-        .status()
-        .unwrap();
-    assert!(result.success());
-    received
-        .recv_timeout(Duration::from_secs(5))
-        .expect("Simulator did not complete desktop exchange");
+    (port, relay, received)
 }

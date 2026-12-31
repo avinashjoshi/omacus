@@ -19,33 +19,26 @@ runs the same tests as the PR workflow (`phone`, `pad` or `duo`). It selects
 an installed runtime, turns off the simulated hardware keyboard and exports
 test attachments. Tests write synthetic pages and use the simulator clipboard.
 
-## Integrating foreground Sync
+## Foreground Sync
 
-There is no pairing or shared editor UI yet. Use `ForegroundSync.shared`
-from the main model. It runs each call serially
-off the UI thread. Never put the checkpoint, invite or proof in view state,
-logs, clipboard history, `Notebook.plist`, a widget or a backup.
+Open **Pages → Sync**. On an already linked device choose **Add a phone or
+computer**. Enter its one-time code on this device and compare all six digits
+and four words before approving. Confirm the match here. Choose which local
+pages to copy, or join without copying. Each original stays local. New pages
+and Quick calculation also stay local.
 
-1. `open()` returns the separate shared notebook or nil if no save exists.
-   A read or protection error is **not** a new session. Keep local editing
-   available and offer retry after unlock. No network call is made on open.
-2. On an explicit join, call `request(code:name:)`, show `match.numbers` and
-   `match.words` for comparison and poll `approved(id)` while foregrounded
-   (under the 30-second heartbeat). Use `cancel(id)` when dismissed.
-3. Only on a confirmed match, pass `confirm(id, matching: ..., offline: ...,
-   selected: ...)` the offline bytes returned by `Library.save` for the
-   reviewed revision and just the selected IDs (default `[]`). Never
-   offer the reserved local Quick calculation page. This copies selected
-   text, not local history. Keep the original local pages. On first save
-   failure, retry `saveConfirmation(id)` before any exchange, or cancel.
-4. Keep shared and local selection, calculation state and undo histories
-   separate even when IDs match. Never feed shared pages to `Library.save`.
-   Coalesce typing; call `edit(revision, id:text:)` to persist the draft
-   before `exchange(revision)` on join, resume or retry. Use each returned
-   revision for the next call. Keep any newer editor input while waiting;
-   on `.stale`, reload and compare rather than replaying a superseded edit.
-   On `.offline` retry exchange. Stop for `.conflict` or `.review` without
-   replacing either side. No automatic polling, deletion or resolution.
+**Shared** pages calculate and save offline. Tap the status in a shared page
+or open **Pages → Sync** for **Sync now** or **Try again**. An exchange runs
+on join and on request, not on a timer or in the background. Reopening loads
+both notebooks from the device, without a network call. Pending means saved
+here but not yet exchanged. Exchanged isn’t a receipt from another device.
+Check locks, conflicts or deletes on the other device. If a stale save stops
+an edit, keep the app open and copy the unsaved text before leaving.
+
+`SharedPages` serializes coalesced edits and exchanges through `ForegroundSync`.
+The shared calculator uses an in-memory Rust book separate from the local
+library. Even when IDs match, shared text never enters `Notebook.plist`.
+Never log or export a checkpoint, join code, proof or comparison.
 
 The host uses AES-GCM and a non-synchronizing, unlocked-this-device-only
 Keychain key. Only ciphertext is written under the backup-excluded Sync
@@ -58,14 +51,18 @@ For the desktop exchange, after `prepare.sh` and the `phone select` and
 `phone build` steps of `simulator.sh` with one exported `RUNNER_TEMP`, run
 `cargo test --locked -p omacus apple_foreground_peer -- --ignored --nocapture`.
 The fixture runs `phone test` and requires the simulator to complete the
-loopback handshake, two-way exchange and conflict/deletion checks. Other
-destinations test protected storage without starting a desktop peer.
+loopback handshake, two-way exchange and conflict/deletion checks. A separate
+UI peer requires a receipt after terminating and relaunching the app offline,
+editing a shared page and reopening it online. Only the debug simulator fixture
+substitutes an example code and comparison on screen. It checks the real values
+in memory against the disposable desktop before continuing. Other destinations
+test protected storage and hosted views without starting a desktop peer.
 
 ## Local editor
 
 The library is one protected, atomically replaced property list in Application
 Support. The Rust book holds the pages; the envelope adds the active page ID
-and UTF-16 selections. No account, sync or exchange-rate download.
+and UTF-16 selections. No account or exchange-rate download.
 The app copies the normal formatted Omacus answer, not a Swift calculation.
 
 The embedded **Quick calculation** widget is a small, static WidgetKit shortcut.
@@ -73,6 +70,6 @@ Add it from the Home Screen widget gallery, or test its exact link on a running
 simulator with `xcrun simctl openurl booted omacus://quick`. No URL parameters
 are accepted. The extension has no notebook access or shared storage. Only the
 app opens the reserved local page (`local-quick-calculation`), reusing a blank
-last line or adding a newline. Keep that page out of future sync sets. Back
+last line or adding a newline. That page is never offered for sync. Back
 and a normal relaunch return to the previous page. The simulator tests render
 the widget content in a host and open the URL, not the Home Screen gallery.

@@ -121,6 +121,7 @@ actor Library {
 
     private let url: URL
     private var book: Book?
+    private var sharedCalculator: Book?
     private var committed: Data?
     private var opened = false
     private var revision: UInt64 = 0
@@ -170,16 +171,28 @@ actor Library {
     }
 
     func calculate(_ state: Notebook) throws -> Answers {
-        try withBook(state) { book in
-            let data = try borrowed(Data(state.page.id.utf8)) {
-                try take(omacus_answers(book.pointer, $0, state.revision))
-            }
-            let result = try JSONDecoder().decode(Answers.self, from: data)
-            guard result.id == state.page.id, result.revision == state.revision,
-                  result.lines.count == state.page.text.utf8.filter({ $0 == 10 }).count + 1
-            else { throw BookError.invalid }
-            return result
+        try withBook(state) { try answers(state, in: $0) }
+    }
+
+    func calculateShared(_ state: Notebook) throws -> Answers {
+        try Task.checkCancellation()
+        let scratch = try sharedCalculator ?? Book(nil)
+        sharedCalculator = nil
+        try scratch.apply([state.page])
+        let result = try answers(state, in: scratch)
+        sharedCalculator = scratch
+        return result
+    }
+
+    private func answers(_ state: Notebook, in book: Book) throws -> Answers {
+        let data = try borrowed(Data(state.page.id.utf8)) {
+            try take(omacus_answers(book.pointer, $0, state.revision))
         }
+        let result = try JSONDecoder().decode(Answers.self, from: data)
+        guard result.id == state.page.id, result.revision == state.revision,
+              result.lines.count == state.page.text.utf8.filter({ $0 == 10 }).count + 1
+        else { throw BookError.invalid }
+        return result
     }
 
     @discardableResult

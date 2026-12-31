@@ -380,6 +380,10 @@ impl Checkpoint {
 }
 
 impl Session {
+    pub fn has_pending_changes(&self) -> bool {
+        self.0.approval.is_some() || !self.0.pending.is_empty()
+    }
+
     pub fn checkpoint(&self) -> Result<Checkpoint> {
         let bytes = serde_json::to_vec(&self.0).map_err(|_| Error::Invalid)?;
         Ok(Checkpoint(Zeroizing::new(bytes)))

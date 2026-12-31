@@ -15,6 +15,7 @@ def palette(theme):
 light, dark = palette("light"), palette("dark")
 with output.open("w") as file:
     print("import UIKit\n\nextension Theme {", file=file)
-    for role in ["bg", "side", "fg", "dim", "line", "accent", "sel", "danger"]:
-        print(f"    static let {role} = color({int(light[role], 16)}, {int(dark[role], 16)})", file=file)
+    for role in ["bg", "side", "fg", "dim", "line", "accent", "on-accent", "sel", "danger"]:
+        name = "onAccent" if role == "on-accent" else role
+        print(f"    static let {name} = color({int(light[role], 16)}, {int(dark[role], 16)})", file=file)
     print("}", file=file)

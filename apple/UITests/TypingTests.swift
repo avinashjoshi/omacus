@@ -2,6 +2,93 @@ import XCTest
 
 final class TypingTests: XCTestCase {
     @MainActor
+    func testJoinCopyEditOfflineAndRestart() async throws {
+        continueAfterFailure = false
+        let env = ProcessInfo.processInfo.environment
+        guard let port = UInt16(env["OMACUS_UI_CONTROL"] ?? ""),
+              let relay = UInt16(env["OMACUS_UI_RELAY"] ?? "") else { throw XCTSkip("Needs the UI peer") }
+        func desktop(_ action: String) async throws {
+            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/\(action)"))
+            let (_, response) = try await URLSession.shared.data(from: url)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
+        let app = XCUIApplication()
+        let editor = app.textViews["editor"]
+        let status = app.buttons["shared-status"]
+        let book = UUID().uuidString
+        func launch(_ target: UInt16) {
+            app.launchEnvironment = ["OMACUS_TEST_BOOK": book, "OMACUS_TEST_CONTROL": String(port),
+                                     "OMACUS_TEST_RELAY": String(target)]
+            app.launch()
+            XCTAssertTrue(editor.waitForExistence(timeout: 20))
+            XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6")
+            app.buttons["Pages"].tap()
+        }
+        launch(relay)
+        app.buttons["pages-sync"].tap()
+        let code = app.secureTextFields["join-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        capture("join")
+        code.tap()
+        code.typeText("EXAMPLE")
+        app.buttons["Request to join"].tap()
+        XCTAssertTrue(app.staticTexts["Waiting for approval…"].waitForExistence(timeout: 15))
+        capture("compare-example")
+        try await desktop("approve")
+        let match = app.buttons["They match"]
+        XCTAssertTrue(match.waitForExistence(timeout: 15))
+        match.tap()
+        XCTAssertTrue(app.buttons["Join without copying"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["choose-local-quick-calculation"].exists)
+        let ferry = app.buttons["choose-ferry"]
+        let personal = app.buttons["choose-private_note"]
+        XCTAssertFalse(ferry.isSelected)
+        XCTAssertFalse(personal.isSelected)
+        ferry.tap()
+        XCTAssertTrue(ferry.isSelected)
+        XCTAssertFalse(personal.isSelected)
+        capture("choose")
+        app.buttons["Join and copy 1 page"].tap()
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Exchanged", timeout: 20))
+        try await desktop("return")
+        app.terminate()
+
+        launch(0)
+        app.buttons["shared-ferry"].tap()
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Saved here", timeout: 10))
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55)).tap()
+        editor.typeText("\n18")
+        app.buttons["Multiply"].tap()
+        editor.typeText("2")
+        let current = app.buttons["copy-current"]
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 36", timeout: 10))
+        editor.typeText("4")
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Copy 432", timeout: 10))
+        current.tap()
+        XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 5))
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Pending", timeout: 10))
+        capture("offline-edit")
+        status.tap()
+        app.buttons["Sync now"].tap()
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 20))
+        capture("offline-retry")
+        app.terminate()
+
+        launch(relay)
+        app.buttons["shared-ferry"].tap()
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Pending", timeout: 10))
+        XCTAssertEqual(editor.value as? String, "Ferry\n5 × 6\n18 × 24")
+        status.tap()
+        app.buttons["Sync now"].tap()
+        XCTAssertTrue(app.staticTexts["Exchanged"].waitForExistence(timeout: 20))
+        try await desktop("edited")
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["Pages"].tap()
+        app.buttons["shared-map"].tap()
+        XCTAssertEqual(editor.value as? String, "Map\nroute 7")
+    }
+
+    @MainActor
     func testQuickCalculationLink() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

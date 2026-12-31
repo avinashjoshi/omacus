@@ -437,6 +437,12 @@ Use the space the system leaves available. Keep the whole editor and its answers
 
 Set formulas and answers in 16pt JetBrains Mono with a shared right edge, up to 832pt from the start of the notebook. Allocate at least 44pt for each touch row. A wrapped answer gets extra space within its row. Tap the answer to copy it. While editing, keep the line number, Multiply, scrollable current answer and Done above the keyboard. Copy the displayed number and units without the equals sign. Never leave an old value available after typing.
 
+### Apple Sync
+
+Keep Sync at the foot of Pages. Group Shared and On this device separately. Use the page name and a quieter location in one 44pt bar. Tap the status for details and a foreground exchange. A saved draft, a pending change and a server exchange are different. Don’t claim delivery.
+
+Use a scrolling sheet with one primary action. Compare digits and words on both devices before offering local pages to copy. Show the start of each page, leave every box empty and say where the originals stay. Don’t offer Quick calculation. Keep the page, caret and fresh answer in place during unrelated updates.
+
 ### Quick calculation widget
 
 The small Apple widget is a single shortcut. Use the Omacus icon, accent compose symbol and “Quick calculation” in display type on the app background. Let the system set the margins and corners. Don’t show a page name, formula or answer, even in the gallery.
