@@ -140,6 +140,54 @@ test("the installed app offers notes without moving the notebook or taking the c
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting.state)).toBe("installed");
 });
 
+test.describe("compact toolbar", () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+
+  test("a pending device leaves More and Updates reachable on a variable", async ({ page, host }) => {
+    await installed(page, `${host.url}&syncCard=approve`);
+    await page.locator(".icon-btn[data-action=close-settings]").tap();
+    const editor = page.locator(".cm-content");
+    await editor.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText("# Market\npeople = 18\n24 * people");
+    await expect(page.locator(".res").last()).toHaveText("432");
+    await expect(page.locator(".sync-chip-word")).toHaveText("Device waiting");
+    await expect(page.locator(".sync-chip-word")).toBeVisible();
+    const more = page.locator("[data-menu-button]");
+    const update = page.locator("[data-open-update]");
+    const title = page.locator("[data-title]");
+    await expect(update).toBeHidden();
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const before = await more.boundingBox();
+    expect(before.width).toBeGreaterThanOrEqual(44);
+    expect(before.height).toBeGreaterThanOrEqual(44);
+    await expect(title).toHaveText("Market");
+    const name = await title.boundingBox();
+    expect(name.width).toBeGreaterThanOrEqual(44);
+
+    await offer(page, host);
+    await expect(editor).toBeFocused();
+    expect(await more.boundingBox()).toEqual(before);
+    expect(await title.boundingBox()).toEqual(name);
+    await expect(update).toBeInViewport({ ratio: 1 });
+    await update.tap();
+    await expect(page.locator("#panel-updates")).toContainText(next);
+    await page.locator("[data-update-later]").tap();
+    await more.tap();
+    await page.getByRole("menuitem", { name: "Rename variable" }).tap();
+    const field = page.locator(".rename-pop input");
+    await expect(field).toHaveValue("people");
+    await field.fill("guests");
+    await field.press("Enter");
+    await expect(editor).toBeFocused();
+    const text = await editor.evaluate(async node => {
+      const { EditorView } = await import(`./v/${document.documentElement.dataset.runningVersion}/editor.js`);
+      return EditorView.findFromDOM(node).state.doc.toString();
+    });
+    expect(text).toBe("# Market\nguests = 18\n24 * guests");
+  });
+});
+
 async function refuseWrites(page) {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
