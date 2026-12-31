@@ -57,9 +57,9 @@ python3 apple/check_archive.py "$archive" "$APP_ID" "$VERSION" "$BUILD"
 open "$archive"
 ```
 
-Keep the Xcode log private. In Organizer verify both IDs and the build number,
-then Validate App. For an approved internal beta use **Distribute App →
-TestFlight Internal Only**. No upload runs here. Confirm the App Store Connect
+Keep the Xcode log private. In Organizer verify both IDs and the build number.
+Do not distribute this ordinary Release archive: it still imports `fstat`.
+Use the private build below for TestFlight. Confirm the App Store Connect
 record, tester access and export compliance separately. Sync uses Rust
 cryptography in addition to Apple frameworks; no exemption is assumed.
 
@@ -67,6 +67,31 @@ The app icon is the 448px inner square of `assets/icon.svg` rendered at
 1024px on its solid background, without the desktop rim or rounded mask.
 WidgetKit uses the containing app’s identity; the widget view also includes
 `icon-256.png`.
+
+### Private TestFlight Rust build
+
+The [manual internal build](TESTFLIGHT.md) and its unsigned check use a
+separate Rust library in `target/testflight`. To reproduce without signing:
+
+```sh
+export RUNNER_TEMP="$(mktemp -d)"
+bash apple/testflight-rust.sh iphoneos
+python3 -I apple/testflight.py unsigned
+python3 apple/check_archive.py --testflight "$RUNNER_TEMP/Internal.xcarchive" org.example.Notebook 1.2.3 42
+```
+
+This installs `nightly-2026-12-28` and `rust-src` alongside stable and rebuilds
+the standard library using [unstable Cargo options](https://doc.rust-lang.org/cargo/reference/unstable.html#build-std).
+Allow extra download and compile time. `backtrace-trace-only` keeps unwinding,
+panic messages and locations, but prints frame addresses rather than looking
+up symbols in image files. Before changing the pin, run
+`bash apple/testflight-rust.sh test` for the host Release recovery and Sync
+tests and repeat the unsigned device archive check.
+
+Swift’s `#available` still runs. Link Xcode’s `libclang_rt.ios.a` first so
+it handles that check instead of Rust’s weak fallback, which can read
+`SystemVersion.plist`. Both private archive paths stop on privacy API matches
+in either executable. This check does not replace Apple validation.
 
 ## Foreground Sync
 

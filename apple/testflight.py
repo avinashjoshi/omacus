@@ -86,8 +86,24 @@ def check_xcode():
     print(option[0].strip())
 
 
+def link_settings():
+    resources = run("xcrun", "--sdk", "iphoneos", "clang", "-print-resource-dir").decode().strip()
+    runtime = Path(resources) / "lib/darwin/libclang_rt.ios.a"
+    require(runtime.is_file())
+    return [
+        f"LIBRARY_SEARCH_PATHS={Path.cwd()}/target/testflight/aarch64-apple-ios/release",
+        f'OTHER_LDFLAGS="{runtime}" $(inherited)',
+    ]
+
+
+def archive_command(directory, archive, args):
+    return [*PROJECT, "-scheme", "Omacus", "-destination", "generic/platform=iOS",
+            "-derivedDataPath", directory / "DerivedData", "-archivePath", archive, *args, "archive"]
+
+
 def settings(team, app, version, build, profiles):
     args = [
+        *link_settings(),
         "CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=Apple Distribution",
         f"DEVELOPMENT_TEAM={team}", f"OMACUS_BUNDLE_ID={app}",
         f"MARKETING_VERSION={version}", f"CURRENT_PROJECT_VERSION={build}",
@@ -155,7 +171,7 @@ def import_identity(stack, directory, p12, password):
 
 
 def verify_archive(directory, archive, team, app, version, build, embedded, fingerprint):
-    run(sys.executable, "-I", "apple/check_archive.py", archive, app, version, build)
+    run(sys.executable, "-I", "apple/check_archive.py", "--testflight", archive, app, version, build)
     host = archive / "Products/Applications/Omacus.app"
     require(list(archive.glob("Products/**/*.app")) == [host])
     for bundle, path in ((app + ".QuickWidget", host / "PlugIns/QuickWidget.appex"), (app, host)):
@@ -201,8 +217,7 @@ def deliver(token, config):
         args = settings(team, app, version, build, profiles)
         archive = directory / "Omacus.xcarchive"
         print("Archiving and verifying app and widget.", flush=True)
-        run(*PROJECT, "-scheme", "Omacus", "-destination", "generic/platform=iOS",
-            "-derivedDataPath", directory / "DerivedData", "-archivePath", archive, *args, "archive")
+        run(*archive_command(directory, archive, args))
         verify_archive(directory, archive, team, app, version, build, embedded, fingerprint)
         check_main(token, approved=True)
         options = directory / "ExportOptions.plist"
@@ -228,7 +243,13 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["dry-run"]:
+    if sys.argv[1:] == ["unsigned"]:
+        root = Path(os.environ["RUNNER_TEMP"])
+        subprocess.run(archive_command(root, root / "Internal.xcarchive", [
+            *link_settings(), "CODE_SIGNING_ALLOWED=NO", "OMACUS_BUNDLE_ID=org.example.Notebook",
+            "MARKETING_VERSION=1.2.3", "CURRENT_PROJECT_VERSION=42",
+        ]), check=True)
+    elif sys.argv[1:] == ["dry-run"]:
         check_xcode()
         settings("ABC1234567", "org.example.Notebook", "1.2.3", "42", {
             "org.example.Notebook": "00000000-0000-0000-0000-000000000001",

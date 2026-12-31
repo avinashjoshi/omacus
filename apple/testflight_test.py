@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import check_archive
 import testflight as tf
 
 
@@ -105,6 +106,14 @@ class TestFlight(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 tf.check_profile({**profile, **change}, TEAM, APP, FINGERPRINT)
 
+    def test_private_archive_rejects_file_metadata_imports(self):
+        for image in ("Omacus", "QuickWidget"):
+            for symbol in ("_fstat", "_fstat$INODE64"):
+                with self.subTest(image=image, symbol=symbol), patch("builtins.print"), \
+                     patch.object(subprocess, "check_output", return_value=symbol), \
+                     self.assertRaisesRegex(ValueError, image):
+                    check_archive.report_privacy_matches(Path(image), b"", testflight=True)
+
     def test_signed_archive_requires_both_profiles_signatures_and_entitlements(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -127,7 +136,8 @@ class TestFlight(unittest.TestCase):
                 tf.verify_archive(*args)
                 run.assert_any_call("codesign", "--verify", "--strict", app)
                 run.assert_any_call("codesign", "--verify", "--strict", widget)
-                run.assert_any_call(tf.sys.executable, "-I", "apple/check_archive.py", archive, APP, "1.2.3", "42")
+                run.assert_any_call(tf.sys.executable, "-I", "apple/check_archive.py", "--testflight",
+                                    archive, APP, "1.2.3", "42")
                 with self.assertRaises(ValueError):
                     tf.verify_archive(*args[:-1], "F" * 40)
                 (widget / "embedded.mobileprovision").write_bytes(b"first")

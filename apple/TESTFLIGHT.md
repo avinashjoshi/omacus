@@ -50,7 +50,8 @@ Check the pending deployment's workflow, commit, version and build. Approve
 only that deployment, with the exact `internal-only SHA VERSION BUILD` comment
 printed by preflight. Reject anything unexpected. A rerun is not a new approval.
 
-The disposable Mac compiles Rust before receiving Apple secrets. It checks the
+The disposable Mac compiles the [private Rust library](README.md#private-testflight-rust-build)
+before receiving Apple secrets. It checks the
 owner review, uses a temporary keychain and exact manual profiles, and verifies
 the signed archive before a single `xcodebuild -exportArchive` upload. Only
 that manual export gets `-allowProvisioningUpdates` for portal access (manual
@@ -70,5 +71,5 @@ or App Review.
 Run `python3 apple/testflight_test.py` anywhere. On the CI Xcode version,
 `python3 -I apple/testflight.py dry-run` inspects the installed export help
 and both targets’ resolved settings with synthetic IDs. Neither command signs
-or uploads. The [unsigned archive check](README.md#device-archive) verifies
+or uploads. The [unsigned private archive check](README.md#private-testflight-rust-build) verifies
 the real iPhoneOS products separately; it does not prove Apple acceptance.

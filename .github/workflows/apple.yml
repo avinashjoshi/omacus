@@ -33,6 +33,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Check the unsigned private TestFlight archive
+        run: |
+          bash apple/testflight-rust.sh iphoneos
+          python3 -I apple/testflight.py unsigned
+          archive="$RUNNER_TEMP/Internal.xcarchive"
+          python3 apple/check_archive.py --testflight "$archive" org.example.Notebook 1.2.3 42
+          test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
+      - name: Exercise the same Rust panic settings on macOS
+        run: bash apple/testflight-rust.sh test
       - name: Compile Rust for arm64 iOS
         run: bash apple/prepare.sh iphoneos release
       - name: Archive and check the unsigned app and widget
