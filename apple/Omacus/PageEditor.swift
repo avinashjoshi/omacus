@@ -1,0 +1,215 @@
+import SwiftUI
+
+struct EditorView: UIViewRepresentable {
+    let workspace: Workspace
+    let page: Page
+    let answers: Answers?
+    let editing: Bool
+    let copied: Int?
+
+    func makeUIView(context: Context) -> EditorPane {
+        EditorPane(workspace)
+    }
+
+    func updateUIView(_ pane: EditorPane, context: Context) {
+        pane.display(page, answers: answers, copied: copied)
+        if editing != pane.editor.isFirstResponder {
+            if editing { pane.editor.becomeFirstResponder() }
+            else { pane.editor.resignFirstResponder() }
+        }
+    }
+}
+
+final class PageEditor: UITextView {
+    var resized = false
+
+    override var bounds: CGRect {
+        didSet {
+            if bounds.size != oldValue.size { resized = true }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if resized {
+            resized = false
+            if isFirstResponder { scrollRangeToVisible(selectedRange) }
+        }
+    }
+}
+
+final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
+    let editor = PageEditor(usingTextLayoutManager: false)
+    private let workspace: Workspace
+    private var pageID: String?
+    private var revision: UInt64?
+    private var copied: Int?
+    private var buttons: [Int: UIButton] = [:]
+    private var heights: [Int: CGFloat] = [:]
+    private var ends: [Int] = []
+    private var answerWidth: CGFloat = 0
+    private let hint = UILabel()
+
+    init(_ workspace: Workspace) {
+        self.workspace = workspace
+        super.init(frame: .zero)
+        clipsToBounds = true
+        editor.backgroundColor = Theme.bg
+        editor.tintColor = Theme.accent
+        editor.textColor = Theme.fg
+        editor.font = Theme.mono
+        editor.textContainer.lineFragmentPadding = 0
+        editor.keyboardDismissMode = .interactive
+        editor.autocorrectionType = .no
+        editor.autocapitalizationType = .none
+        editor.spellCheckingType = .no
+        editor.smartDashesType = .no
+        editor.smartQuotesType = .no
+        editor.smartInsertDeleteType = .no
+        editor.accessibilityLabel = "Page text"
+        editor.accessibilityIdentifier = "editor"
+        editor.layoutManager.delegate = self
+        workspace.editor = editor
+        addSubview(editor)
+        hint.font = Theme.mono
+        hint.textColor = Theme.dim
+        hint.text = "Try 12 × 50"
+        hint.isUserInteractionEnabled = false
+        addSubview(hint)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func display(_ page: Page, answers: Answers?, copied: Int?) {
+        let switching = pageID != page.id
+        if switching {
+            editor.delegate = nil
+            pageID = page.id
+            editor.undoManager?.removeAllActions()
+            editor.text = page.text
+            let range = workspace.state.selection
+            editor.selectedRange = Range(range, in: page.text) == nil
+                ? NSRange(location: 0, length: 0) : range
+            editor.contentOffset = .zero
+            editor.delegate = self
+        }
+        hint.isHidden = !page.text.isEmpty || editor.isFirstResponder
+        guard switching || revision != answers?.revision || self.copied != copied else { return }
+        self.copied = copied
+        rebuild(answers)
+        if switching { editor.scrollRangeToVisible(editor.selectedRange) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = floor((bounds.width - 2 * Theme.inset) * 0.39)
+        if width > 0, width != answerWidth {
+            answerWidth = width
+            editor.textContainerInset = UIEdgeInsets(top: Theme.gap, left: Theme.inset,
+                bottom: Theme.touch, right: width + Theme.inset + Theme.gap)
+            rebuild(workspace.answers)
+        }
+        editor.frame = bounds
+        hint.frame = CGRect(x: Theme.inset, y: Theme.gap, width: bounds.width - 2 * Theme.inset,
+                            height: Theme.touch)
+        align()
+    }
+
+    private func rebuild(_ answers: Answers?) {
+        buttons.values.forEach { $0.removeFromSuperview() }
+        buttons.removeAll()
+        revision = answers?.revision
+        guard let answers, answers.id == pageID, answerWidth > 0 else { return }
+        let text = editor.text as NSString
+        ends = []
+        var start = 0
+        for (line, value) in answers.lines.enumerated() {
+            let next = text.range(of: "\n", options: [],
+                                  range: NSRange(location: start, length: text.length - start))
+            let end = next.location == NSNotFound ? text.length : next.location
+            ends.append(end)
+            start = min(end + 1, text.length)
+            guard let value else { continue }
+            let button = UIButton(type: .custom)
+            button.titleLabel?.font = Theme.mono
+            button.titleLabel?.lineBreakMode = .byCharWrapping
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .right
+            button.contentHorizontalAlignment = .right
+            button.setTitle("= \(value)", for: .normal)
+            button.setTitleColor(copied == line ? Theme.dim : Theme.accent, for: .normal)
+            button.accessibilityIdentifier = "answer-\(line)"
+            button.accessibilityLabel = "Copy \(value)"
+            let version = answers.revision
+            button.addAction(UIAction { [weak self] _ in
+                self?.workspace.copy(line, revision: version)
+            }, for: .touchUpInside)
+            buttons[line] = button
+            addSubview(button)
+        }
+        var measured: [Int: CGFloat] = [:]
+        for (line, button) in buttons {
+            let size = button.titleLabel?.sizeThatFits(
+                CGSize(width: answerWidth, height: .greatestFiniteMagnitude)) ?? .zero
+            let height = max(Theme.touch, ceil(size.height) + Theme.gap)
+            button.bounds.size = CGSize(width: answerWidth, height: height)
+            measured[min(ends[line], text.length - 1)] = height
+        }
+        if measured != heights {
+            heights = measured
+            editor.layoutManager.invalidateLayout(
+                forCharacterRange: NSRange(location: 0, length: text.length), actualCharacterRange: nil)
+        }
+        setNeedsLayout()
+    }
+
+    func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<CGRect>,
+                       lineFragmentUsedRect used: UnsafeMutablePointer<CGRect>,
+                       baselineOffset baseline: UnsafeMutablePointer<CGFloat>,
+                       in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
+        guard range.length > 0 else { return false }
+        let last = manager.characterIndexForGlyph(at: NSMaxRange(range) - 1)
+        let height = heights[last] ?? Theme.touch
+        let extra = max(0, height - rect.pointee.height)
+        baseline.pointee += extra / 2
+        rect.pointee.size.height += extra
+        used.pointee.size.height += extra
+        return true
+    }
+
+    private func align() {
+        guard revision == workspace.state.revision, !buttons.isEmpty else { return }
+        let layout = editor.layoutManager
+        for (line, button) in buttons {
+            let last = min(ends[line], editor.textStorage.length - 1)
+            guard last >= 0 else { continue }
+            let glyph = layout.glyphIndexForCharacter(at: last)
+            let row = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            button.center = CGPoint(x: bounds.width - Theme.inset - answerWidth / 2,
+                                    y: row.midY + editor.textContainerInset.top - editor.contentOffset.y)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { setNeedsLayout() }
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard pageID == workspace.state.page.id else { return }
+        workspace.edit(textView.text, selection: textView.selectedRange)
+        rebuild(nil)
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard pageID == workspace.state.page.id else { return }
+        workspace.move(textView.selectedRange)
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        hint.isHidden = true
+        workspace.editing = true
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        workspace.editing = false
+        hint.isHidden = !textView.text.isEmpty
+    }
+}

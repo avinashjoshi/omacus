@@ -1,0 +1,42 @@
+name: Apple notebook
+on:
+  pull_request:
+    paths:
+      - 'apple/**'
+      - 'mobile/**'
+      - 'doc/**'
+      - 'engine/**'
+      - 'Cargo.*'
+      - 'site/css/tokens.css'
+      - 'assets/fonts/**'
+      - '.github/workflows/apple.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [phone, pad, duo]
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: bash apple/simulator.sh "${{ matrix.model }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: notebook-${{ matrix.model }}
+          path: ${{ runner.temp }}/screens/
+          retention-days: 3
