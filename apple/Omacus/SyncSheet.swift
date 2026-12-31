@@ -88,6 +88,7 @@ struct SyncSheet: View {
         VStack(alignment: .leading, spacing: Theme.gap) {
             Text("Join code")
             SecureField("12 characters", text: $code)
+                .textContentType(.oneTimeCode)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
                 .privacySensitive()
@@ -125,6 +126,8 @@ struct SyncSheet: View {
             Text(pair.match.words).font(Font(Theme.mono)).multilineTextAlignment(.center)
         }
         .privacySensitive()
+        .opacity(phase == .active ? 1 : 0)
+        .accessibilityHidden(phase != .active)
         .frame(maxWidth: .infinity)
         .padding(.vertical, Theme.inset)
         .background(Color(Theme.side), in: RoundedRectangle(cornerRadius: Theme.gap))
@@ -164,7 +167,7 @@ struct SyncSheet: View {
                     HStack(spacing: Theme.gap) {
                         Image(systemName: checked ? "checkmark.square" : "square")
                             .foregroundStyle(Color(Theme.accent))
-                        Text(page.text.isEmpty ? page.title : page.text).lineLimit(2)
+                        Text(page.text.isEmpty ? page.title : String(page.text.prefix(160))).lineLimit(2)
                             .multilineTextAlignment(.leading)
                         Spacer()
                     }

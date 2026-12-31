@@ -1,5 +1,10 @@
 import SwiftUI
 
+private extension Page {
+    var sharedRow: String { "shared-" + id }
+    var localRow: String { "local-" + id }
+}
+
 @main
 struct OmacusApp: App {
     #if DEBUG && targetEnvironment(simulator)
@@ -117,7 +122,7 @@ struct NotebookView: View {
         Text(title).font(Theme.caption).foregroundStyle(Color(Theme.dim))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Theme.gap)
-        ForEach(book.pages) { page in
+        ForEach(book.pages, id: shared ? \.sharedRow : \.localRow) { page in
             let selected = workspace.sharing == shared && book.page.id == page.id
             Button {
                 let current = shared ? workspace.shared.book : workspace.local
@@ -140,7 +145,7 @@ struct NotebookView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier((shared ? "shared-" : "local-") + page.id)
+            .accessibilityIdentifier(shared ? page.sharedRow : page.localRow)
         }
     }
 

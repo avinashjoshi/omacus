@@ -190,8 +190,33 @@ final class SyncTests: XCTestCase {
         await sync.worker?.value
         XCTAssertEqual(sync.failure, .stale)
         XCTAssertEqual(sync.book.page.text, "Still typing")
-        let stored = await client.open()
+        let stored = try await client.open()
         XCTAssertEqual(stored?.pages.first?.text, "Changed elsewhere")
+    }
+
+    @MainActor
+    func testUnavailableCopyAndReviewDoNotStartOver() async throws {
+        let peer = DelayedPeer()
+        let sync = SharedPages(client: peer)
+        await peer.lock()
+        await sync.open()
+        XCTAssertFalse(sync.ready)
+        XCTAssertEqual(sync.failure, .protection)
+        await sync.open()
+        XCTAssertTrue(sync.ready)
+        let revision = sync.saved?.revision
+        for reason in [SyncFailure.conflict, .review] {
+            sync.syncNow()
+            try await peer.waitForExchange()
+            await peer.stop(reason)
+            await sync.worker?.value
+            XCTAssertEqual(sync.failure, reason)
+            XCTAssertTrue(sync.blocked)
+            XCTAssertEqual(sync.saved?.revision, revision)
+        }
+        sync.leaveForeground()
+        sync.syncNow()
+        XCTAssertNil(sync.worker)
     }
 
     @MainActor
@@ -265,31 +290,50 @@ final class SyncTests: XCTestCase {
                 add(shot)
             }
         }
+        workspace.shared.syncNow()
+        try await peer.waitForExchange()
+        await peer.complete(remote: "Ferry\n15 × 5")
+        await workspace.shared.worker?.value
+        await workspace.calculation?.value
+        try await resize(320)
+        XCTAssertEqual(editor.text, "Ferry\n15 × 5")
+        XCTAssertEqual(workspace.answers?.value(1, in: workspace.state), "75")
+        let updatedCaret = NSRange(location: editor.text.utf16.count, length: 0)
+        XCTAssertEqual(editor.selectedRange, updatedCaret)
         workspace.select(0)
         try await resize(320)
         XCTAssertEqual(editor.text, original.page.text)
         XCTAssertEqual(editor.selectedRange, original.selection)
         workspace.select(0, shared: true)
         try await resize(320)
-        XCTAssertEqual(editor.selectedRange, caret)
+        XCTAssertEqual(editor.selectedRange, updatedCaret)
         workspace.startQuickCalculation()
         XCTAssertFalse(workspace.sharing)
         XCTAssertEqual(workspace.state.page.id, Page.quickID)
         workspace.returnToPage()
         XCTAssertTrue(workspace.sharing)
-        XCTAssertEqual(workspace.state.selection, caret)
+        XCTAssertEqual(workspace.state.selection, updatedCaret)
+        XCTAssertEqual(workspace.local.page.id, original.page.id)
         workspace.flush()
         await workspace.write?.value
+        let afterQuick = try await Library(url: url).open()
+        XCTAssertEqual(afterQuick.page.id, original.page.id)
+        XCTAssertEqual(afterQuick.page.text, original.page.text)
     }
 }
 
 private actor DelayedPeer: SyncClient {
     private var snapshot = SharedNotebook(revision: UUID(), pages: [
         Page(id: "ferry", text: "Ferry\n12 × 50"), Page(id: "map", text: "Route")], pending: false)
-    private var gate: CheckedContinuation<Void, Never>?
+    private var gate: CheckedContinuation<Void, Error>?
     private var fail = false
+    private var locked = false
 
-    func open() -> SharedNotebook? { snapshot }
+    func lock() { locked = true }
+    func open() throws -> SharedNotebook? {
+        if locked { locked = false; throw SyncFailure.protection }
+        return snapshot
+    }
     func failSave() { fail = true }
     func edit(_ revision: UUID, id: String, text: String) throws -> SharedNotebook {
         if fail { fail = false; throw SyncFailure.protection }
@@ -300,9 +344,14 @@ private actor DelayedPeer: SyncClient {
         return snapshot
     }
 
-    func exchange(_ revision: UUID) async -> SharedNotebook {
-        await withCheckedContinuation { gate = $0 }
+    func exchange(_ revision: UUID) async throws -> SharedNotebook {
+        try await withCheckedThrowingContinuation { gate = $0 }
         return snapshot
+    }
+
+    func stop(_ reason: SyncFailure) {
+        gate?.resume(throwing: reason)
+        gate = nil
     }
 
     func waitForExchange() async throws {

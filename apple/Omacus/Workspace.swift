@@ -77,6 +77,10 @@ final class Workspace {
         guard index != state.index || sharing != isShared else { return }
         guard (isShared ? shared.book : local).pages.indices.contains(index) else { return }
         returnToShared = false
+        if isShared, let id = local.returnID,
+           let previous = local.pages.firstIndex(where: { $0.id == id }) {
+            local.index = previous
+        }
         local.returnID = nil
         sharing = isShared
         state.index = index

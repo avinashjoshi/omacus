@@ -6,6 +6,7 @@ final class SharedPages {
     let client: any SyncClient
     var book = Notebook(pages: [], index: 0)
     private(set) var ready = false
+    private var opening = false
     private(set) var saved: SharedNotebook?
     private(set) var failure: SyncFailure?
     private(set) var exchanging = false
@@ -22,13 +23,15 @@ final class SharedPages {
     }
 
     var unsaved: Bool { !dirty.isEmpty }
-    var blocked: Bool { failure == .stale || failure == .review || failure == .conflict }
+    var blocked: Bool {
+        failure == .stale || failure == .review || failure == .conflict || failure == .protection
+    }
     var status: String {
         if failure == .stale { return unsaved ? "Not saved" : "Copy changed" }
         if unsaved { return failure == nil || failure == .offline ? "Saving…" : "Not saved" }
-        if failure == .offline || failure == .http { return "Offline" }
-        if failure != nil { return "Sync paused" }
         if exchanging { return "Syncing…" }
+        if failure == .offline { return "Offline" }
+        if failure != nil { return "Sync paused" }
         if saved?.pending == true { return "Pending" }
         return exchanged ? "Exchanged" : "Saved here"
     }
@@ -41,8 +44,10 @@ final class SharedPages {
                 : "The saved copy changed. Check it again before editing."
         case .review, .conflict:
             return "Sync stopped. A page may be locked, deleted or edited on both devices. Check the other device. No drafts were replaced."
-        case .offline, .http:
+        case .offline:
             return "Couldn’t reach Sync. Try again when connected."
+        case .http:
+            return "Sync couldn’t complete the exchange. Check the other device and try again."
         case .some:
             return unsaved ? "Couldn’t save your edits. Unlock this device and retry before closing Omacus."
                 : "Couldn’t open or update the protected copy. Unlock this device and retry."
@@ -55,7 +60,9 @@ final class SharedPages {
     }
 
     func open() async {
-        guard !ready, saved == nil else { return }
+        guard !ready, saved == nil, !opening else { return }
+        opening = true
+        defer { opening = false }
         do {
             if let result = try await client.open() { install(result) }
             failure = nil
@@ -100,7 +107,7 @@ final class SharedPages {
     }
 
     func flush() {
-        guard unsaved, !blocked else { return }
+        guard unsaved, !blocked || failure == .protection else { return }
         schedule(delayed: false)
     }
 
@@ -132,11 +139,11 @@ final class SharedPages {
                       canApply(latest, over: saved) else { throw SyncFailure.stale }
                 install(latest)
             }
-            failure = nil
             while let snapshot = saved {
                 if let id = dirty.first {
                     guard let page = book.pages.first(where: { $0.id == id }) else { throw SyncFailure.stale }
                     saved = try await client.edit(snapshot.revision, id: id, text: page.text)
+                    failure = nil
                     exchanged = false
                     if book.pages.first(where: { $0.id == id })?.text.utf8.elementsEqual(page.text.utf8) == true {
                         dirty.remove(id)
@@ -154,6 +161,7 @@ final class SharedPages {
                         let result = try await request.value
                         guard canApply(result, over: snapshot) else { throw SyncFailure.stale }
                         install(result)
+                        failure = nil
                         exchanged = true
                     } catch {
                         if !request.isCancelled || error as? SyncFailure == .stale { throw error }

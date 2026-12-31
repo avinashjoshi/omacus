@@ -17,7 +17,7 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
-        pane.editor.isEditable = !blocked
+        if pane.editor.isEditable == blocked { pane.editor.isEditable = !blocked }
         if !blocked, editing, workspace.editing, !pane.editor.isFirstResponder {
             pane.editor.becomeFirstResponder()
         }
