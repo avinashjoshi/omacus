@@ -336,6 +336,29 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    #[test]
+    fn bridge_contains_a_panic_and_can_still_calculate() {
+        extern "C" fn probe() -> i32 {
+            guard(|| panic!("mobile bridge unwind probe")).unwrap_or_else(|status| status)
+        }
+
+        let book = Book::start(None).unwrap();
+        book.call(Command::Add("a".into())).unwrap();
+        assert_eq!(probe(), INTERNAL);
+        book.call(Command::Edit("a".into(), "6 * 7".into()))
+            .unwrap();
+        let id = Bytes {
+            data: b"a".as_ptr(),
+            len: 1,
+        };
+        let reply = unsafe { omacus_answers(Some(&book), id, 1) };
+        assert_eq!(reply.status, OK);
+        let answer: Value =
+            serde_json::from_slice(unsafe { reply.bytes.slice().unwrap() }).unwrap();
+        unsafe { omacus_free_reply(reply) };
+        assert_eq!(answer["lines"], json!(["42"]));
+    }
+
     #[cfg(target_vendor = "apple")]
     #[test]
     fn worker_matches_user_initiated_bridge_and_keeps_large_stack() {

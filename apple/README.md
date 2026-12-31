@@ -65,6 +65,24 @@ The app icon is the 448px inner square of `assets/icon.svg` rendered at
 WidgetKit uses the containing app’s identity; the widget view also includes
 `icon-256.png`.
 
+### Private TestFlight Rust build
+
+The ordinary Release library above can read image metadata to symbolize
+optional Rust panic traces. For the private archive only, replace the prepare
+step with `bash apple/testflight-rust.sh iphoneos`, add
+`LIBRARY_SEARCH_PATHS="$PWD/target/testflight/aarch64-apple-ios/release"` to
+`xcodebuild` and pass `--testflight` to `apple/check_archive.py`. Use fresh
+Derived Data. That check stops on privacy API matches in either executable;
+it does not replace Apple validation.
+
+This installs `nightly-2026-12-28` and `rust-src` alongside stable and rebuilds
+the standard library using [unstable Cargo options](https://doc.rust-lang.org/cargo/reference/unstable.html#build-std).
+Allow extra download and compile time. `backtrace-trace-only` keeps unwinding,
+panic messages and locations, but prints frame addresses rather than looking
+up symbols in image files. Before changing the pin, run
+`bash apple/testflight-rust.sh test` for the host Release recovery and Sync
+tests and repeat the unsigned device archive check in the Apple workflow.
+
 ## Foreground Sync
 
 Open **Pages → Sync**. On an already linked device choose **Add a phone or
