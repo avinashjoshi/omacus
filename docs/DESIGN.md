@@ -290,11 +290,15 @@ A fresh library opens on Welcome to Omacus. That page is the first row, above th
 Do: keep the ⋯ column lined up with the buttons in the top bar.
 Don't: wrap a name onto a second line, or paint the row border in the selection color. Don't leave the row menu inside the page, where the sidebar can cover it.
 
-### Tabs
+### Desktop Settings
 
-Settings, Sync, and About are tabs in one window, beside Keyboard, Syntax, and Tips. On the desktop the rail order is Settings, Sync, Keyboard, Syntax, Tips & tricks, About. The rail row is 32px, radius 8, selection fill when active. A dot on About means an update is available. The hairline between the rail and the page is `border()`, not `selection`.
+At 800×470 or larger, keep a 224px rail beside one scrolling detail pane. Its 40px rows use the sidebar selection and accent bar: Appearance & editing, Sync, Privacy, Data & backups, Updates, Help & About. An update puts a dot on Updates. Below either dimension, use the whole window for the section list with current values. A detail replaces the list. Keep Back, the title and Close above the scroll area. Give each section its own scroll position. Don't nest a second scroll area inside Sync.
 
-In desktop Settings, “Restore backup…” sits next to “Export everything.” After the file picker, the shared dialog frame shows the backup’s page count and explains what it will replace. “Restore and quit” is a danger button, with Cancel beside it. Sync is off on this computer when Omacus reopens.
+Setting descriptions wrap; stack controls below them when space runs out. Column and Inline are two choices for one app-wide setting (`hide_answers` means Inline), including previews and PDFs. The example uses the engine, editor highlighting and current answer placement. Privacy explains which pages and folders the inactivity timer can lock.
+
+In Data & backups, keep Export everything, Restore backup…, PDF settings and Reset app… distinct. Show the actual PDF folder. Restore replaces the local library; it isn't an additive import. After the file picker, the shared dialog shows the backup’s page count and explains what it will replace. “Restore and quit” is a danger button, with Cancel beside it. Sync is off on this computer when Omacus reopens.
+
+F1 and Ctrl/Cmd+/ go straight to searchable Keyboard shortcuts. At narrow widths put descriptions below keys. Syntax examples and Tips & tricks share the Help & About section. Keep the installed version and an Updates link there; manual and automatic checks live in Updates.
 
 ### Popups and tooltips
 
@@ -366,7 +370,7 @@ This copy is web only. Its caption is Build. The hash sits under the help line i
 
 ### About
 
-The wordmark, "Math, the way you write it.", then two cards on the desktop: the version (and the update actions) and "Private by design". That card says pages stay on this computer as plain text files, and that with sync on a sealed copy can leave. The server cannot read it. In the web app, About says pages stay in this browser, on this device, and with sync on a sealed copy can go to other phones and computers. A share link carries the page after the #, export a copy from Settings, and on iPhone and iPad add Omacus to the Home Screen so Safari keeps them. If the browser refused to keep saved pages, a line there says so and points at Export. Links are accent, frame-less: Website, Docs, What's new, Privacy, Report an issue, Source code. The license line is muted.
+On desktop, the wordmark and version, "Math, the way you write it.", an Updates link and a "Private by design" card. That card says pages stay on this computer, and that with sync on a sealed copy can leave. The server cannot read it. In the web app, About says pages stay in this browser, on this device, and with sync on a sealed copy can go to other phones and computers. A share link carries the page after the #, export a copy from Settings, and on iPhone and iPad add Omacus to the Home Screen so Safari keeps them. If the browser refused to keep saved pages, a line there says so and points at Export. Links are accent, frame-less: Website, Docs, What's new, Privacy, Report an issue, Source code. The license line is muted.
 
 Don't add metrics, testimonials, or a changelog inside About. "What's new" opens the updates page.
 

@@ -13,7 +13,7 @@ use eframe::egui;
 use serde::Deserialize;
 
 use crate::design;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Theme, token::*};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ThemeChoice {
@@ -320,151 +320,243 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     save_to(&path, settings)
 }
 
-/// The Settings tab. `true` means a choice moved this frame.
-/// The backup flags are set when their buttons are pressed.
-pub fn controls(
+pub fn appearance(
     ui: &mut egui::Ui,
     settings: &mut Settings,
     theme: &Theme,
-    export_everything: &mut bool,
-    restore_backup: &mut bool,
-) -> bool {
-    let before = settings.clone();
-    ui.spacing_mut().item_spacing.y = theme::token::SPACE_3;
-
-    group(ui, theme, "Appearance", |ui| {
-        let blurb = settings.theme.blurb().to_string();
-        labeled(ui, theme, "Theme", &blurb, |ui| {
-            egui::ComboBox::from_id_salt("omacus-theme")
-                .width(148.0)
-                .selected_text(settings.theme.label())
-                .show_ui(ui, |ui| {
-                    for choice in ThemeChoice::ALL {
-                        ui.selectable_value(&mut settings.theme, choice, choice.label());
-                    }
-                });
-        });
-        if let Some(missing) = theme::missing_note(settings.theme) {
-            caption(ui, theme, missing);
-        }
+    engine: &omacus_engine::Engine,
+) {
+    labeled(ui, theme, "Theme", settings.theme.blurb(), |ui| {
+        egui::ComboBox::from_id_salt("omacus-theme")
+            .width(148.0)
+            .selected_text(settings.theme.label())
+            .show_ui(ui, |ui| {
+                for choice in ThemeChoice::ALL {
+                    ui.selectable_value(&mut settings.theme, choice, choice.label());
+                }
+            });
     });
-
-    group(ui, theme, "Answers", |ui| {
-        switch_row(
-            ui,
-            theme,
-            "Hide the answers column",
-            "Answers sit after each line. Ctrl+\\ toggles this. The preview and PDF follow this too.",
-            &mut settings.hide_answers,
-        );
-    });
-
-    group(ui, theme, "Lock", |ui| {
-        let lock_label = match settings.lock_minutes {
-            0 => "Never".to_string(),
-            1 => "1 minute".to_string(),
-            n => format!("{n} minutes"),
-        };
-        labeled(
-            ui,
-            theme,
-            "Lock again after",
-            "Unlocked pages and folders lock again after this long with nothing typed. Quitting locks them too. A forgotten password can't be recovered.",
-            |ui| {
-                egui::ComboBox::from_id_salt("omacus-lock-minutes")
-                    .width(148.0)
-                    .selected_text(lock_label)
-                    .show_ui(ui, |ui| {
-                        for (minutes, label) in [
-                            (1, "1 minute"),
-                            (5, "5 minutes"),
-                            (15, "15 minutes"),
-                            (30, "30 minutes"),
-                            (60, "60 minutes"),
-                            (0, "Never"),
-                        ] {
-                            ui.selectable_value(&mut settings.lock_minutes, minutes, label);
-                        }
-                    });
-            },
-        );
-    });
-
-    group(ui, theme, "Export", |ui| {
-        let folder = settings
-            .export_dir
-            .clone()
-            .unwrap_or_else(crate::pdf::default_export_dir);
-        let where_saved = match &settings.export_dir {
-            Some(dir) => dir.display().to_string(),
-            None => "Downloads".to_string(),
-        };
-        labeled(
-            ui,
-            theme,
-            "PDF folder",
-            &format!("Each PDF is named after the page and saved in {where_saved}."),
-            |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = theme::token::SPACE_2;
-                    if design::quiet(ui, theme, "Choose folder…")
-                        .on_hover_text("Where Export PDF writes")
-                        .clicked()
-                    {
-                        let mut dialog = rfd::FileDialog::new().set_title("Export PDF folder");
-                        if folder.is_dir() {
-                            dialog = dialog.set_directory(&folder);
-                        }
-                        if let Some(dir) = dialog.pick_folder() {
-                            settings.export_dir = Some(dir);
-                        }
-                    }
-                    if settings.export_dir.is_some()
-                        && design::quiet(ui, theme, "Use Downloads")
-                            .on_hover_text("The usual Downloads folder")
-                            .clicked()
-                    {
-                        settings.export_dir = None;
-                    }
-                });
-            },
-        );
-        ui.add_space(theme::token::SPACE_2);
-        if design::quiet(ui, theme, "Export everything")
-            .on_hover_text(
-                "Pages, folders, settings, and Recently deleted, in one file. Locked pages stay locked.",
-            )
-            .clicked()
-        {
-            *export_everything = true;
-        }
-        if design::quiet(ui, theme, "Restore backup…").clicked() {
-            *restore_backup = true;
-        }
-        ui.add_space(theme::token::SPACE_2);
-        switch_row(
-            ui,
-            theme,
-            "Always replace without asking",
-            "When that PDF is already there, Omacus asks before replacing it.",
-            &mut settings.replace_exports,
-        );
-    });
-
-    group(ui, theme, "Updates", |ui| {
-        switch_row(
-            ui,
-            theme,
-            "Check for updates",
-            "Asks GitHub for the latest version number. Nothing about your pages is sent.",
-            &mut settings.check_for_updates,
-        );
-    });
-
-    if let Some(path) = path() {
-        caption(ui, theme, &format!("Saved in {}", path.display()));
+    if let Some(missing) = theme::missing_note(settings.theme) {
+        caption(ui, theme, missing);
     }
-    settings != &before
+    ui.separator();
+    labeled(
+        ui,
+        theme,
+        "Answer display",
+        &crate::help::keys("Every page, preview and PDF uses this layout. Shortcut: Ctrl+\\"),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_1;
+                for (inline, label) in [(false, "Column"), (true, "Inline")] {
+                    let active = settings.hide_answers == inline;
+                    let button = egui::Button::new(
+                        egui::RichText::new(label).size(TYPE_BODY).color(if active {
+                            theme.text()
+                        } else {
+                            theme.dim
+                        }),
+                    )
+                    .min_size(egui::vec2(72.0, HIT))
+                    .fill(if active {
+                        theme.selection
+                    } else {
+                        theme.surface()
+                    })
+                    .corner_radius(design::radius_row())
+                    .selected(active);
+                    if ui.add(button).clicked() {
+                        settings.hide_answers = inline;
+                    }
+                }
+            });
+        },
+    );
+    sample(ui, theme, engine, settings.hide_answers);
+}
+
+fn sample(ui: &mut egui::Ui, theme: &Theme, engine: &omacus_engine::Engine, inline: bool) {
+    const TEXT: &str = "seats = 36\nticket = $95\nseats * ticket";
+    let results = ui.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(egui::Id::unique("settings-sample"), || {
+            engine
+                .eval_document(TEXT)
+                .into_iter()
+                .map(|r| r.display)
+                .collect::<Vec<_>>()
+        })
+        .clone()
+    });
+    let variables = omacus_engine::defined_variables(TEXT);
+    card(ui, theme, |ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
+        caption(ui, theme, "Example · Workshop tickets");
+        let font = egui::FontId::monospace(TYPE_TITLE);
+        for (line, result) in TEXT.lines().zip(results) {
+            let job = crate::highlight::layout(line, &variables, theme, font.clone());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_6;
+                ui.label(job);
+                let answer = egui::RichText::new(result)
+                    .font(font.clone())
+                    .color(theme.accent);
+                if inline {
+                    ui.label(answer);
+                } else {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(answer)
+                    });
+                }
+            });
+        }
+    });
+}
+
+pub fn lock_label(minutes: u32) -> String {
+    match minutes {
+        0 => "Never".into(),
+        1 => "1 minute".into(),
+        n => format!("{n} minutes"),
+    }
+}
+
+pub fn privacy(ui: &mut egui::Ui, settings: &mut Settings, theme: &Theme) {
+    labeled(
+        ui,
+        theme,
+        "Lock again after",
+        "Only pages and folders you’ve protected with a password lock again after inactivity. Quitting always locks them.",
+        |ui| {
+            egui::ComboBox::from_id_salt("omacus-lock-minutes")
+                .width(148.0)
+                .selected_text(lock_label(settings.lock_minutes))
+                .show_ui(ui, |ui| {
+                    for minutes in [1, 5, 15, 30, 60, 0] {
+                        ui.selectable_value(
+                            &mut settings.lock_minutes,
+                            minutes,
+                            lock_label(minutes),
+                        );
+                    }
+                });
+        },
+    );
+    card(ui, theme, |ui| {
+        description(
+            ui,
+            theme,
+            "Protect a page or folder",
+            "Choose Lock from its menu and save the password somewhere safe. Omacus can’t recover it.",
+        );
+        caption(
+            ui,
+            theme,
+            "This timer doesn’t lock the whole app, other pages or exported PDFs.",
+        );
+    });
+    description(
+        ui,
+        theme,
+        "On this computer",
+        "Unprotected pages are plain text files. Sync encrypts pages before sending them. The sync server can’t read them.",
+    );
+}
+
+pub fn data(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    theme: &Theme,
+) -> Option<crate::help::Action> {
+    use crate::help::Action;
+    let mut action = None;
+    labeled(
+        ui,
+        theme,
+        "Back up this library",
+        "Save all pages, folders, settings and Recently deleted in one ZIP file. Locked pages stay locked.",
+        |ui| {
+            if design::quiet(ui, theme, "Export everything").clicked() {
+                action = Some(Action::ExportEverything);
+            }
+        },
+    );
+    ui.separator();
+    labeled(
+        ui,
+        theme,
+        "Restore a backup",
+        "Restore replaces this library and its settings rather than adding pages. After you confirm, Omacus turns off sync here and quits.",
+        |ui| {
+            if design::quiet(ui, theme, "Restore backup…").clicked() {
+                action = Some(Action::RestoreBackup);
+            }
+        },
+    );
+    ui.separator();
+    let folder = settings
+        .export_dir
+        .clone()
+        .unwrap_or_else(crate::pdf::default_export_dir);
+    labeled(
+        ui,
+        theme,
+        "PDF folder",
+        &format!("On this computer: {}", folder.display()),
+        |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = SPACE_2;
+                if design::quiet(ui, theme, "Choose folder…").clicked() {
+                    let mut dialog = rfd::FileDialog::new().set_title("Export PDF folder");
+                    if folder.is_dir() {
+                        dialog = dialog.set_directory(&folder);
+                    }
+                    if let Some(dir) = dialog.pick_folder() {
+                        settings.export_dir = Some(dir);
+                    }
+                }
+                if settings.export_dir.is_some()
+                    && design::quiet(ui, theme, "Use default folder").clicked()
+                {
+                    settings.export_dir = None;
+                }
+            });
+        },
+    );
+    switch_row(
+        ui,
+        theme,
+        "Replace PDFs without asking",
+        "When on, exporting a PDF overwrites any file with the same name in this folder.",
+        &mut settings.replace_exports,
+    );
+    if let Some(path) = path() {
+        caption(ui, theme, &format!("Settings file: {}", path.display()));
+    }
+    ui.separator();
+    card(ui, theme, |ui| {
+        labeled(
+            ui,
+            theme,
+            "Reset this computer’s copy",
+            "Permanently clears this library, settings and sync from this computer, then quits. Synced copies stay on other devices.",
+            |ui| {
+                if design::quiet(ui, theme, "Reset app…").clicked() {
+                    action = Some(Action::AskReset);
+                }
+            },
+        );
+    });
+    action
+}
+
+pub fn update_checks(ui: &mut egui::Ui, settings: &mut Settings, theme: &Theme) {
+    switch_row(
+        ui,
+        theme,
+        "Check for updates automatically",
+        "Ask GitHub for the latest version without sending anything about your pages.",
+        &mut settings.check_for_updates,
+    );
 }
 
 pub(crate) fn group(
@@ -478,42 +570,65 @@ pub(crate) fn group(
             .size(theme::token::TYPE_CAPTION)
             .color(theme.text_muted()),
     );
+    card(ui, theme, body);
+}
+
+pub(crate) fn card(ui: &mut egui::Ui, theme: &Theme, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::NONE
         .fill(theme.surface())
         .stroke(egui::Stroke::new(1.0, theme.border()))
         .corner_radius(egui::CornerRadius::same(theme::token::RADIUS_LG))
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .inner_margin(egui::Margin::symmetric(SPACE_4 as i8, SPACE_3 as i8))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = theme::token::SPACE_2;
             body(ui);
         });
 }
 
-pub(crate) fn labeled(
+fn description(ui: &mut egui::Ui, theme: &Theme, title: &str, help: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(TYPE_LABEL)
+            .color(theme.text()),
+    );
+    ui.label(egui::RichText::new(help).size(TYPE_BODY).color(theme.dim));
+}
+
+fn labeled(
     ui: &mut egui::Ui,
     theme: &Theme,
     title: &str,
     help: &str,
     control: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.horizontal_top(|ui| {
-        let width = ui.available_width();
+    let width = ui.available_width();
+    if width < 420.0 {
         ui.vertical(|ui| {
-            ui.set_max_width((width - 180.0).max(140.0));
-            ui.label(
-                egui::RichText::new(title)
-                    .size(theme::token::TYPE_LABEL)
-                    .color(theme.text()),
-            );
-            caption(ui, theme, help);
+            ui.spacing_mut().item_spacing.y = SPACE_1;
+            description(ui, theme, title, help);
+            ui.add_space(SPACE_1);
+            control(ui);
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), control);
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(width - 148.0 - SPACE_5);
+            ui.spacing_mut().item_spacing.y = SPACE_1;
+            description(ui, theme, title, help);
+        });
+        ui.add_space(SPACE_4);
+        ui.vertical(control);
     });
 }
 
 fn switch_row(ui: &mut egui::Ui, theme: &Theme, title: &str, help: &str, on: &mut bool) {
     labeled(ui, theme, title, help, |ui| {
-        design::toggle(ui, theme, on);
+        let response = design::toggle(ui, theme, on);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, title)
+        });
     });
 }
 
@@ -528,6 +643,37 @@ pub(crate) fn caption(ui: &mut egui::Ui, theme: &Theme, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_uses_the_answer_preference_without_changing_results() {
+        let ctx = egui::Context::default();
+        let engine = omacus_engine::Engine::new(omacus_engine::Rates::fixed(&[]));
+        let answer = |inline| {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(360.0);
+                sample(ui, &Theme::light(), &engine, inline);
+                assert!(ui.min_rect().width() <= 360.0);
+            });
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| {
+                    if let egui::Shape::Text(t) = &shape.shape
+                        && t.galley.text() == "$3,420"
+                    {
+                        Some(t.pos)
+                    } else {
+                        None
+                    }
+                })
+                .expect("live workshop total")
+        };
+        let column = answer(false);
+        let inline = answer(true);
+        assert!(column.x > inline.x);
+        assert_eq!(column.y, inline.y);
+    }
 
     #[test]
     fn a_file_with_only_the_update_switch_keeps_the_other_defaults() {
