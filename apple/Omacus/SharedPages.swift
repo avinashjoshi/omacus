@@ -92,10 +92,16 @@ final class SharedPages {
         }
         for page in book.pages {
             guard let range = book.selections[page.id] else { continue }
-            let count = page.text.utf16.count
-            if range.location < 0 || range.location > count || range.length < 0
-                || range.length > count - range.location || Range(range, in: page.text) == nil {
-                book.selections[page.id] = NSRange(location: count, length: 0)
+            let text = page.text as NSString
+            func boundary(_ offset: Int) -> Bool {
+                if offset == text.length { return true }
+                guard offset >= 0, offset < text.length,
+                      !UTF16.isTrailSurrogate(text.character(at: offset)) else { return false }
+                return text.rangeOfComposedCharacterSequence(at: offset).location == offset
+            }
+            if !boundary(range.location) || range.length < 0 || range.length > text.length - range.location
+                || !boundary(NSMaxRange(range)) {
+                book.selections[page.id] = NSRange(location: text.length, length: 0)
             }
         }
         guard let previous, !book.pages.isEmpty,

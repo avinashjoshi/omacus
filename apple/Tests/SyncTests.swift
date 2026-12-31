@@ -355,6 +355,14 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(next.sharing)
         XCTAssertEqual(next.state.page.id, "map")
         XCTAssertEqual(next.state.selection, NSRange(location: 2, length: 0))
+        var revision = try XCTUnwrap(next.shared.saved?.revision)
+        for range in [NSRange(location: 0, length: 1), NSRange(location: 2, length: Int.max)] {
+            let position = SharedPosition(id: "map", selection: range, editing: false)
+            revision = try await peer.save(revision, edit: nil, position: position).revision
+            let reopened = Workspace(library: Library(url: url), client: peer)
+            await reopened.open()
+            XCTAssertEqual(reopened.state.selection, NSRange(location: 2, length: 0))
+        }
         await peer.removeMap()
         let missing = Workspace(library: Library(url: url), client: peer)
         await missing.open()
