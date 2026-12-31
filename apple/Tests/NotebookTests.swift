@@ -46,6 +46,119 @@ final class NotebookTests: XCTestCase {
     }
 
     @MainActor
+    func testWidgetAndRoute() throws {
+        let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let widget = try XCTUnwrap(Bundle(url: plugins.appendingPathComponent("QuickWidget.appex")))
+        let info = try XCTUnwrap(widget.infoDictionary?["NSExtension"] as? [String: Any])
+        XCTAssertEqual(info["NSExtensionPointIdentifier"] as? String, "com.apple.widgetkit-extension")
+        XCTAssertNotNil(QuickCalculation.icon(in: widget))
+        XCTAssertNotNil(QuickCalculation.icon(in: .main))
+        XCTAssertTrue(QuickCalculation.matches(try XCTUnwrap(URL(string: "omacus://quick"))))
+        for invalid in ["https://quick", "omacus:quick", "omacus://page", "omacus://quick/",
+                        "omacus://quick/write", "omacus://quick?text=42", "omacus://quick#1",
+                        "omacus://user@quick", "omacus://quick:80", "omacus://%71uick"] {
+            XCTAssertFalse(QuickCalculation.matches(try XCTUnwrap(URL(string: invalid))), invalid)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let view = QuickCalculation()
+                .padding(Theme.inset)
+                .frame(width: 160, height: 160)
+                .background(Color(Theme.bg))
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 3
+            let shot = XCTAttachment(image: try XCTUnwrap(renderer.uiImage))
+            shot.name = scheme == .light ? "widget-light" : "widget-dark"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
+    @MainActor
+    func testQuickCalculationReusesPageAndRestoresCaret() async throws {
+        let library = Library(url: url)
+        var original = try await library.open()
+        original.pages[0].text = "Quick calculation\n// 🍊\n12 + 9"
+        original.selection = NSRange(location: original.page.text.utf16.count - 1, length: 0)
+        try await library.save(original)
+
+        let workspace = Workspace(library: Library(url: url))
+        workspace.startQuickCalculation()
+        workspace.startQuickCalculation()
+        await workspace.open()
+        XCTAssertEqual(workspace.state.pages.count, 2)
+        XCTAssertEqual(workspace.state.page.text, "")
+        XCTAssertEqual(workspace.state.returnID, original.page.id)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let parent = try XCTUnwrap(scene.keyWindow?.rootViewController)
+        let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
+        parent.addChild(controller)
+        parent.view.addSubview(controller.view)
+        controller.didMove(toParent: parent)
+        defer {
+            controller.view.endEditing(true)
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 400)
+        controller.view.layoutIfNeeded()
+        try await waitFor { workspace.editor?.isFirstResponder == true }
+        let editor = try XCTUnwrap(workspace.editor)
+        editor.insertText("12 × 50")
+        await workspace.calculation?.value
+        let first = workspace.state.revision
+        XCTAssertEqual(workspace.answers?.value(0, in: workspace.state), "600")
+        editor.selectedRange = NSRange(location: 1, length: 0)
+        workspace.startQuickCalculation()
+        try await waitFor { editor.text == "12 × 50\n" }
+        workspace.startQuickCalculation()
+        await nextFrame()
+        XCTAssertTrue(editor.isFirstResponder)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 8, length: 0))
+        XCTAssertEqual(editor.text, "12 × 50\n")
+        XCTAssertEqual(workspace.state.pages.count, 2)
+        UIPasteboard.general.string = "unchanged"
+        workspace.copy(0, revision: first)
+        XCTAssertEqual(UIPasteboard.general.string, "unchanged")
+        editor.insertText("18 × 24")
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
+        workspace.copy(workspace.line, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "432")
+        editor.resignFirstResponder()
+        try await waitFor { !workspace.editing && workspace.copied == nil }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            controller.overrideUserInterfaceStyle = style
+            controller.view.layoutIfNeeded()
+            await nextFrame()
+            let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
+                controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = style == .light ? "quick-light" : "quick-dark"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        controller.overrideUserInterfaceStyle = .unspecified
+        workspace.flush()
+        await workspace.write?.value
+        let reopened = try await Library(url: url).open()
+        XCTAssertEqual(reopened.page.id, original.page.id)
+        XCTAssertEqual(reopened.selection, original.selection)
+        XCTAssertEqual(reopened.pages.first { $0.id == Page.quickID }?.text, "12 × 50\n18 × 24")
+        workspace.returnToPage()
+        try await waitFor { editor.text == original.page.text && editor.isFirstResponder }
+        XCTAssertEqual(editor.selectedRange, original.selection)
+        XCTAssertTrue(editor.isFirstResponder)
+        editor.insertText("1")
+        XCTAssertEqual(editor.text, "Quick calculation\n// 🍊\n12 + 19")
+        editor.resignFirstResponder()
+        workspace.flush()
+        await workspace.write?.value
+    }
+
+    @MainActor
     func testFailedWriteRetainsEditForRetry() async throws {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()

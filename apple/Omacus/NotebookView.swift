@@ -10,16 +10,19 @@ struct OmacusApp: App {
             NotebookView(workspace: workspace)
                 .background(RegionReader(regions: $workspace.regions))
                 .task { await workspace.open() }
+                .onOpenURL { url in
+                    if QuickCalculation.matches(url) { workspace.startQuickCalculation() }
+                }
                 .onChange(of: phase) {
                     if phase != .active { workspace.flush(background: true) }
+                    else if workspace.editing { workspace.editor?.becomeFirstResponder() }
                 }
         }
     }
 }
 
 struct NotebookView: View {
-    let workspace: Workspace
-    @State private var showingPages = false
+    @Bindable var workspace: Workspace
     @State private var collapsed = false
 
     var body: some View {
@@ -48,7 +51,9 @@ struct NotebookView: View {
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 }
-                .sheet(isPresented: $showingPages) { pages.presentationDragIndicator(.visible) }
+                .sheet(isPresented: $workspace.showingPages, onDismiss: workspace.pagesDismissed) {
+                    pages.presentationDragIndicator(.visible)
+                }
             }
         }
         .font(Theme.label)
@@ -63,8 +68,8 @@ struct NotebookView: View {
             HStack {
                 Text("On this device").font(Theme.title)
                 Spacer()
-                if showingPages {
-                    Button("Done") { showingPages = false }.frame(minHeight: Theme.touch)
+                if workspace.showingPages {
+                    Button("Done") { workspace.showingPages = false }.frame(minHeight: Theme.touch)
                 }
             }.frame(minHeight: Theme.touch).padding(.horizontal, Theme.gap)
             ScrollView {
@@ -75,7 +80,7 @@ struct NotebookView: View {
                             guard let index = workspace.state.pages.firstIndex(where: { $0.id == page.id })
                             else { return }
                             workspace.select(index)
-                            showingPages = false
+                            workspace.showingPages = false
                         } label: {
                             HStack(spacing: Theme.gap) {
                                 Rectangle().fill(Color(Theme.accent))
@@ -102,11 +107,18 @@ struct NotebookView: View {
     private func notebook(wide: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.gap) {
+                if workspace.state.returnID != nil {
+                    Button { workspace.returnToPage() } label: {
+                        Image(systemName: "chevron.backward").frame(width: Theme.touch, height: Theme.touch)
+                    }
+                    .accessibilityLabel("Back to previous page")
+                    .keyboardShortcut("[")
+                }
                 Button {
                     if wide { collapsed.toggle() }
                     else {
                         workspace.editor?.resignFirstResponder()
-                        showingPages = true
+                        workspace.showingPages = true
                     }
                 } label: {
                     Image(systemName: "sidebar.left").frame(width: Theme.touch, height: Theme.touch)
@@ -133,7 +145,7 @@ struct NotebookView: View {
                 error("Couldn’t calculate this page.") { workspace.recalculate() }
             }
             EditorView(workspace: workspace, page: workspace.state.page, answers: workspace.answers,
-                       editing: workspace.editing, copied: workspace.copied)
+                       editing: workspace.editing, copied: workspace.copied, quickEntry: workspace.quickEntry)
                 .frame(maxWidth: 832, maxHeight: .infinity)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if workspace.editing {

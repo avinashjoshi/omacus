@@ -1,6 +1,7 @@
 import Foundation
 
 struct Page: Decodable, Identifiable {
+    static let quickID = "local-quick-calculation"
     let id: String
     var text: String
 
@@ -10,6 +11,7 @@ struct Page: Decodable, Identifiable {
     }
 
     var title: String {
+        if id == Self.quickID { return "Quick calculation" }
         let first = text.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
         return first.isEmpty ? "Untitled" : first
     }
@@ -20,6 +22,7 @@ struct Notebook {
     var index: Int
     var selections: [String: NSRange] = [:]
     var revision: UInt64 = 0
+    var returnID: String?
 
     var page: Page { pages[index] }
     var selection: NSRange {
@@ -186,7 +189,8 @@ actor Library {
             book.encoded = bytes
             return bytes
         }
-        let envelope = Envelope(book: bytes, active: state.page.id, selections: state.selections)
+        let envelope = Envelope(book: bytes, active: state.returnID ?? state.page.id,
+                                selections: state.selections)
         let data = try PropertyListEncoder().encode(envelope)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
