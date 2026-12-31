@@ -1,3 +1,4 @@
 <resources>
     <string name="quick">Quick calculation</string>
+    <string name="quick_tile">Quick\ncalculation</string>
 </resources>

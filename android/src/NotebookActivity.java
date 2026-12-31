@@ -69,7 +69,15 @@ public final class NotebookActivity extends Activity {
         retry = button("", v -> notebook.retry());
         retry.setTextColor(getColor(R.color.danger));
         root.addView(retry, MATCH_PARENT, WRAP_CONTENT);
-        content = new LinearLayout(this);
+        content = new LinearLayout(this) {
+            @Override protected void onMeasure(int width, int height) {
+                boolean wide = MeasureSpec.getSize(width) >= dp(680);
+                sidebar.setVisibility(wide ? VISIBLE : GONE);
+                pages.setVisibility(wide ? GONE : VISIBLE);
+                title.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
+                super.onMeasure(width, height);
+            }
+        };
         root.addView(content, MATCH_PARENT, MATCH_PARENT);
         sidebar = column();
         sidebar.setBackgroundColor(getColor(R.color.side));
@@ -99,11 +107,7 @@ public final class NotebookActivity extends Activity {
         divider(page);
         page.addView(actions());
         content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            boolean wide = r - l >= dp(680);
-            sidebar.setVisibility(wide ? VISIBLE : GONE);
-            pages.setVisibility(wide ? GONE : VISIBLE);
-            title.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
-            if (wide && picker != null) picker.dismiss();
+            if (sidebar.getVisibility() == VISIBLE && picker != null) picker.dismiss();
         });
         setContentView(root);
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS

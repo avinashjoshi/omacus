@@ -11,7 +11,7 @@
     </FrameLayout>
     <TextView android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:gravity="start|bottom"
-        android:text="@string/quick" android:textColor="@color/fg"
+        android:text="@string/quick_tile" android:textColor="@color/fg"
         android:autoSizeTextType="uniform" android:autoSizeMinTextSize="@dimen/type_caption"
         android:autoSizeMaxTextSize="@dimen/type_display" android:maxLines="2"
         android:importantForAccessibility="no" />
