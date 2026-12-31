@@ -231,11 +231,15 @@ The stored values do not change meaning. "Hide the answers column" on means the 
 
 ### App bar
 
-The bar is a solid surface in the page background (`--app-bg`), the same colour as `theme-color` and the safe areas, with a strong border under it (`--app-line-strong`). It is fixed to the top edge and sits above the page and the drawer scrim. It pads by the top safe area, so the notch and the clock sit on that surface with no seam. The Home Screen status bar is `black-translucent`, which lets the page draw behind it; the bar paints an opaque colour over that whole strip. It is not blurred. The page name, the pages button, and the ⋯ button use the interface face and the text color. The wordmark in a wide bar is a label, not a link, so a tap there never leaves the app. The website is linked from About. Buttons in the bar use the same fill as the bar. The slash before the name stays secondary. The bar has no Private lock. That note lives in About.
+The bar is a solid surface in the page background (`--app-bg`), the same colour as `theme-color` and the safe areas, with a strong border under it (`--app-line-strong`). It is fixed to the top edge and sits above the page and the drawer scrim. It pads by the top safe area, so the notch and the clock sit on that surface with no seam. The Home Screen status bar is `black-translucent`, which lets the page draw behind it; the bar paints an opaque colour over that whole strip. It is not blurred. The wordmark in a wide bar is a label, not a link. The website is linked from About. Buttons in the bar use the same fill as the bar. The bar has no Private lock. That note lives in About.
+
+On the web, Pages stays at the left of the bar. The page name uses the interface face, without a slash. When both the list and a matching first-line heading are in view, don't repeat the heading above it. Keep the right end for status, optional actions and ⋯. The name yields space before a button does. Don't add a second bar when the status changes.
 
 On an iPhone where Omacus is on the Home Screen, the document is `100vh` and the shell is pinned to the top and bottom of the viewport, with `viewport-fit=cover`. A percentage height drops that edge-to-edge layout, and the dynamic viewport unit is wrong until the phone is rotated. A shell whose height is `100vh` and whose bottom is left unset stops short and leaves a band. The sidebar, its divider, the page, and the drawer scrim run to the screen edges. Safe areas pad the words, the buttons, and the version. They do not inset the boxes. The safe areas are measured again on launch, after a short wait, and when the window, the rotation, or the visual viewport changes. `html` and `body` use the page background. There is no separate canvas; the page is the shell.
 
-A collapsed sidebar is a rail. Its column is the rail plus the left safe area, so the buttons sit clear of the notch and stay above the page.
+A collapsed sidebar is a rail. Its column is the rail plus the left safe area, so the buttons sit clear of the notch and stay above the page. From 761 to 903px the web app shows the rail and opens the list over the note. At 904px and up, restore the person's choice of list or rail and leave at least 608px for the sheet when sizing the list. Don't save a temporary fit as a new divider position.
+
+Use a split only when the browser reports two segments separated by a positive gap. Keep Pages on the left and the entire notebook on the right when spanning wide panels. In a narrow or stacked view keep the notebook and drawer together on the first panel. A continuous fold uses ordinary responsive widths.
 
 With the keyboard up, an iPhone slides the page to show the caret and covers the bottom of it without resizing anything. The app follows: `--vv-top` is how far the page slid and `--kb` is how much the keys cover, both read from the visual viewport. The bar moves down by the first, and the shell pads by both, so the sidebar and the page end just above the keys and the bar stays at the top of what can be seen. The page's bottom padding shrinks by `--kb`, since the keyboard is already that room. A pinch-zoom is not a keyboard and changes neither. While the keys are up the sidebar is about half as tall, so it drops what it can spare: the version line hides, the home indicator's padding goes, and the pages may shrink to one row. Recently deleted keeps its whole row.
 
@@ -344,7 +348,9 @@ Don't: clear the saved pages, or hide the list behind another spinner.
 
 ### Editor
 
-The page fills the sheet. Focusing it shows the caret, not a ring, a shadow, or a tap highlight. Otherwise the contenteditable's focus outline, including the one from the site stylesheet, becomes a rounded frame around the whole page on iPhone Safari. A screen-reader announcement stays in the page and is clipped so it is not drawn on the sheet.
+The editor fills the sheet. Focusing it shows the caret, not a ring, a shadow, or a tap highlight. Otherwise the contenteditable's focus outline, including the one from the site stylesheet, becomes a rounded frame around the whole page on iPhone Safari. A screen-reader announcement stays in the page and is clipped so it is not drawn on the sheet.
+
+On the web, the writing starts at the left inset. Its reading width stops at 832px, including the right-aligned answers. A faint accent wash connects the focused line to its answer. Inline keeps the answer after the expression. On a phone, a quiet equals sign marks the column result, including when it drops below its expression. Let long values wrap inside their own line, preferably between digit groups. Don't omit a sign, digit or unit, move the column to fit another line, or put layout characters on the clipboard.
 
 Do: keep the accent focus ring on buttons, menus, sidebar rows, and fields. Keep `img.cm-widgetBuffer` inline, so a short line holds its answer beside the text.
 Don't: outline the editor, or restyle the empty-page hint. It stays secondary text.
@@ -360,7 +366,7 @@ Don’t: shorten an amount, resize the column while typing, or give a status cha
 
 ### Current line on a phone
 
-With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column.
+With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column. Long values wrap and can scroll inside the copy button. The install hint waits until the keyboard closes. Count the whole loss of visual height when detecting the keyboard, even when the browser has panned to a lower line.
 
 Do: keep the caret in view, disable the arrows at the ends, and copy the complete answer even when the label is shortened.
 Don't: offer a stale answer, cover the last line, or show the row while reading, searching, or using a hardware keyboard alone.

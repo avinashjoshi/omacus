@@ -31,10 +31,12 @@
 </head>
 <body class="app-page">
   <header class="bar">
-    <button class="icon-btn sheets-toggle" type="button" aria-label="Pages" aria-controls="side" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-    <span class="brand"><img src="/img/icon.svg" alt="" width="24" height="24">omacus</span>
+    <div class="side-head bar-start">
+      <button class="icon-btn sheets-toggle" type="button" aria-label="Pages" aria-controls="side" aria-expanded="false" title="Pages (Ctrl+B)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>
+      </button>
+      <div class="brand"><img src="/img/icon.svg" alt="" width="24" height="24">omacus</div>
+    </div>
     <span class="bar-title" data-title></span>
     <button class="sync-setup" type="button" data-turn-on-sync data-action="turn-on-sync">Turn on sync</button>
     <div class="bar-actions">
@@ -71,20 +73,16 @@
   <div class="workspace" data-workspace>
     <aside class="side" id="side">
       <div class="rail" data-action="expand-side" title="Expand sidebar">
-        <button class="side-btn" type="button" data-action="expand-side" aria-label="Expand sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+        <button class="side-btn" type="button" data-action="find-page" aria-label="Find a page" title="Find a page (Ctrl+J)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button>
         <button class="side-btn" type="button" data-action="new-folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8.5h6l2-2.2h9v11.2h-17z"/></svg></button>
         <button class="side-btn" type="button" data-action="new" aria-label="New page" title="New page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg></button>
         <button class="side-btn" type="button" data-turn-on-sync data-action="turn-on-sync" aria-label="Turn on sync" title="Turn on sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H9a5.5 5.5 0 1 1 5.3-7h1.4a3.6 3.6 0 1 1 0 7Z"/></svg></button>
         <button class="side-btn" type="button" data-device-waiting data-action="device-waiting" hidden aria-label="Device waiting" title="Device waiting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H9a5.5 5.5 0 1 1 5.3-7h1.4a3.6 3.6 0 1 1 0 7Z"/></svg></button>
         <button class="side-btn rail-settings" type="button" data-action="settings" aria-label="Settings" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-.6 2.2-1.8 1L4.4 6 2.9 8.6l1.5 1.7v2.1l-1.5 1.7 1.5 2.6 2.2-.2 1.8 1L9 20h3l.6-2.5 1.8-1 2.2.2 1.5-2.6-1.5-1.7v-2.1l1.5-1.7L16.6 6l-2.2.2-1.8-1L12 3Z" transform="translate(1.5 .5)"/><circle cx="12" cy="12" r="3"/></svg></button>
-        <img src="/img/icon.svg" alt="" width="20" height="20">
       </div>
       <div class="side-body">
         <div class="side-head">
           <button class="vault-switch" type="button" data-vault-switch aria-expanded="false" aria-controls="vault-menu"><span data-vault-label>On this device</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></button>
-          <span class="side-head-actions">
-            <button class="side-btn" type="button" data-action="collapse-side" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
-          </span>
           <div class="vault-menu" id="vault-menu" data-vault-menu hidden>
             <div data-vault-choices></div>
             <hr>
