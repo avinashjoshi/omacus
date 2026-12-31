@@ -325,7 +325,7 @@ Don't: a third button that repeats Cancel, or a dialog wider than the sentence n
 
 Pick one line uses the same frame at 380px. It shows the two copies of one line and two actions: Keep this line, then Use the other line. A locked page asks Pick one copy and does not show the locked text.
 
-On a phone, Settings, Sync, and About are one full-width sheet that starts at the bottom of the top bar. The title and Close stay on screen, and the sheet clears the home indicator. A wide window keeps the centered card, centered in the room between the top bar and the home indicator, and it uses all of that room before it scrolls. The title and Close stay at the top of the card while the groups scroll under them. The Sync tab uses that same card.
+Web Settings has its own full-height phone layout (see Web Settings below). The heading and Close stay on screen in every section.
 
 ### Toasts
 
@@ -362,11 +362,22 @@ An empty page shows `empty_sheet_hint`: where pages are, and Ctrl+B / Ctrl+J. Se
 
 ### Settings
 
-Grouped cards on the surface color, with a caption above each group: Appearance, Answers, Lock, Export, Updates. The web app has a Pages group after Appearance with one switch, Start typing when a page opens (`data-setting=type-on-open`). On, opening a page puts the caret in it. Off, the page opens to read and a tap on it starts editing. Until someone chooses, it is off on a touch screen, where the caret also brings up the keyboard, and on everywhere else. It is kept on this device and is not a synced setting. A new page always takes the caret. Both Settings screens offer Reset app. The web app adds a This copy group below it. The web window is 436px wide and centered on the page, with a 19px title, a 28px bordered close button, and Settings, Sync, and About in one bordered segmented control. On a phone, Settings, Sync, and About fill the screen under the bar. Each sync step is one of these cards in that same window: turn on, join, approve, recover, the device list, and turn off. A paused computer keeps Sync in the sidebar, and the card offers Join again and Check again. When the list of phones and computers changes, a note in that tab names the change. It can be opened or dismissed, and it does not stop pages from saving. Each row is a label, a description, and a control aligned to the right. The path of `settings.toml` is a caption under the groups.
+Grouped cards on the surface color, with a caption above each group: Appearance, Answers, Lock, Export, Updates. Each row is a label, a description, and a control aligned to the right. The path of `settings.toml` is a caption under the groups.
 
-Lock is the "Lock again after" combo (1, 5, 15, 30, or 60 minutes, or Never). The web select is `data-setting=lock-minutes`, with 5 selected. Desktop keeps the folder picker, Omarchy, Custom, and update checks. Export everything is a quiet button in the Export group, on the desktop and on the web. It writes one file of pages, folders, settings, and Recently deleted. Locked pages stay locked in that file. The web app's Export group also holds Import pages and the desktop download, plus a note that the desktop app chooses the PDF folder. The web checkbox `data-setting=hide-answers` still means hide when checked. The lock dialog uses the shared dialog frame. Choosing Lock on a page with no password asks for a password and a confirmation, tells you to save it in a password manager, then locks the page. Remove lock asks for the current password and stores the page without one. A wrong password leaves the page as it was. "Remove lock" is a danger button. Unlock, Lock, and Change stay primary.
+Lock is the "Lock again after" combo (1, 5, 15, 30, or 60 minutes, or Never). Desktop keeps the folder picker, Omarchy, Custom, and update checks. Export everything is a quiet button in the Export group. It writes one file of pages, folders, settings, and Recently deleted. Locked pages stay locked in that file. The lock dialog uses the shared dialog frame. Choosing Lock on a page with no password asks for a password and a confirmation, tells you to save it in a password manager, then locks the page. Remove lock asks for the current password and stores the page without one. A wrong password leaves the page as it was. "Remove lock" is a danger button. Unlock, Lock, and Change stay primary.
 
-This copy is web only. Its caption is Build. The hash sits under the help line in `.build-hash`: mono, caption size, `--app-fg`, wrapping anywhere. An unpublished copy says Not a published build. The node is `data-build-hash`.
+### Web Settings
+
+At 800×470 and up, keep a fixed rail with Appearance & editing, Sync, Privacy, Data & backups, Updates and Help & About. Give the selected row the selection fill and an accent bar. Up and Down change sections. At smaller widths **or** heights, use one full-height index with current values, then a detail screen with Back. Escape goes back from a compact detail or closes Settings. Close returns to the opener. Keep the heading and controls inside the safe areas and the visual viewport above the keyboard.
+
+Do: scroll the detail pane, including the list of synced devices and the actions after it. Keep the header and rail in place. Open direct links in the requested section.
+Don't: nest another scrollable list in a panel or put controls under the notebook bar.
+
+Use a segmented radio pair for Column and Inline. The sample follows the same app-wide theme and answer display as the editor. Preview and PDF follow the answer display too. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
+
+Privacy shows the idle timer for password-protected pages and folders, not an app lock: 1, 5 (default), 15, 30 or 60 minutes, or Never. Keep the password warning alongside the timer.
+
+Data & backups separates Export everything (pages, folders, settings and Recently deleted, with locks intact) from additive Import pages and the confirmed Reset app action. Don’t promise a desktop restore. Updates shows the running version, release notes link, install options and Reload only when offered by the existing updater. Help & About groups searchable keyboard shortcuts, syntax and tips above About. Show build hashes there in wrapping monospace caption text; an unpublished copy says Not a published build.
 
 ### About
 

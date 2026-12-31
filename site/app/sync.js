@@ -48,17 +48,10 @@ export async function mountSync(api) {
   }
   if (typeof api.settle === "function") api.settle(() => settleBeforeUpdate());
 
-  const root = document.querySelector("[data-settings-panel='settings']")?.parentElement;
-  const tabs = document.querySelector(".settings-tabs");
-  if (!root || !tabs) return;
-
-  const tab = button("Sync", { type: "button", role: "tab", "data-settings-tab": "sync", "aria-selected": "false" });
-  const about = tabs.querySelector("[data-settings-tab='about']");
-  if (about) tabs.insertBefore(tab, about);
-  else tabs.append(tab);
-  const panel = el("div", { "data-settings-panel": "sync", hidden: "" });
-  panel.className = "sync-panel";
-  root.append(panel);
+  const tab = document.querySelector("[data-settings-tab='sync']");
+  const panel = document.querySelector("[data-settings-panel='sync']");
+  if (!tab || !panel) return;
+  tab.hidden = false;
 
   const chip = el("button", {
     type: "button",
@@ -269,6 +262,9 @@ export async function mountSync(api) {
     });
     const linked = !show && !!(state.account || state.removed || pausedFlag());
     const label = linked ? "Sync" : "Turn on sync";
+    tab.querySelector("small").textContent = deviceWaiting() ? "Device waiting"
+      : state.removed || pausedFlag() ? "Sync paused"
+      : linked ? state.vaultName || "My pages" : "Set up sync";
     for (const node of document.querySelectorAll("[data-turn-on-sync]")) {
       node.hidden = !(show || linked);
       node.setAttribute("aria-label", label);
@@ -2651,7 +2647,6 @@ export async function mountSync(api) {
         }, state.busy),
         choiceCard("⇄", "My pages already sync on another device", "Join with a code from that phone or computer.", () => addDevice(), state.busy),
       ]),
-      backLink(() => api.openSettings("settings"), state.busy),
     );
   }
 
@@ -3108,7 +3103,6 @@ export async function mountSync(api) {
     }
     if (!state.member) {
       panel.append(
-        backLink(() => api.openSettings("settings")),
         el("h2", {}, [`Sync is off on ${here()}`]),
         el("p", { class: "setting-help", "data-sync-linked": "" }, ["Your pages are still here. The recovery words can open them again."]),
         actionButton("Use my recovery words", "primary", () => openRecover()),
@@ -3117,10 +3111,7 @@ export async function mountSync(api) {
     }
     const home = el("div", { "data-sync-set": "" });
     const others = state.devices.some((device) => !device.self);
-    home.append(
-      backLink(() => api.openSettings("settings"), state.busy),
-      el("h2", {}, ["Sync is on"]),
-    );
+    home.append(el("h2", {}, ["Sync is on"]));
     if (state.listNote) {
       const note = button(state.listNote, {
         type: "button",
