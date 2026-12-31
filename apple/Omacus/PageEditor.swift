@@ -1,23 +1,4 @@
 import SwiftUI
-import OSLog
-
-@MainActor
-func traceFocus(_ label: String, _ editor: UITextView?) {
-    let window = editor?.window
-    let scene = window?.windowScene ?? UIApplication.shared.connectedScenes.first
-    let message = "\(label) scene=\(scene?.activationState.rawValue ?? -9) attached=\(window != nil) key=\(window?.isKeyWindow == true) responder=\(editor?.isFirstResponder == true)"
-    #if DEBUG && targetEnvironment(simulator)
-    let line = "QuickProbe \(Date.timeIntervalSinceReferenceDate) \(ProcessInfo.processInfo.processIdentifier) \(message)"
-    Logger(subsystem: "com.omacus.focus", category: "events").notice("\(line, privacy: .public)")
-    let url = URL.cachesDirectory.appendingPathComponent("quick-focus-probe.log")
-    if let stream = OutputStream(url: url, append: true) {
-        stream.open()
-        let bytes = Array((line + "\n").utf8)
-        _ = stream.write(bytes, maxLength: bytes.count)
-        stream.close()
-    }
-    #endif
-}
 
 struct EditorView: UIViewRepresentable {
     let workspace: Workspace
@@ -37,26 +18,12 @@ struct EditorView: UIViewRepresentable {
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied, quickEntry: quickEntry)
         if pane.editor.isEditable == blocked { pane.editor.isEditable = !blocked }
-        if !blocked, editing, workspace.editing, !pane.editor.isFirstResponder {
-            pane.editor.becomeFirstResponder()
-        }
+        if !blocked, editing { workspace.focusEditorIfNeeded() }
     }
 }
 
 final class PageEditor: UITextView {
     var resized = false
-
-    override func becomeFirstResponder() -> Bool {
-        traceFocus("request", self)
-        let accepted = super.becomeFirstResponder()
-        traceFocus("result=\(accepted)", self)
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        traceFocus("resign", self)
-        return super.resignFirstResponder()
-    }
 
     override var bounds: CGRect {
         didSet {
@@ -114,24 +81,21 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
         hint.text = "Try 12 × 50"
         hint.isUserInteractionEnabled = false
         addSubview(hint)
-        for event in [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification,
-                      UIScene.didActivateNotification, UIScene.willDeactivateNotification,
-                      UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
-                      UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(logFocus(_:)), name: event, object: nil)
-        }
-    }
-
-    @objc private func logFocus(_ note: Notification) {
-        traceFocus(note.name.rawValue, editor)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: UIWindow.didBecomeKeyNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        traceFocus("window", editor)
-        if window != nil, workspace.editing { editor.becomeFirstResponder() }
+        if window != nil { workspace.focusEditorIfNeeded() }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        guard let key = notification.object as? UIWindow, key === window,
+              workspace.editor === editor, !shared, pageID == Page.quickID else { return }
+        workspace.focusEditorIfNeeded()
     }
 
     func display(_ page: Page, answers: Answers?, copied: Int?, quickEntry: Int) {
@@ -290,13 +254,11 @@ final class EditorPane: UIView, UITextViewDelegate, NSLayoutManagerDelegate {
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
-        traceFocus("begin", editor)
         hint.isHidden = true
         workspace.editing = true
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
-        traceFocus("end", editor)
         workspace.editing = false
         hint.isHidden = !textView.text.isEmpty
     }

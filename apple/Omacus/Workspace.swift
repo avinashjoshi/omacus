@@ -117,6 +117,15 @@ final class Workspace {
         changed()
     }
 
+    func focusEditorIfNeeded() {
+        guard editing, let editor, editor.isEditable, !editor.isFirstResponder else { return }
+        if !sharing, state.page.id == Page.quickID {
+            guard let window = editor.window, window.isKeyWindow,
+                  window.windowScene?.activationState == .foregroundActive else { return }
+        }
+        editor.becomeFirstResponder()
+    }
+
     func pagesDismissed() {
         if pendingQuick { startQuickCalculation() }
         else if pendingSync { showingSync = true }

@@ -195,6 +195,8 @@ final class NotebookTests: XCTestCase {
         window.makeKey()
         XCTAssertFalse(pane.editor.isFirstResponder)
         XCTAssertFalse(workspace.editing)
+        workspace.flush()
+        await workspace.write?.value
     }
 
     @MainActor
