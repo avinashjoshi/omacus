@@ -287,8 +287,9 @@ check(/\.bar \.icon-btn \{[^}]*background-color: var\(--app-bg\)/.test(css), "bu
 check(/html:has\(body\.app-page\) \{[^}]*background: var\(--app-bg\)/.test(css), "the safe area matches the page");
 check(css.includes("border-bottom: 1px solid var(--app-line-strong)"), "the top bar has a clear bottom edge");
 check(
-  /@media \(max-width: 760px\)[\s\S]*?\.settings-card \{[^}]*top: calc\(var\(--bar\) \+ var\(--safe-top\)\)/.test(css),
-  "settings starts below the top bar on a phone",
+  /\.compact \.settings-card \{[^}]*height: 100%;[^}]*padding: [^;]*var\(--safe-bottom\)/.test(css)
+    && /\.compact \.settings-head \{[^}]*padding-top: var\(--safe-top\)/.test(css),
+  "full-height Settings keeps the title and controls inside phone safe areas",
 );
 check(/\.drawer-scrim \{[^}]*position: fixed/.test(css), "the drawer scrim covers the page");
 check(
@@ -883,8 +884,8 @@ if (pkg) {
     const hide = document.querySelector("[data-setting=hide-answers]");
     hide.click();
     const inline = document.body.classList.contains("answers-inline");
-    hide.click();
-    const column = !document.body.classList.contains("answers-inline");
+    document.querySelector('[name="answers"][value="column"]').click();
+    const column = !hide.checked && !document.body.classList.contains("answers-inline");
     const note = document.querySelector("[data-theme-note]").textContent;
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     const closed = document.querySelector("[data-settings]").hidden;

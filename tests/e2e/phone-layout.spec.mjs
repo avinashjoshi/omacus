@@ -127,9 +127,13 @@ test("Settings keeps its title above the scrolling groups", async ({ page }) => 
   await openApp(page);
   await openDrawer(page);
   await page.locator(".side-tools [data-action=settings]").tap();
+  await page.locator("[data-settings-tab=about]").tap();
+  await page.getByText("Keyboard shortcuts", { exact: true }).tap();
+  await page.locator("[data-build-hash]").scrollIntoViewIfNeeded();
+  expect(await page.locator("#panel-about").evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  expect(await page.locator(".settings-card").evaluate(node => node.scrollTop)).toBe(0);
   const gap = await page.evaluate(() => {
     const card = document.querySelector(".settings-card");
-    card.scrollTop = card.scrollHeight;
     return document.querySelector(".settings-head").getBoundingClientRect().top - card.getBoundingClientRect().top;
   });
   // Nothing scrolls through a strip above the title.
@@ -246,6 +250,7 @@ test("on a touch screen a page opens to read, and a tap on it starts editing", a
   // The switch in Settings starts off here, and turning it on is remembered.
   await openDrawer(page);
   await page.locator(".side-tools [data-action=settings]").tap();
+  await page.locator("[data-settings-tab=settings]").tap();
   const toggle = page.locator("[data-setting=type-on-open]");
   await expect(toggle).not.toBeChecked();
   await toggle.tap();

@@ -6,7 +6,9 @@ const css = readFileSync(new URL("../site/app/app.css", import.meta.url), "utf8"
 const help = readFileSync(new URL("../src/help.rs", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/app.rs", import.meta.url), "utf8");
 
-assert(sync.includes('tabs.insertBefore(tab, about)'), "Sync sits beside Settings, before About");
+const html = readFileSync(new URL("../site/app/index.html", import.meta.url), "utf8");
+assert.deepEqual([...html.matchAll(/data-settings-tab="(\w+)"/g)].map(match => match[1]),
+  ["settings", "sync", "privacy", "data", "updates", "about"], "Sync sits beside Settings, before About");
 assert(sync.includes('class: "settings-group"'), "every sync step is a Settings card");
 assert(sync.includes('get("syncCard")'), "a card preview can open the real sync screens");
 {

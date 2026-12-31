@@ -820,13 +820,6 @@ function applySharedPrefs(prefs) {
   if (!changed) return;
   saveSettings();
   applySettings();
-  const select = document.querySelector("[data-setting=theme]");
-  if (select) select.value = settings.theme;
-  const hide = document.querySelector("[data-setting=hide-answers]");
-  if (hide) hide.checked = settings.hideAnswers;
-  const lockAfter = document.querySelector("[data-setting=lock-minutes]");
-  if (lockAfter) lockAfter.value = String(settings.lockMinutes ?? 5);
-  updateThemeNote();
 }
 
 function applySettings() {
@@ -834,27 +827,106 @@ function applySettings() {
   document.documentElement.dataset.appTheme = name;
   document.body.classList.toggle("answers-inline", settings.hideAnswers);
   syncThemeChrome();
+  updateSettingsControls();
 }
 
-function updateThemeNote() {
-  const note = $("[data-theme-note]");
-  if (note) note.textContent = THEME_NOTES[settings.theme] || THEME_NOTES.auto;
+function updateSettingsControls() {
+  const theme = $("[data-setting=theme]");
+  theme.value = settings.theme;
+  $("[data-theme-note]").textContent = THEME_NOTES[settings.theme] || THEME_NOTES.auto;
+  $(`[name=answers][value=${settings.hideAnswers ? "inline" : "column"}]`).checked = true;
+  $("[data-setting=type-on-open]").checked = typeOnOpen();
+  $("#summary-settings").textContent =
+    `${theme.selectedOptions[0].text} · ${settings.hideAnswers ? "Inline answers" : "Answers in a column"}`;
+
+  const lock = $("[data-setting=lock-minutes]");
+  const minutes = settings.lockMinutes ?? 5;
+  lock.value = String(minutes);
+  if (!lock.value) lock.add(new Option(`${minutes} minutes`, String(minutes), false, true));
+  $("#summary-privacy").textContent = minutes
+    ? `Lock again after ${lock.selectedOptions[0].text}` : "No idle timer";
+  const time = `${10 + Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+  $("[data-lock-example]").textContent = minutes
+    ? `Example: Last activity at 10:00. Locks again at ${time}.`
+    : "With Never selected, inactivity won’t lock your pages. Use Lock now when you’re done.";
 }
 
-function showSettingsTab(name) {
-  const panels = [...document.querySelectorAll("[data-settings-panel]")];
-  const known = new Set(panels.map((panel) => panel.dataset.settingsPanel));
-  const tab = known.has(name) ? name : "settings";
-  for (const button of document.querySelectorAll("[data-settings-tab]")) {
-    button.setAttribute("aria-selected", String(button.dataset.settingsTab === tab));
-  }
-  for (const panel of panels) {
-    panel.hidden = panel.dataset.settingsPanel !== tab;
-  }
-  const title = document.getElementById("settings-title");
-  const titles = { about: "About", sync: "Sync" };
-  if (title) title.textContent = titles[tab] || "Settings";
+const settingsRail = $(".settings-rail");
+const settingsNav = $(".settings-tabs");
+const settingsBack = $("[data-settings-back]");
+const settingsTabs = $$("[data-settings-tab]");
+const settingsPanels = $$("[data-settings-panel]");
+let lastSection = "settings";
+
+for (const version of $$("[data-settings-version]")) version.textContent = `v${APP_VERSION}`;
+$("#summary-updates").textContent = `Omacus v${APP_VERSION}`;
+
+function compactSettings() {
+  return el.settings.clientWidth < 800 || el.settings.clientHeight < 470;
 }
+
+function showSettingsTab(name, resizing = false) {
+  const compact = compactSettings();
+  const index = compact && !name;
+  if (name) lastSection = name;
+  const current = settingsTabs.find(button => button.dataset.settingsTab === lastSection);
+  el.settings.classList.toggle("compact", compact);
+  settingsRail.hidden = compact && !index;
+  settingsBack.hidden = !compact || index;
+  $("#settings-title").textContent = index ? "Settings" : $(`#section-${lastSection}`).textContent;
+  if (!resizing) $("[data-reset-confirmation]").hidden = true;
+  settingsNav.setAttribute("role", compact ? "navigation" : "tablist");
+  if (compact) settingsNav.removeAttribute("aria-orientation");
+  else settingsNav.setAttribute("aria-orientation", "vertical");
+  for (const button of settingsTabs) {
+    if (compact) {
+      button.removeAttribute("role");
+      button.removeAttribute("aria-selected");
+      button.tabIndex = 0;
+    } else {
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", String(button === current));
+      button.tabIndex = button === current ? 0 : -1;
+    }
+  }
+  for (const panel of settingsPanels) {
+    panel.hidden = index || panel.dataset.settingsPanel !== lastSection;
+    panel.setAttribute("role", compact ? "region" : "tabpanel");
+    panel.setAttribute("aria-labelledby", "settings-title");
+    if (!panel.hidden && !resizing) panel.scrollTop = 0;
+  }
+  if (resizing && document.activeElement.closest("[data-settings-panel]")) return;
+  (settingsBack.hidden ? current : settingsBack).focus();
+}
+
+settingsBack.addEventListener("click", () => showSettingsTab());
+$("[data-show-updates]").addEventListener("click", () => showSettingsTab("updates"));
+settingsNav.addEventListener("keydown", event => {
+  const buttons = settingsTabs.filter(button => !button.hidden);
+  const at = buttons.indexOf(event.target);
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+  if (next == null || at < 0) return;
+  event.preventDefault();
+  const button = buttons[(next + buttons.length) % buttons.length];
+  if (compactSettings()) button.focus();
+  else showSettingsTab(button.dataset.settingsTab);
+});
+
+new ResizeObserver(() => {
+  if (el.settings.hidden) return;
+  if (compactSettings() !== el.settings.classList.contains("compact")) showSettingsTab(lastSection, true);
+  if (document.activeElement.closest("[data-settings-panel]")) document.activeElement.scrollIntoView({ block: "nearest" });
+}).observe(el.settings);
+
+const shortcutRows = $$(".shortcut-list div");
+if (/Mac|iPad|iPhone/.test(navigator.platform)) {
+  for (const key of $$(".shortcut-list dt")) key.textContent = key.textContent.replace("Ctrl", "Cmd");
+}
+$("[data-shortcut-search]").addEventListener("input", event => {
+  const query = event.target.value.toLowerCase().replace(/\s/g, "");
+  for (const row of shortcutRows) row.hidden = !row.textContent.toLowerCase().replace(/\s/g, "").includes(query);
+  $("[data-no-shortcuts]").hidden = shortcutRows.some(row => !row.hidden);
+});
 
 function showBuildHash() {
   const node = $("[data-build-hash]");
@@ -865,12 +937,12 @@ function showBuildHash() {
 
 let settingsOpener = null;
 
-const SETTINGS_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const SETTINGS_FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function settingsFocusable(root) {
   if (!root) return [];
   return [...root.querySelectorAll(SETTINGS_FOCUSABLE)].filter((node) => {
-    if (node.closest("[hidden]")) return false;
+    if (!node.getClientRects().length || node.matches("input[type=radio]:not(:checked)")) return false;
     // The backdrop stays clickable, and it is not a tab stop.
     return node.getAttribute("tabindex") !== "-1";
   });
@@ -905,26 +977,19 @@ function focusSettingsDialog() {
   place();
 }
 
-function openSettings(tab = "settings") {
+function openSettings(tab) {
   closeMenu();
   if (!el.settings) return;
   const opening = el.settings.hidden;
-  const select = $("[data-setting=theme]", el.settings);
-  const hide = $("[data-setting=hide-answers]", el.settings);
-  if (select) select.value = settings.theme;
-  if (hide) hide.checked = settings.hideAnswers;
-  const typing = $("[data-setting=type-on-open]", el.settings);
-  if (typing) typing.checked = typeOnOpen();
-  const lockAfter = $("[data-setting=lock-minutes]", el.settings);
-  if (lockAfter) lockAfter.value = String(settings.lockMinutes ?? 5);
-  updateThemeNote();
-  showBuildHash();
-  showSettingsTab(tab);
-  el.settings.hidden = false;
   if (opening) {
     settingsOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    focusSettingsDialog();
+    lastSection = "settings";
   }
+  updateSettingsControls();
+  showBuildHash();
+  el.settings.hidden = false;
+  showSettingsTab(tab);
+  if (opening) focusSettingsDialog();
 }
 
 function closeSettings() {
@@ -933,7 +998,7 @@ function closeSettings() {
   $("[data-reset-confirmation]", el.settings).hidden = true;
   const back = settingsOpener;
   settingsOpener = null;
-  if (back && document.contains(back)) back.focus();
+  if (back && document.contains(back)) back.focus({ preventScroll: true });
 }
 
 addEventListener("focusin", () => {
@@ -966,8 +1031,6 @@ function toggleAnswers() {
   settings.hideAnswers = !settings.hideAnswers;
   saveSettings();
   applySettings();
-  const hide = el.settings && $("[data-setting=hide-answers]", el.settings);
-  if (hide) hide.checked = settings.hideAnswers;
   toast(settings.hideAnswers ? "Answers sit after each line." : "Answers are in the column.");
 }
 
@@ -979,10 +1042,9 @@ $("[data-setting=theme]")?.addEventListener("change", (e) => {
   settings.theme = e.target.value;
   saveSettings();
   applySettings();
-  updateThemeNote();
 });
-$("[data-setting=hide-answers]")?.addEventListener("change", (e) => {
-  settings.hideAnswers = e.target.checked;
+$(".answer-choice").addEventListener("change", (e) => {
+  settings.hideAnswers = e.target.value === "inline";
   saveSettings();
   applySettings();
 });
@@ -994,6 +1056,7 @@ $("[data-setting=lock-minutes]")?.addEventListener("change", (e) => {
   const minutes = Number(e.target.value);
   settings.lockMinutes = Number.isFinite(minutes) ? Math.max(0, Math.min(240, minutes)) : 5;
   saveSettings();
+  updateSettingsControls();
   noteActivity();
 });
 
@@ -4318,7 +4381,7 @@ async function action(name) {
     setDrawer(false);
     globalThis.omacusShowJoin?.();
   } else if (name === "settings") {
-    openSettings("settings");
+    openSettings();
   } else if (name === "about") {
     openSettings("about");
   } else if (name === "close-settings") {
@@ -5313,6 +5376,7 @@ document.addEventListener("click", (e) => {
   const button = e.target.closest?.("[data-action]");
   const tab = e.target.closest?.("[data-settings-tab]");
   if (tab) showSettingsTab(tab.dataset.settingsTab);
+  if (button?.dataset.action === "settings") button.focus({ preventScroll: true });
   if (button) action(button.dataset.action);
   const submenu = e.target.closest?.("[data-menu-open]");
   if (submenu && el.menu?.contains(submenu)) {
@@ -5384,6 +5448,13 @@ function inNameField(target) {
 addEventListener(
   "keydown",
   (e) => {
+    if (!el.settings.hidden) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        if (e.key === "\\" && pagesReady && !nestedDialogOpen()) toggleAnswers();
+        if ([",", "\\", "j", "p", "b", "f"].includes(e.key.toLowerCase())) e.preventDefault();
+      }
+      return;
+    }
     if (e.key === "Escape" && !pageFindBar.hidden && (pageFindBar.contains(e.target) || view.hasFocus)) {
       e.preventDefault(); e.stopPropagation(); closePageFind(); return;
     }
@@ -5498,7 +5569,9 @@ addEventListener("keydown", (e) => {
       return;
     }
     if (el.settings && !el.settings.hidden) {
-      closeSettings();
+      if (!$("[data-reset-confirmation]").hidden) action("cancel-reset");
+      else if (!settingsBack.hidden) showSettingsTab();
+      else closeSettings();
       return;
     }
     if (el.pick && !el.pick.hidden) {
@@ -5908,7 +5981,15 @@ function offerUpdate() {
   if (!navigator.serviceWorker.controller) return;
   const banner = $("[data-update-banner]");
   if (banner) banner.hidden = false;
+  $("#summary-updates").textContent = "Update ready";
+  $("[data-update-note]").textContent = "An update is ready. Reload to use it.";
+  $("[data-settings-reload]").hidden = false;
 }
+
+$("[data-settings-reload]").addEventListener("click", () => {
+  closeSettings();
+  applyUpdate();
+});
 
 function watchUpdate(reg) {
   let controller = navigator.serviceWorker.controller;
