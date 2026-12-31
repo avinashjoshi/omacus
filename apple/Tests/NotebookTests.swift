@@ -224,23 +224,24 @@ final class NotebookTests: XCTestCase {
         await workspace.open()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = try XCTUnwrap(scene.keyWindow)
-        let parent = try XCTUnwrap(window.rootViewController)
+        let presenter = try XCTUnwrap(window.rootViewController)
+        let parent = UIViewController()
+        parent.modalPresentationStyle = .overFullScreen
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
+        presenter.present(parent, animated: false)
         defer {
             controller.view.endEditing(true)
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
+            parent.dismiss(animated: false)
         }
         let scale = min(1, window.bounds.width / 820, window.bounds.height / 580)
         controller.view.layer.anchorPoint = .zero
         controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 580)
         controller.view.transform = CGAffineTransform(scaleX: scale, y: scale)
         controller.view.layoutIfNeeded()
-        try await waitFor { workspace.editor != nil }
+        try await waitFor { workspace.editor?.window != nil }
         let editor = try XCTUnwrap(workspace.editor)
         XCTAssertTrue(editor.window === window && window.isKeyWindow)
         try await typeAndResize(editor, in: controller, window: window, workspace: workspace)
