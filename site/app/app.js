@@ -3678,7 +3678,6 @@ function showRenameMenu(view, x, y, utf16) {
   view.dispatch({});
 }
 
-// The Rename button in the top bar, shown on a phone while the caret is on a name.
 function syncRenameButton() {
   const button = document.querySelector(".rename-bar");
   if (!button) return;

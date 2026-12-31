@@ -3223,10 +3223,6 @@ body.answers-inline .res {
     padding-left: var(--space-1);
   }
 
-  .bar .rename-bar {
-    padding-inline: var(--space-2);
-  }
-
   .rail,
   .side-resize {
     display: none !important;
@@ -3375,13 +3371,6 @@ body.answers-inline .res {
 @media (pointer: coarse), (max-width: 760px) {
   .app-page .cm-editor .cm-content {
     font-size: max(16px, 1em);
-  }
-
-  .rename-bar {
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 12px;
   }
 
   .rename-pop input {
@@ -3541,10 +3530,6 @@ body.answers-inline .res {
   }
   .bar .sync-chip-word {
     white-space: normal;
-  }
-  .bar .rename-bar {
-    padding-inline: var(--space-1);
-    font-size: var(--type-caption);
   }
 }
 
@@ -4754,6 +4739,13 @@ html[data-island="tall"] .bar {
 @media (pointer: coarse) and (min-width: 761px) {
   .app-page {
     --side-w: min(var(--saved-side, 280px), 100vw - 608px);
+  }
+
+  .rename-bar {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 var(--space-3);
   }
 }
 
