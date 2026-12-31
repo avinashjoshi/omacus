@@ -121,7 +121,7 @@ The editor is monospace (JetBrains Mono, bundled, 16px). UI chrome uses bundled 
 
 Weights: regular for body, medium is not a separate file on desktop. Don't bold a whole sentence to make it important. Use the title size, or the accent, once.
 
-The editor size (`FONT_SIZE`, 16) and the answer column geometry stay put. A design change does not reflow a page someone has open.
+Desktop keeps the editor at 16px (`FONT_SIZE`) with 24px body rows. The width of an answer never sets the width of the page.
 
 ## Spacing
 
@@ -344,6 +344,15 @@ The page fills the sheet. Focusing it shows the caret, not a ring, a shadow, or 
 
 Do: keep the accent focus ring on buttons, menus, sidebar rows, and fields. Keep `img.cm-widgetBuffer` inline, so a short line holds its answer beside the text.
 Don't: outline the editor, or restyle the empty-page hint. It stays secondary text.
+
+### Desktop notebook
+
+The page name, its folder when there’s room, sync status and ⋯ share a single row level with the sidebar toggle. Reserve the status space even while it’s empty. Leave 12px between the vault picker, search and the compact page list. If the preferred sidebar would leave less than 420px for the notebook, show the 48px rail. Ctrl+B opens the list temporarily; returning to a wider window restores the preferred width and visibility.
+
+Aligned answers end at a shared edge at most 832px from the start of the text. Keep the 24px left inset and 32px gap. Draw a quiet rule only on the active line when there’s room. Inline uses the available width and follows the expression instead.
+
+Do: keep an answer with the last row of its formula. If it won’t fit, give it as many rows as it needs directly below. Copy the full result without inserting display line breaks.
+Don’t: shorten an amount, resize the column while typing, or give a status change a second title row.
 
 ### Current line on a phone
 
