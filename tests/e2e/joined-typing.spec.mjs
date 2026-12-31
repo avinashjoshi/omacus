@@ -224,7 +224,7 @@ test("desktop and web keep each other's lines while both type", async ({ browser
 
     // Renamed on the web, renamed on the desktop.
     await page.locator(".side-row", { hasText: "Tins" }).first().click({ button: "right" });
-    await page.getByText("Rename", { exact: true }).locator("visible=true").first().click();
+    await page.getByRole("menuitem", { name: "Rename folder…" }).click();
     await page.locator("[data-rename-input]").fill("Tin shelf");
     await page.keyboard.press("Enter");
     await expect.poll(async () => !!(await deskFolder("Tin shelf")), { timeout: 15000 }).toBe(true);

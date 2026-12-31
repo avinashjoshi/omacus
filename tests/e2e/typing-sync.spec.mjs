@@ -160,7 +160,7 @@ test("a line from the other phone lands while this one is typing", async ({ brow
     // A rename is a later change than the folder itself. It was sent with the
     // number the folder was made with, and the other phone kept the old name.
     await phoneA.locator(".side-row", { hasText: "Tins" }).first().click({ button: "right" });
-    await phoneA.getByText("Rename", { exact: true }).locator("visible=true").first().click();
+    await phoneA.getByRole("menuitem", { name: "Rename folder…" }).click();
     await phoneA.locator("[data-rename-input]").fill("Tin shelf");
     await phoneA.keyboard.press("Enter");
     await expect.poll(() => folderRows(phoneB), { timeout: 30000 }).toContain("Tin shelf");

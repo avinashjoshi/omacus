@@ -19,12 +19,12 @@ import {
   moveCompletionSelection, startCompletion, completionStatus,
 } from "./editor.js";
 import {
-  appendMissing, canNest, collectPageIds, coveringLock, createFolder, expandFolder, expandTo, folderOf, folders, fromPages,
+  appendMissing, canNest, coveringLock, createFolder, expandFolder, expandTo, folderOf, folders, freshName, fromPages,
   insertNode, moveSibling, pageIds, pagesUnder, place, removeNode, renameFolder, sanitize, siblingEnds, syncedTree, toggleFolder,
   validDrop,
-  visible,
+  entryOf, nameTaken, pageTitleEdit, promoteContents, visible,
 } from "./tree.js";
-import { placeRowMenu, swallowDrawerTap } from "./layer.js";
+import { command, itemIcon, itemLabel, part, placeRowMenu, segments, swallowDrawerTap } from "./layer.js";
 import {
   ready as storeReady, get as storeGet, set as storeSet, remove as storeRemove, adopt as storeAdopt,
   drained as storeDrained, keys as storeKeys, persistGranted, reset as storeReset, selfTab, PREFIX, CHANNEL, RESET_NOTICE,
@@ -129,15 +129,10 @@ const el = {
   settings: $("[data-settings]"),
   pagePreview: $("[data-page-preview]"),
   pagePreviewBody: $("[data-page-preview-body]"),
-  move: $("[data-move]"),
-  moveList: $("[data-move-list]"),
-  syncDest: $("[data-sync-dest]"),
-  syncDestList: $("[data-sync-dest-list]"),
+  item: $("[data-item-sheet]"),
   syncMove: $("[data-sync-move]"),
   syncMoveTitle: $("[data-sync-move-title]"),
   syncMoveDetail: $("[data-sync-move-detail]"),
-  rename: $("[data-rename]"),
-  renameInput: $("[data-rename-input]"),
   switcher: $("[data-switcher]"),
   switcherQuery: $("[data-switcher-query]"),
   switcherHits: $("[data-switcher-hits]"),
@@ -348,11 +343,18 @@ function lockNow(quiet = false) {
     el.confirmText.textContent = "";
     sourceReview = null;
   }
+  closeLock();
+  closeRowMenu();
+  closeItem();
+  if (!el.handleDialog.hidden) closeHandleDialog(false);
+  crossUndo = null;
+  el.toast.replaceChildren();
+  el.toast.hidden = true;
   plains.clear();
   pageKeys.clear();
   folderKeys.clear();
   editorStates.clear();
-  shownId = null;
+  if (pageConcealed(shownId)) shownId = null;
   closePagePreview();
   closeSwitcher();
   if (!quiet) {
@@ -371,60 +373,35 @@ function refuseConcealed() {
   return false;
 }
 
-function spotCover(spot) {
-  if (!spot || spot.kind === "root") return null;
-  if (spot.kind === "into") return coveringLock(state.tree, spot.id);
-  const parent = folderOf(state.tree, spot.id);
-  return parent ? coveringLock(state.tree, parent) : null;
-}
-
-function movingPages(id) {
-  return folders(state.tree).some((folder) => folder.id === id) ? pagesUnder(state.tree, id) : [id];
-}
-
-function canMoveLocked(id, spot) {
-  const cover = spotCover(spot);
-  if (!cover || folderKeys.has(cover.id)) return true;
-  return movingPages(id).every((pid) => individualLock(pid) || (isLock(state.texts.get(pid) ?? "") && !plains.has(pid)));
-}
-
-function rebindPage(id, oldId) {
-  const next = coveringLock(state.tree, id);
-  const nextId = next?.id ?? null;
-  if (nextId === oldId || individualLock(id)) return;
-  if (next && folderKeys.has(next.id)) {
-    const plain = plains.has(id) ? plains.get(id) : isLock(state.texts.get(id) ?? "") ? null : state.texts.get(id) ?? "";
-    if (plain == null) return;
-    const sealed = sealWith(folderKeys.get(next.id), next.lock, plain, id);
-    if (!sealed) return;
-    state.texts.set(id, sealed);
-    plains.set(id, plain);
-    pageKeys.delete(id);
-    saveSheet(id);
-  } else if (!next && plains.has(id)) {
-    state.texts.set(id, plains.get(id));
-    plains.delete(id);
-    pageKeys.delete(id);
-    saveSheet(id);
-  }
-}
-
 function applyPlace(id, spot) {
-  if (!canMoveLocked(id, spot)) {
-    toast("Unlock the folder before moving a page into it.");
+  const tree = structuredClone(state.tree);
+  if (!place(tree, id, spot)) return false;
+  const old = folderOf(state.tree, id);
+  const parent = folderOf(tree, id);
+  const node = entryOf(tree, id);
+  if (old === parent && store.get("order:" + parent) === "az") {
+    toast("Choose Manual in Folder settings to reorder pages.");
     return false;
   }
-  const before = movingPages(id).map((pid) => [pid, coveringLock(state.tree, pid)?.id ?? null]);
-  if (!place(state.tree, id, spot)) return false;
-  for (const [pid, oldId] of before) rebindPage(pid, oldId);
-  syncOrder();
+  if (coveringLock(state.tree, old)?.id !== coveringLock(tree, parent)?.id) {
+    toast("This move would change folder password protection.");
+    return false;
+  }
+  if (node.type === "folder" && nameTaken(tree, parent, node.name, id)) {
+    toast("A folder here already has that name.");
+    return false;
+  }
+  state.tree = tree;
   saveIndex();
-  if (state.active && pageIds(state.tree).includes(state.active)) showSheet();
   return true;
 }
 
 function closeLock() {
-  if (el.lock) el.lock.hidden = true;
+  if (el.lock) {
+    el.lock.hidden = true;
+    el.lockTitle.textContent = "";
+    el.lockCurrent.value = el.lockPassword.value = el.lockConfirm.value = "";
+  }
   pendingNew = null;
 }
 
@@ -439,14 +416,16 @@ function openLock(mode, id) {
   el.lock.dataset.id = id;
   const copy = {
     "create-page": ["Lock page", PASSWORD_NUDGE, "Lock"],
-    "create-folder": ["Lock folder", `One password locks every page in this folder. ${PASSWORD_NUDGE}`, "Lock"],
+    "create-folder": ["Lock folder", `Protect pages without their own password. Folder names stay visible. ${PASSWORD_NUDGE}`, "Lock"],
+    "unlock-page": ["Unlock page", "Enter the password to unlock this page.", "Unlock"],
     "unlock-folder": ["Unlock folder", "Enter the password to open the pages in this folder.", "Unlock"],
     "change-page": ["Change password", PASSWORD_NUDGE, "Change"],
     "change-folder": ["Change password", PASSWORD_NUDGE, "Change"],
     "remove-page": ["Remove lock", "Enter the password. The page stays on this device, without a lock.", "Remove lock"],
     "remove-folder": ["Remove lock", "Pages in this folder will be stored without a password.", "Remove lock"],
   }[mode] || ["Lock", PASSWORD_NUDGE, "Lock"];
-  if (el.lockTitle) el.lockTitle.textContent = copy[0];
+  const node = entryOf(state.tree, id);
+  if (el.lockTitle) el.lockTitle.textContent = node ? `${copy[0]} · ${entryName(node)}` : copy[0];
   if (el.lockDetail) el.lockDetail.textContent = copy[1];
   if (el.lockYes) {
     el.lockYes.textContent = copy[2];
@@ -458,7 +437,7 @@ function openLock(mode, id) {
   const remove = mode.startsWith("remove");
   if (el.lockCurrent) el.lockCurrent.hidden = !change;
   if (el.lockPassword) el.lockPassword.hidden = false;
-  if (el.lockConfirm) el.lockConfirm.hidden = remove || mode === "unlock-folder";
+  if (el.lockConfirm) el.lockConfirm.hidden = remove || mode.startsWith("unlock");
   for (const input of [el.lockCurrent, el.lockPassword, el.lockConfirm]) {
     if (input) input.value = "";
   }
@@ -483,6 +462,8 @@ function submitLock() {
   const mode = el.lock?.dataset.mode;
   const id = el.lock?.dataset.id;
   if (!mode || !id) return;
+  const node = entryOf(state.tree, id);
+  if (!node || !mode.endsWith("-" + node.type)) return lockError("That page or folder is gone.");
   if (!engineReady) {
     lockError("Still loading the engine.");
     return;
@@ -497,6 +478,7 @@ function submitLock() {
   }
   let error = null;
   if (mode === "create-page") error = lockPage(id, password);
+  else if (mode === "unlock-page") error = unlockPage(id, password);
   else if (mode === "create-folder") error = lockFolder(id, password);
   else if (mode === "unlock-folder") error = unlockFolder(id, password);
   else if (mode === "change-page") error = changePagePassword(id, current, password);
@@ -514,9 +496,8 @@ function submitLock() {
     lockNow();
     return;
   }
-  if (mode === "unlock-folder" && folder) {
-    pendingNew = null;
-    addSheet("", { parent: folder.parent });
+  if (mode === "unlock-folder" && folder && entryOf(state.tree, folder.parent)?.type === "folder") {
+    return createPage(folder.text, { parent: folder.parent });
   }
   saveIndex();
   showSheet();
@@ -591,6 +572,7 @@ function lockFolder(id, password) {
   const self = coveringLock(state.tree, id);
   if (self?.id === id) return "This folder is already locked.";
   if (self) return "A folder around this one is already locked.";
+  if (entryOf(state.tree, id).children.some(child => child.lock)) return "A subfolder already has its own password.";
   const created = parseLockResult(lockCreate(password));
   if (!created.ok) return created.error;
   setFolderLock(id, created.wrap);
@@ -831,7 +813,7 @@ function applySharedPrefs(prefs) {
 function applySettings() {
   const name = themeName();
   document.documentElement.dataset.appTheme = name;
-  document.body.classList.toggle("answers-inline", settings.hideAnswers);
+  applyAnswerLayout();
   syncThemeChrome();
   updateSettingsControls();
 }
@@ -855,6 +837,18 @@ function updateSettingsControls() {
   $("[data-lock-example]").textContent = minutes
     ? `Example: Last activity at 10:00. Locks again at ${time}.`
     : "With Never selected, inactivity won’t lock your pages. Use Lock now when you’re done.";
+}
+
+let output = null;
+
+function answersInline(id) {
+  const layout = store.get("answers:" + id);
+  return layout === "inline" || (layout !== "column" && settings.hideAnswers);
+}
+
+function applyAnswerLayout() {
+  document.body.classList.toggle("answers-inline", answersInline(state.active));
+  if (output) el.pagePreviewBody.classList.toggle("answers-inline", answersInline(output.id));
 }
 
 const settingsRail = $(".settings-rail");
@@ -954,7 +948,7 @@ function settingsFocusable(root) {
 }
 
 function nestedDialogOpen() {
-  return [el.switcher, el.lock, el.syncMove, el.syncDest, el.move, el.rename, el.handleDialog, el.pick, el.confirm, el.rowMenu]
+  return [el.switcher, el.lock, el.syncMove, el.item, el.handleDialog, el.pick, el.confirm, el.rowMenu]
     .some((node) => node && !node.hidden);
 }
 
@@ -1033,10 +1027,18 @@ addEventListener("keydown", (event) => {
 }, true);
 
 function toggleAnswers() {
+  const key = "answers:" + state.active;
+  const current = store.get(key);
+  if (el.settings.hidden && (current === "column" || current === "inline")) {
+    store.set(key, current === "inline" ? "column" : "inline");
+    applyAnswerLayout();
+    toast(current === "column" ? "Answers sit after each line on this page." : "Answers are in the column on this page.");
+    return;
+  }
   settings.hideAnswers = !settings.hideAnswers;
   saveSettings();
   applySettings();
-  toast(settings.hideAnswers ? "Answers sit after each line." : "Answers are in the column.");
+  toast(settings.hideAnswers ? "Answers sit after each line by default." : "Answers are in the column by default.");
 }
 
 applySettings();
@@ -1119,9 +1121,9 @@ let librarySeeded = false;
 // The folders, the order, and the short names as sync last heard of them.
 let indexNoted = null;
 
-function saveIndex() {
+function saveIndex(notify = true) {
   syncOrder();
-  store.set("index", JSON.stringify({
+  const saved = store.set("index", JSON.stringify({
     order: state.order,
     active: state.active,
     tree: state.tree,
@@ -1131,11 +1133,12 @@ function saveIndex() {
   // A new folder, a move, or a rename changes no page text, so nothing told
   // sync about it. It only left this device with the next line typed.
   const shape = JSON.stringify([state.tree, [...state.handles]]);
-  if (shape === indexNoted) return;
+  if (shape === indexNoted) return saved;
   const first = indexNoted === null;
   indexNoted = shape;
   // The copy sync is installing is not this device's own change.
-  if (!first && !applyingRemote) noteSyncEdit();
+  if (notify && !first && !applyingRemote) noteSyncEdit();
+  return saved;
 }
 
 function installLibrary(lib) {
@@ -1396,10 +1399,6 @@ function herePhrase() {
   return `this ${place}`.replace(/\s+/g, " ").trim();
 }
 
-function closeSyncDest() {
-  if (el.syncDest) el.syncDest.hidden = true;
-}
-
 function closeSyncMove() {
   if (el.syncMove) el.syncMove.hidden = true;
   pendingMove = null;
@@ -1413,60 +1412,15 @@ function syncDestinations() {
   ];
 }
 
-function openMoveTo(ids) {
-  const unique = [...new Set(ids)].filter((id) => pageIds(state.tree).includes(id));
-  if (!unique.length) return;
-  if (syncPlaces && typeof syncPlaces.move === "function") {
-    openSyncDest(unique);
-    return;
-  }
-  if (unique.length === 1) openMove(unique[0]);
-}
-
-function openSyncDest(ids) {
-  const unique = [...new Set(ids)].filter((id) => pageIds(state.tree).includes(id));
-  if (!unique.length || !el.syncDest || !el.syncDestList) return;
-  const places = new Set(unique.map(syncSectionOf));
-  el.syncDestList.replaceChildren();
-  for (const dest of syncDestinations()) {
-    if (places.size === 1 && places.has(dest.id)) continue;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = dest.label;
-    button.addEventListener("click", () => {
-      closeSyncDest();
-      askSyncMove(unique, dest.id === "vault");
-    });
-    el.syncDestList.append(button);
-  }
-  for (const folder of folders(state.tree)) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = folder.name;
-    button.addEventListener("click", () => {
-      closeSyncDest();
-      for (const id of unique) {
-        if (folderOf(state.tree, id) !== folder.id) applyPlace(id, { kind: "into", id: folder.id });
-      }
-      renderSidebar();
-    });
-    el.syncDestList.append(button);
-  }
-  if (!el.syncDestList.childElementCount) {
-    if (unique.length === 1) openMove(unique[0]);
-    return;
-  }
-  el.syncDest.hidden = false;
-  el.syncDestList.querySelector("button")?.focus();
-}
-
 function askSyncMove(ids, inVault) {
-  const unique = [...new Set(ids)].filter((id) => pageIds(state.tree).includes(id));
+  const destination = inVault ? "vault" : "local";
+  const unique = [...new Set(ids)].filter(id => state.order.includes(id) && syncSectionOf(id) !== destination);
   if (!unique.length || !syncPlaces || !el.syncMove) return;
+  if (unique.some(id => coveringLock(state.tree, id))) return toast("This move could change folder password protection.");
   const name = syncPlaces.vaultName || "My pages";
   const place = herePhrase();
   const many = unique.length > 1;
-  pendingMove = { ids: unique, inVault };
+  pendingMove = { ids: unique, inVault, source: unique.map(stamp) };
   if (inVault) {
     el.syncMoveTitle.textContent = many
       ? `Move ${unique.length} pages into ${name}?`
@@ -1491,8 +1445,9 @@ function commitSyncMove() {
     closeSyncMove();
     return;
   }
-  const { ids, inVault } = pendingMove;
+  const { ids, inVault, source } = pendingMove;
   closeSyncMove();
+  if (ids.some((id, i) => stamp(id) !== source[i] || coveringLock(state.tree, id))) return toast(changedItem);
   syncPlaces.move(ids, inVault);
   sidePick.clear();
   const where = inVault ? (syncPlaces.vaultName || "My pages") : (syncPlaces.here || "On this computer");
@@ -1501,7 +1456,11 @@ function commitSyncMove() {
     : `Moved ${ids.length} pages to ${where}.`;
   toast(message, {
     label: "Undo",
-    run: () => syncPlaces.move(ids, !inVault),
+    run() {
+      if (!syncPlaces?.move || ids.some(id => !state.order.includes(id) || coveringLock(state.tree, id) ||
+        syncSectionOf(id) !== (inVault ? "vault" : "local"))) return toast("The pages changed. Nothing was undone.");
+      syncPlaces.move(ids, !inVault);
+    },
   }, 10000);
   renderSidebar();
 }
@@ -1895,7 +1854,7 @@ function addSheet(text, { select = true, parent, destination } = {}) {
   }
   const cover = folder ? coveringLock(state.tree, folder) : null;
   if (cover && !folderKeys.has(cover.id) && !isLock(text)) {
-    pendingNew = { parent: folder };
+    pendingNew = { parent: folder, text };
     openLock("unlock-folder", cover.id);
     toast("Unlock the folder before adding a page.");
     return null;
@@ -2075,12 +2034,15 @@ function snapshotOthers(edits) {
 function applyEdits(edits, blurb, cursor) {
   if (!edits?.length) return;
   const id = state.active;
+  if (edits.some(edit => edit.id !== id && pageProtected(edit.id))) {
+    return toast("A password-protected page would change. Nothing was renamed.");
+  }
   const beforeText = view.state.doc.toString();
   const beforeHandle = state.handles.get(id) || "";
   const others = snapshotOthers(edits);
   const mine = edits.find((edit) => edit.id === id);
   const afterText = mine ? mine.text : beforeText;
-  crossUndo = { id, beforeText, afterText, beforeHandle, others, armed: true };
+  crossUndo = { id, beforeText, afterText, beforeHandle, others, edits, armed: true };
   for (const edit of edits) {
     if (edit.id === id) {
       if (edit.handle) state.handles.set(id, edit.handle);
@@ -2091,26 +2053,40 @@ function applyEdits(edits, blurb, cursor) {
   saveIndex();
   if (afterText !== beforeText) {
     applyingRename = true;
-    const change = { changes: { from: 0, to: view.state.doc.length, insert: afterText } };
+    const change = { changes: changedSpan(beforeText, afterText) };
     if (cursor != null) change.selection = { anchor: cursor };
     view.dispatch(change);
     applyingRename = false;
   } else {
-    toast(blurb || "Updated", { label: "Undo", run: restoreCrossUndo });
+    const undo = crossUndo;
+    toast(blurb || "Updated", { label: "Undo", run: () => {
+      if (crossUndo === undo) restoreCrossUndo();
+    } });
     refreshAnswers();
   }
+}
+
+function canRestoreEdits(undo) {
+  const valid = undo.edits.every(edit => {
+    if (edit.id === undo.id) return edit.handle === state.handles.get(edit.id);
+    const live = state.texts.has(edit.id);
+    const text = live ? state.texts.get(edit.id) : loadTrash().find(item => item.id === edit.id)?.text;
+    return edit.id !== state.active && text === edit.text && state.handles.get(edit.id) === edit.handle;
+  });
+  if (!valid) toast("The affected pages changed. Other pages were left alone.");
+  return valid;
 }
 
 function restoreCrossUndo() {
   const undo = crossUndo;
   crossUndo = null;
-  if (!undo) return;
+  if (!undo || !canRestoreEdits(undo)) return;
   if (state.active === undo.id && undo.beforeText !== undo.afterText && view.state.doc.toString() === undo.afterText) {
     applyingRename = true;
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: undo.beforeText } });
     applyingRename = false;
   }
-  if ((state.handles.get(undo.id) || "") !== undo.beforeHandle) state.handles.set(undo.id, undo.beforeHandle);
+  if (undo.edits.some(edit => edit.id === undo.id)) state.handles.set(undo.id, undo.beforeHandle);
   for (const other of undo.others) writePageEdit(other);
   saveIndex();
   renderSidebar();
@@ -2123,6 +2099,7 @@ function noteCrossUndo(update) {
   if (!undone || update.state.doc.toString() !== crossUndo.beforeText) return;
   const undo = crossUndo;
   crossUndo = null;
+  if (!canRestoreEdits(undo)) return;
   if ((state.handles.get(undo.id) || "") !== undo.beforeHandle) state.handles.set(undo.id, undo.beforeHandle);
   for (const other of undo.others) writePageEdit(other);
   saveIndex();
@@ -2207,6 +2184,8 @@ function title(text) {
 function onStoreWrite(key, value) {
   if (EMBED || typeof key !== "string") return;
   storeAdopt(key, value);
+  if (key.startsWith("answers:")) return applyAnswerLayout();
+  if (key.startsWith("order:")) return renderSidebar({ keepPlace: true });
   const before = currentText();
   const mine = state.active;
   // A save from another tab reloads the library. The page open in this tab
@@ -2374,7 +2353,7 @@ function rememberOpenEditor() {
 function showSheet(sidebarOptions) {
   switchingPage = true;
   closeRename();
-  closeFolderRename();
+  applyAnswerLayout();
   closeRefPrompt();
   closeRenameMenu();
   refBase = null;
@@ -2496,6 +2475,30 @@ function syncSidebarRows(rows) {
   if (drag?.active) paintDrop();
 }
 
+function entryName(node) {
+  return node.type === "folder" ? node.name : pageLabel(node.id);
+}
+
+function orderedChildren(folder, order = store.get("order:" + folder.id)) {
+  if (order !== "az") return folder.children;
+  const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  const names = new Map(folder.children.map(node => [node.id, entryName(node)]));
+  return [...folder.children].sort((a, b) => collator.compare(names.get(a.id), names.get(b.id)));
+}
+
+function emptyFolder(entry) {
+  const row = part("div", "empty-folder", part("small", "", "No pages yet"));
+  row.dataset.kind = "empty";
+  row.dataset.id = entry.id;
+  row.style.setProperty("--depth", String(entry.depth));
+  const add = command("New page", () => newPageHere(entry.id));
+  const move = command("Move a page here…", () => pickPage(entry.id));
+  add.prepend(itemIcon("page"));
+  move.prepend(itemIcon("move"));
+  row.append(add, move);
+  return row;
+}
+
 function renderSidebar({ keepPlace = false } = {}) {
   renderVaultChoices();
   const rows = [];
@@ -2505,10 +2508,16 @@ function renderSidebar({ keepPlace = false } = {}) {
     ? { ...node, collapsed: false, children: expanded(node.children || []) } : node);
   const tree = query ? expanded(state.tree) : state.tree;
   if (state.shared) rows.push(pageRow("shared", state.shared.text, true, 0));
-  if (!syncPlaces) {
-    for (const entry of visible(tree)) {
-      rows.push(entry.type === "folder" ? folderRow(entry) : pageRow(entry.id, shownPlain(entry.id), false, entry.depth));
+  const appendTree = nodes => {
+    for (const entry of visible(nodes, orderedChildren)) {
+      if (entry.type === "folder") {
+        rows.push(folderRow(entry));
+        if (!query && !entry.collapsed && entry.empty) rows.push(emptyFolder(entry));
+      } else rows.push(pageRow(entry.id, shownPlain(entry.id), false, entry.depth, syncPlaces ? "synced" : null));
     }
+  };
+  if (!syncPlaces) {
+    appendTree(tree);
   } else {
     const local = new Set(syncPlaces.localIds || []);
     const known = new Set(pageIds(state.tree));
@@ -2522,9 +2531,7 @@ function renderSidebar({ keepPlace = false } = {}) {
     if (sidePick.size) rows.push(sidePickNote());
     if (sideScope === "all") rows.push(sideCaption(syncPlaces.vaultName || "My pages", "vault", vaultIds.length));
     if (sideScope !== "local" && (query || sideScope !== "all" || !sideCollapsed.vault)) {
-      for (const entry of visible(syncedTree(tree, local))) {
-        rows.push(entry.type === "folder" ? folderRow(entry) : pageRow(entry.id, shownPlain(entry.id), false, entry.depth, "synced"));
-      }
+      appendTree(syncedTree(tree, local));
     }
     if (sideScope === "all") rows.push(sideCaption("On this device", "local", hereIds.length));
     if (sideScope !== "vault" && (query || sideScope !== "all" || !sideCollapsed.local)) {
@@ -2564,6 +2571,7 @@ function renderSidebar({ keepPlace = false } = {}) {
   if (pagePreviewOpen) refreshPagePreview();
   if (preview && !scopedTrash().some(item => item.id === preview.id && item.text === preview.text)) clearPreview();
   refreshPendingNotice();
+  checkItemTarget();
 }
 
 function sideRow(kind, id, depth) {
@@ -2571,6 +2579,7 @@ function sideRow(kind, id, depth) {
   row.className = "side-row";
   row.dataset.kind = kind;
   row.dataset.id = id;
+  if (id === itemTarget) row.dataset.target = "true";
   row.style.setProperty("--depth", String(depth));
   return row;
 }
@@ -2654,7 +2663,7 @@ function pageRow(id, text, shared, depth, place) {
   row.append(name);
   if (!shared && place) row.dataset.place = place === "local" ? "local" : "synced";
   if (!shared && sidePick.has(id)) row.dataset.picked = "1";
-  if (!shared) row.append(moreButton("Page menu"));
+  if (!shared) row.append(moreButton(`Page menu for ${labelText}`));
   if (id === state.active && !preview) row.setAttribute("aria-current", "true");
   return row;
 }
@@ -2681,7 +2690,7 @@ function folderRow(entry) {
     icon.append(lockIcon(folderKeys.has(entry.id)));
     name.append(icon);
   }
-  row.append(chevron, name, moreButton("Folder menu"));
+  row.append(chevron, name, moreButton(`Folder menu for ${entry.name}`));
   return row;
 }
 
@@ -2855,7 +2864,6 @@ function clearPreview() {
 // Ctrl+P: the page rendered as notes, with each answer in brackets. This is what
 // prints. Esc, or Edit, returns to the plain-text page.
 let pagePreviewOpen = false;
-let output = null;
 
 function openPagePreview(id = state.active, row = null, fromSearch = false) {
   if (preview || !id || pageConcealed(id) || (id === "shared" ? !state.shared : !state.texts.has(id))) return;
@@ -2864,6 +2872,7 @@ function openPagePreview(id = state.active, row = null, fromSearch = false) {
   const drawer = el.page.classList.contains("drawer");
   if (drawer) setDrawer(false);
   output = { id, row, fromSearch, drawer };
+  applyAnswerLayout();
   el.editor.inert = true;
   pagePreviewOpen = true;
   el.pagePreview.hidden = false;
@@ -4601,19 +4610,14 @@ async function action(name) {
   } else if (name === "new") {
     flushSave();
     if (syncPlaces && sideScope === "all") {
+      if (el.workspace.classList.contains("collapsed")) setSide(true);
       renderCreateChoices();
       createMenu.hidden = false;
       createToggle.setAttribute("aria-expanded", "true");
       createMenu.querySelector("button")?.focus();
       return;
     }
-    if (addSheet("", syncPlaces ? { parent: null, destination: sideScope } : {})) {
-      showSheet();
-      view.focus();
-      // The phone drawer was covering the blank page, and the empty hint stays
-      // hidden while that drawer is open.
-      setDrawer(false);
-    }
+    createPage("", syncPlaces ? { parent: null, destination: sideScope } : {});
   } else if (name === "lock" || name === "lock-now") {
     const id = state.active;
     const choice = pageLockChoice(id);
@@ -4632,20 +4636,10 @@ async function action(name) {
   } else if (name === "gate-unlock") {
     submitGate();
   } else if (name === "new-folder") {
-    if (syncPlaces && sideScope !== "vault") {
-      chooseSideScope("vault");
-      toast("Folders are created in " + (syncPlaces.vaultName || "My pages") + ".");
-    }
     addFolder(null);
   } else if (name === "move-folder") {
     if (state.active && state.active !== "shared" && pageIds(state.tree).includes(state.active)) openMoveTo([state.active]);
     else toast("Open a page to move it.");
-  } else if (name === "close-move") {
-    closeMove();
-  } else if (name === "close-rename") {
-    closeFolderRename();
-  } else if (name === "rename-commit") {
-    commitFolderRename();
   } else if (name === "close-switcher") {
     closeSwitcher();
   } else if (name === "delete") {
@@ -4746,13 +4740,29 @@ function deletePage(id) {
 }
 
 function deleteFolder(id) {
-  const name = folders(state.tree).find((folder) => folder.id === id)?.name || "Folder";
-  if (!el.confirm) return;
-  el.confirmText.textContent = `Delete “${name}”? Pages inside move to Recently deleted, where they can be restored.`;
-  el.confirm.hidden = false;
-  confirmButton("Delete", false);
-  el.confirm.dataset.mode = "folder";
-  el.confirm.dataset.id = id;
+  const folder = entryOf(state.tree, id);
+  const ids = pageIds(folder.children);
+  const original = layoutKey(folder);
+  const reason = () => {
+    if (coveringLock(state.tree, id) || folder.children.some(child => child.lock) || ids.some(pageProtected)) {
+      return "This folder includes password protection. Delete is unavailable to keep those pages safe.";
+    }
+    if (ids.some(pid => syncSectionOf(pid) === "local")) return "Move device-only pages out of this folder first.";
+    if (ids.length + loadTrash().length > TRASH_CAP) return "There isn’t room in Recently deleted. Remove the folder to keep its pages instead.";
+    return "";
+  };
+  const blocked = reason();
+  const note = ids.length ? `${ids.length} ${ids.length === 1 ? "page goes" : "pages go"} to Recently deleted. To keep the pages, choose Remove folder.`
+    : "This folder has no pages.";
+  itemDialog("Delete folder and pages?", id, [part("p", "", note)], {
+    danger: true, save: blocked ? null : "Delete folder and pages",
+    submit() {
+      if (stamp(id) !== itemStamp || layoutKey(entryOf(state.tree, id)) !== original) return itemError(changedItem);
+      if (reason()) return itemError(reason());
+      commitDeleteFolder(id);
+    },
+  });
+  if (blocked) itemError(blocked);
 }
 
 // The button that says yes. It is the danger button only when the delete
@@ -4813,8 +4823,7 @@ function commitDelete() {
     return;
   }
   el.confirm.hidden = true;
-  if (el.confirm.dataset.mode === "folder") commitDeleteFolder(id);
-  else commitDeletePage(id);
+  commitDeletePage(id);
 }
 
 function dropPlaceholder() {
@@ -4891,22 +4900,30 @@ function acknowledgeFolderDeletes(sent) {
   else store.remove(FOLDER_DELETES);
 }
 
-function commitDeleteFolder(id) {
-  const taken = removeNode(state.tree, id);
-  if (!taken || taken.node.type !== "folder") {
-    if (taken) insertNode(state.tree, taken.parent, taken.index, taken.node);
-    return;
+async function commitDeleteFolder(id) {
+  if (itemBusy || applyingRemote) return itemError("Please try again when sync finishes.");
+  const original = layoutKey(state.tree);
+  const ids = pagesUnder(state.tree, id);
+  const pages = ids.map(pid => ({ id: pid, text: state.texts.get(pid), handle: state.handles.get(pid) }));
+  const previous = store.get(TRASH_KEY);
+  const trash = JSON.stringify([...pages, ...loadTrash().filter(t => !ids.includes(t.id))]);
+  itemBusy = true;
+  el.item.inert = true;
+  const ok = await store.set(TRASH_KEY, trash);
+  itemBusy = false;
+  el.item.inert = false;
+  if (!ok || applyingRemote || original !== layoutKey(state.tree) || store.get(TRASH_KEY) !== trash ||
+      pages.some(page => state.texts.get(page.id) !== page.text)) {
+    if (store.get(TRASH_KEY) === trash) await store.set(TRASH_KEY, previous || "[]");
+    return itemError(ok ? changedItem : saveFailed);
   }
+  closeItem();
+  const taken = removeNode(state.tree, id);
   const name = taken.node.name || "Folder";
   const deletedFolders = [id, ...folders(taken.node.children).map((folder) => folder.id)];
   const pendingDeletes = pendingFolderDeletes();
   for (const folder of deletedFolders) pendingDeletes[folder] = newId();
   store.set(FOLDER_DELETES, JSON.stringify(pendingDeletes));
-  const ids = collectPageIds(taken.node);
-  const pages = ids.map((pid) => ({ id: pid, text: state.texts.get(pid) ?? "" }));
-  const trash = loadTrash().filter((t) => !ids.includes(t.id));
-  for (const page of [...pages].reverse()) trash.unshift({ id: page.id, text: page.text });
-  saveTrash(trash);
   const pending = flushSave();
   for (const pid of ids) {
     forgetPage(pid);
@@ -4920,27 +4937,35 @@ function commitDeleteFolder(id) {
   folderKeys.delete(id);
   const active = state.active;
   syncOrder();
-  if (!state.order.includes(active)) {
+  let placeholder;
+  if (active !== "shared" && !state.order.includes(active)) {
     state.active = state.order[0] ?? null;
-    if (!state.active) addSheet("");
+    if (!state.active) placeholder = addSheet("");
   }
   saveIndex();
-  showSheet();
+  if (state.active !== active) showSheet();
+  else renderSidebar({ keepPlace: true });
+  const expected = layoutKey(state.tree);
   toast(`Deleted “${name}”.`, {
     label: "Undo",
     run() {
-      dropPlaceholder();
+      if (layoutKey(state.tree) !== expected || pages.some(page => state.texts.has(page.id) ||
+          !loadTrash().some(item => item.id === page.id && item.text === page.text))) {
+        return toast("The pages changed. Nothing was undone.");
+      }
+      if (placeholder) dropPlaceholder();
+      insertNode(state.tree, taken.parent, taken.index, taken.node);
+      syncOrder();
       saveTrash(loadTrash().filter((t) => !ids.includes(t.id)));
       for (const page of pages) {
         state.texts.set(page.id, page.text);
         saveSheet(page.id);
       }
       acknowledgeFolderDeletes(Object.fromEntries(deletedFolders.map((folder) => [folder, pendingDeletes[folder]])));
-      insertNode(state.tree, taken.parent, taken.index, taken.node);
-      syncOrder();
-      if (pages[0]) state.active = pages[0].id;
+      if (state.active !== "shared" && !state.order.includes(state.active)) state.active = active;
       saveIndex();
-      showSheet();
+      if (state.active !== shownId) showSheet();
+      else renderSidebar({ keepPlace: true });
       for (const page of pages) syncRestored(page.id);
     },
   });
@@ -5035,78 +5060,531 @@ function renameCommand(query) {
   return q.length >= 2 && ("rename".startsWith(q) || "rename variable".startsWith(q));
 }
 
-function addFolder(parent) {
-  const id = createFolder(state.tree, parent);
-  if (!id) {
-    toast("A folder can only sit inside one other folder.");
-    return;
+let itemTarget = null;
+let itemStamp = "";
+let itemReturn = null;
+let itemBusy = false;
+const itemContent = $("[data-item-content]");
+const itemActions = $("[data-item-actions]");
+const changedItem = "The page or folder changed. Open its menu again.";
+const saveFailed = "Couldn't save. Check this browser’s storage and try again.";
+
+function pathTo(id, tree = state.tree) {
+  const names = [];
+  while (id) {
+    const folder = entryOf(tree, id);
+    if (folder?.type !== "folder") return "";
+    names.unshift(folder.name);
+    id = folderOf(tree, id);
   }
-  if (el.workspace?.classList.contains("collapsed")) setSide(true);
-  saveIndex();
-  renderSidebar();
-  openFolderRename(id);
+  return [syncPlaces?.vaultName || (syncPlaces ? "My pages" : "On this device"), ...names].join(" / ");
+}
+
+function itemInfo(id) {
+  const node = entryOf(state.tree, id);
+  if (!node) return null;
+  const parent = folderOf(state.tree, id);
+  const local = syncSectionOf(id) === "local";
+  const path = local ? "On this device" : pathTo(parent);
+  const name = entryName(node);
+  const count = node.type === "folder" ? pageIds(node.children).length : null;
+  const detail = count != null ? `${path} · ${count} ${count === 1 ? "page" : "pages"}`
+    : pageConcealed(id) ? path : `${path} · @${state.handles.get(id)}`;
+  return itemLabel(node.type, name, detail);
+}
+
+function stamp(id) {
+  const node = entryOf(state.tree, id);
+  if (!node) return "";
+  const parent = folderOf(state.tree, id);
+  const page = node.type === "page";
+  return JSON.stringify([node.type, parent, pathTo(parent), entryName(node), syncSectionOf(id),
+    page && state.handles.get(id), page ? pageLockChoice(id) : folderLockState(id)]);
+}
+
+function markTarget(id) {
+  $(".side-row[data-target]")?.removeAttribute("data-target");
+  itemTarget = id;
+  itemStamp = id ? stamp(id) : "";
+  const row = id && $(`.side-row[data-id="${CSS.escape(id)}"]`, el.sheets);
+  if (row) row.dataset.target = "true";
+  return row;
+}
+
+function checkItemTarget() {
+  if (handleTarget && stamp(handleTarget.id) !== handleTarget.stamp) closeHandleDialog(false);
+  if (!itemTarget || itemBusy || stamp(itemTarget) === itemStamp) return;
+  closeRowMenu();
+  closeItem();
+  toast(changedItem);
+}
+
+function itemError(message) {
+  const error = $("#item-error");
+  error.textContent = message;
+  error.hidden = !message;
+  if (message) error.scrollIntoView({ block: "nearest" });
+}
+
+function closeItem() {
+  if (!el.item.open) return;
+  const id = itemTarget;
+  el.item.close();
+  el.item.hidden = true;
+  itemContent.replaceChildren();
+  itemActions.replaceChildren();
+  markTarget(null);
+  const trigger = id && $(`.side-row[data-id="${CSS.escape(id)}"] .row-more`, el.sheets);
+  (trigger || itemReturn)?.focus({ preventScroll: true });
+  itemReturn = null;
+}
+
+function itemDialog(title, id, content, { save, submit, back, danger } = {}) {
+  closeRename();
+  closeRowMenu();
+  if (!el.item.open) {
+    itemReturn = (id && $(`.side-row[data-id="${CSS.escape(id)}"] .row-more`, el.sheets)) ||
+      (document.activeElement?.closest(".side") ? createToggle : document.activeElement);
+  }
+  markTarget(id);
+  $("#item-title").textContent = title;
+  itemContent.replaceChildren(...(id ? [itemInfo(id)] : []), ...content);
+  itemError("");
+  const cancel = command(back ? "Back" : "Cancel", back || closeItem, "btn small");
+  itemActions.replaceChildren(cancel);
+  if (save) itemActions.append(command(save, submit, "btn small " + (danger ? "danger" : "primary")));
+  el.item.toggleAttribute("data-rename", !!$("[data-rename-input]", itemContent));
+  el.item.hidden = false;
+  if (!el.item.open) el.item.showModal();
+  $(".item-body").scrollTop = 0;
+  const first = $("input", itemContent) || (danger ? cancel : $("button:not(:disabled)", itemContent)) || cancel;
+  first.focus({ preventScroll: true });
+  if (first instanceof HTMLInputElement) first.select();
+}
+
+el.item.addEventListener("cancel", e => {
+  e.preventDefault();
+  if (!itemBusy) itemActions.firstElementChild.click();
+});
+el.item.addEventListener("keydown", e => {
+  e.stopPropagation();
+  if (e.isComposing || itemBusy) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    itemActions.firstElementChild.click();
+  } else if (e.key === "Enter" && e.target.matches("[data-rename-input]")) {
+    e.preventDefault();
+    $(".primary", itemActions)?.click();
+  } else if (e.key === "Tab") {
+    const buttons = $$("input, select, button:not(:disabled)", el.item);
+    if (e.target === (e.shiftKey ? buttons[0] : buttons.at(-1))) {
+      e.preventDefault();
+      (e.shiftKey ? buttons.at(-1) : buttons[0]).focus();
+    }
+  }
+});
+
+function nameField(text = "") {
+  const field = part("input");
+  field.type = "text";
+  field.dataset.renameInput = "";
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.value = text;
+  field.setAttribute("aria-describedby", "item-error");
+  field.addEventListener("input", () => itemError(""));
+  return field;
+}
+
+function validName(field, folder, parent, except) {
+  const name = field.value.trim();
+  if (!name) itemError(folder ? "Enter a folder name." : "Enter a page title.");
+  else if (folder && nameTaken(state.tree, parent, name, except)) itemError("A folder here already has that name.");
+  else if (!folder && heading("# " + name) !== name) itemError("Start the title without a # or /.");
+  else return name;
+  field.focus();
+  return "";
+}
+
+function pageProtected(id) {
+  return isLock(state.texts.get(id)) || !!coveringLock(state.tree, id);
+}
+
+function createPage(text, options) {
+  flushSave();
+  if (!addSheet(text, options)) return;
+  showSheet();
+  setDrawer(false);
+  if (text) view.dispatch({ selection: { anchor: view.state.doc.length } });
+  view.focus();
+}
+
+function newPageHere(id) {
+  const field = nameField();
+  itemDialog("New page", id, [part("label", "", "Page title", field)], {
+    save: "Create page",
+    submit() {
+      const name = validName(field, false);
+      if (!name) return;
+      if (stamp(id) !== itemStamp) return itemError(changedItem);
+      closeItem();
+      createPage(`# ${name}\n`, { parent: id });
+    },
+  });
+}
+
+function renamePage(id) {
+  if (pageConcealed(id)) return toast("Unlock this page first.");
+  const original = shownPlain(id);
+  const replace = pageTitleEdit(original, "").to > 0;
+  const field = nameField(replace ? heading(original) : "");
+  const preview = part("code", "item-accent");
+  const update = () => preview.textContent = "# " + field.value.trim();
+  update();
+  field.addEventListener("input", update);
+  const sample = part("div", "item-detail", part("small", "", replace ? "First line" : "Add a heading above the first line"), preview);
+  if (!replace && original.trim()) sample.append(part("code", "", original.trimStart().split("\n", 1)[0]));
+  itemDialog("Rename page", id, [
+    part("label", "", "Page title", field), part("div", "item-group", sample),
+    part("p", "", `Keeps @${state.handles.get(id)} and all variable names. To rename a variable, use F2 in the editor.`),
+  ], {
+    save: "Rename",
+    async submit() {
+      const name = validName(field, false);
+      if (!name || itemBusy) return;
+      if (stamp(id) !== itemStamp || shownPlain(id) !== original) return itemError(changedItem);
+      const edit = pageTitleEdit(original, name);
+      const next = original.slice(0, edit.from) + edit.insert + original.slice(edit.to);
+      if (next === original) return closeItem();
+      const stored = pageProtected(id) ? reseal(id, next) : next;
+      if (!stored) return itemError("Unlock this page again before renaming it.");
+      const before = state.texts.get(id);
+      itemBusy = true;
+      el.item.inert = true;
+      state.texts.set(id, stored);
+      const saved = await store.set("page:" + id, stored);
+      itemBusy = false;
+      el.item.inert = false;
+      if (state.texts.get(id) !== stored) return itemError(changedItem);
+      if (!saved) {
+        state.texts.set(id, before);
+        storeAdopt("page:" + id, before);
+        return itemError(saveFailed);
+      }
+      closeItem();
+      if (isLock(stored) && keyFor(id)) plains.set(id, next);
+      if (state.active === id && view.state.doc.toString() === original && !pageConcealed(id)) {
+        applyingRename = true;
+        view.dispatch({ changes: edit });
+        applyingRename = false;
+        flushSave();
+      } else {
+        editorStates.delete(id);
+        saveSheet(id);
+        refreshLinkedAnswers();
+      }
+      renderSidebar({ keepPlace: true });
+    },
+  });
+}
+
+function layoutKey(tree) {
+  return JSON.stringify(tree, (key, value) => key === "collapsed" ? undefined : value);
+}
+
+async function saveLayout(tree, removed, restored) {
+  if (applyingRemote || itemBusy) return false;
+  const before = state.tree;
+  const oldIndex = store.get("index");
+  const oldDeletes = store.get(FOLDER_DELETES);
+  const pending = pendingFolderDeletes();
+  if (removed) pending[removed] = newId();
+  if (restored) delete pending[restored];
+  itemBusy = true;
+  el.item.inert = true;
+  const deletes = JSON.stringify(pending);
+  const changed = removed || restored;
+  const recorded = !changed || await store.set(FOLDER_DELETES, deletes);
+  let ok = false;
+  if (recorded && state.tree === before && !applyingRemote) {
+    state.tree = tree;
+    ok = await saveIndex(false);
+    if (ok) noteSyncEdit();
+    if (!ok && state.tree === tree) {
+      state.tree = before;
+      syncOrder();
+      storeAdopt("index", oldIndex);
+      indexNoted = JSON.stringify([state.tree, [...state.handles]]);
+    }
+  }
+  if (!ok && changed && store.get(FOLDER_DELETES) === deletes) {
+    await store.set(FOLDER_DELETES, oldDeletes || "{}");
+  }
+  itemBusy = false;
+  el.item.inert = false;
+  return ok;
+}
+
+async function organize(tree, message, { created, removed, reveal } = {}) {
+  const before = structuredClone(state.tree);
+  const after = layoutKey(tree);
+  if (!await saveLayout(tree, removed)) return itemError(saveFailed);
+  closeItem();
+  if (el.workspace.classList.contains("collapsed")) setSide(true);
+  if (syncPlaces && sideScope === "local") chooseSideScope("vault");
+  if (reveal) {
+    sideSearch.value = "";
+    sideCollapsed.vault = false;
+  }
+  renderSidebar({ keepPlace: true });
+  if (reveal) $(`.side-row[data-id="${CSS.escape(reveal)}"]`, el.sheets)?.scrollIntoView({ block: "nearest" });
+  toast(message, {
+    label: "Undo",
+    async run() {
+      if (layoutKey(state.tree) !== after) return toast("The folders changed. Nothing was undone.");
+      for (const folder of folders(before)) {
+        const current = entryOf(state.tree, folder.id);
+        if (current) entryOf(before, folder.id).collapsed = current.collapsed;
+      }
+      if (!await saveLayout(before, created, removed)) return toast(saveFailed);
+      renderSidebar({ keepPlace: true });
+    },
+  }, 10000);
 }
 
 function openFolderRename(id) {
-  const folder = folders(state.tree).find((item) => item.id === id);
-  if (!folder || !el.rename) return;
-  closeRename();
-  el.rename.dataset.id = id;
-  el.renameInput.value = folder.name;
-  el.rename.hidden = false;
-  el.renameInput.focus();
-  el.renameInput.select();
+  const parent = folderOf(state.tree, id);
+  const field = nameField(entryOf(state.tree, id).name);
+  itemDialog("Rename folder", id, [
+    part("label", "", "Folder name", field),
+    part("p", "", "Only the folder name changes. Page titles and handles stay the same."),
+  ], {
+    save: "Rename",
+    submit() {
+      const name = validName(field, true, parent, id);
+      if (!name) return;
+      const tree = structuredClone(state.tree);
+      if (stamp(id) !== itemStamp || !renameFolder(tree, id, name)) return itemError(changedItem);
+      organize(tree, `Renamed folder to ${name}.`);
+    },
+  });
 }
 
-function closeFolderRename() {
-  if (el.rename) el.rename.hidden = true;
+function vaultFolders() {
+  return folders(syncPlaces ? syncedTree(state.tree, new Set(syncPlaces.localIds)) : state.tree);
 }
 
-function commitFolderRename() {
-  const id = el.rename?.dataset.id;
-  if (!id || !renameFolder(state.tree, id, el.renameInput.value)) return;
-  closeFolderRename();
-  saveIndex();
-  renderSidebar();
-}
-
-function closeMove() {
-  if (el.move) el.move.hidden = true;
-}
-
-function openMove(pageId) {
-  if (!el.move || !pageIds(state.tree).includes(pageId)) return;
-  closeRowMenu();
-  el.move.dataset.id = pageId;
-  const current = folderOf(state.tree, pageId);
-  el.moveList.replaceChildren();
-  const addChoice = (label, parent, depth) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.style.paddingLeft = `${8 + depth * 14}px`;
-    button.addEventListener("click", () => {
-      if (current !== parent) {
-        applyPlace(pageId, parent ? { kind: "into", id: parent } : { kind: "root" });
-      }
-      closeMove();
-      renderSidebar();
-    });
-    el.moveList.append(button);
+function addFolder(parent, moving = []) {
+  const field = nameField(freshName(state.tree));
+  const inside = part("select");
+  const places = [null, ...vaultFolders().filter(f => f.depth === 1).map(f => f.id)];
+  const paths = new Map(places.map(id => [id, pathTo(id)]));
+  for (const [id, path] of paths) inside.add(new Option(path, id || "", false, id === parent));
+  const preview = part("div", "item-route");
+  const source = moving.map(stamp);
+  const update = () => {
+    itemError("");
+    const name = field.value.trim() || "New folder";
+    preview.replaceChildren(
+      part("span", "", itemIcon("folder"), paths.get(inside.value || null)),
+      part("span", "item-accent", itemIcon("folder"), name),
+    );
+    if (moving.length) preview.append(part("span", "", itemIcon("page"), moveLabel(moving)));
   };
-  addChoice(current == null ? "No folder  ·  current" : "No folder", null, 0);
-  const list = folders(state.tree);
-  if (!list.length) {
-    const note = document.createElement("p");
-    note.className = "confirm-note";
-    note.textContent = "No folders yet. Create one from the sidebar.";
-    el.moveList.append(note);
+  field.addEventListener("input", update);
+  inside.addEventListener("change", update);
+  update();
+  itemDialog("New folder", moving.length === 1 ? moving[0] : null, [
+    part("label", "", "Folder name", field),
+    part("label", "", "Inside", inside),
+    part("div", "item-group", part("div", "item-detail", part("small", "", moving.length ? "After moving" : "New location"), preview)),
+  ], {
+    save: moving.length ? "Create and move" : "Create folder",
+    back: moving.length ? () => openMoveTo(moving) : null,
+    submit() {
+      const dest = inside.value || null;
+      const name = validName(field, true, dest);
+      if (!name) return;
+      if (!canNest(state.tree, dest) || paths.get(dest) !== pathTo(dest) ||
+          moving.some((id, i) => stamp(id) !== source[i])) return itemError(changedItem);
+      if (coveringLock(state.tree, dest)) return itemError("Choose a folder without a password. Folder names aren’t private.");
+      const tree = structuredClone(state.tree);
+      const id = createFolder(tree, dest);
+      if (!id || !renameFolder(tree, id, name)) return itemError(changedItem);
+      if (dest) expandFolder(tree, dest);
+      if (moving.length) return movePages(moving, id, tree, id);
+      organize(tree, `Created ${name} in ${pathTo(dest)}.`, { created: id, reveal: id });
+    },
+  });
+}
+
+function moveLabel(ids) {
+  return ids.length === 1 ? pageLabel(ids[0]) : `${ids.length} pages`;
+}
+
+function movePages(ids, parent, tree = structuredClone(state.tree), created) {
+  if (ids.some(id => !state.order.includes(id) || syncSectionOf(id) === "local")) return itemError(changedItem);
+  if (ids.some(id => coveringLock(state.tree, id)?.id !== coveringLock(tree, parent)?.id)) {
+    return itemError("This move could change folder password protection. Move between folders without passwords.");
   }
-  for (const folder of list) {
-    const here = current === folder.id;
-    addChoice(here ? `${folder.name}  ·  current` : folder.name, folder.id, Math.max(0, folder.depth - 1));
+  for (const id of ids) {
+    if (folderOf(tree, id) === parent) continue;
+    if (!place(tree, id, parent ? { kind: "into", id: parent } : { kind: "root" })) return itemError(changedItem);
+    expandTo(tree, id);
   }
-  el.move.hidden = false;
+  organize(tree, `Moved ${moveLabel(ids)} to ${pathTo(parent, tree)}.`, { created, reveal: ids[0] });
+}
+
+function openMoveTo(ids) {
+  if (!ids.length || ids.some(id => !state.order.includes(id))) return toast(changedItem);
+  const source = ids.map(stamp);
+  const current = () => ids.every((id, i) => stamp(id) === source[i]);
+  const list = $("[data-item-choices]").content.firstElementChild.cloneNode(true);
+  const sections = new Set(ids.map(syncSectionOf));
+  if (!sections.has("local")) {
+    list.append(command("New folder…", () => current() ? addFolder(null, ids) : itemError(changedItem), "item-accent"));
+    for (const dest of [null, ...vaultFolders().map(f => f.id)]) {
+      const path = pathTo(dest);
+      const here = ids.every(id => folderOf(state.tree, id) === dest);
+      const label = itemLabel("folder", dest ? entryOf(state.tree, dest).name : path,
+        (dest ? pathTo(folderOf(state.tree, dest)) : "No folder") + (here ? " · Current" : ""));
+      const button = command(label, () => {
+        if (!current() || pathTo(dest) !== path) return itemError(changedItem);
+        movePages(ids, dest);
+      });
+      button.disabled = here;
+      list.append(button);
+    }
+  }
+  if (typeof syncPlaces?.move === "function") {
+    for (const dest of syncDestinations()) {
+      if (sections.size === 1 && sections.has(dest.id)) continue;
+      list.append(command(dest.label, () => {
+        if (!current()) return itemError(changedItem);
+        closeItem();
+        askSyncMove(ids, dest.id === "vault");
+      }));
+    }
+  }
+  itemDialog(ids.length === 1 ? "Move to folder" : `Move ${ids.length} pages to`, ids.length === 1 ? ids[0] : null, [list]);
+}
+
+function pickPage(id) {
+  const field = part("input");
+  field.type = "search";
+  field.placeholder = "Find a page…";
+  field.setAttribute("aria-label", "Find a page to move");
+  const list = part("div", "item-group");
+  const update = () => {
+    list.replaceChildren();
+    const query = field.value.trim().toLowerCase();
+    for (const pid of state.order) {
+      if (folderOf(state.tree, pid) === id || syncSectionOf(pid) === "local") continue;
+      const label = itemInfo(pid);
+      if (!label.textContent.toLowerCase().includes(query)) continue;
+      const original = stamp(pid);
+      list.append(command(label, () => {
+        if (stamp(id) !== itemStamp || stamp(pid) !== original) return itemError(changedItem);
+        movePages([pid], id);
+      }));
+    }
+    if (!list.childElementCount) list.append(part("p", "item-detail", query ? "No matching pages." : "All pages are here."));
+  };
+  field.addEventListener("input", update);
+  update();
+  itemDialog("Move a page here", id, [field, list]);
+}
+
+function removeFolder(id) {
+  const folder = entryOf(state.tree, id);
+  const original = layoutKey(folder);
+  const list = part("div", "item-group");
+  for (const child of folder.children) list.append(itemInfo(child.id));
+  const parent = folderOf(state.tree, id);
+  const note = folder.children.length ? `Move everything up to ${pathTo(parent)}. No pages go to Recently deleted.`
+    : "This folder is empty. No pages will change.";
+  const content = [part("p", "", note)];
+  if (folder.children.length) content.push(list);
+  const blocked = coveringLock(state.tree, id) ? "This folder is password protected. Removing it could change protection."
+    : !promoteContents(structuredClone(state.tree), id) ? "A subfolder has the same name as another folder at the destination. Rename it first." : "";
+  itemDialog("Remove folder?", id, content, {
+    danger: true, save: blocked ? null : "Remove folder",
+    submit() {
+      const tree = structuredClone(state.tree);
+      if (stamp(id) !== itemStamp || layoutKey(entryOf(tree, id)) !== original || !promoteContents(tree, id)) return itemError(changedItem);
+      organize(tree, `Removed ${folder.name}. Kept its contents in ${pathTo(parent)}.`, { removed: id });
+    },
+  });
+  if (blocked) itemError(blocked);
+}
+
+function itemSettings(id, draft) {
+  const node = entryOf(state.tree, id);
+  const folder = node.type === "folder";
+  const key = (folder ? "order:" : "answers:") + id;
+  const saved = store.get(key);
+  let value = draft || saved || (folder ? "manual" : "auto");
+  const title = folder ? "Page order" : "Answers";
+  const choices = folder ? [["manual", "Manual"], ["az", "A–Z"]]
+    : [["auto", "App default"], ["column", "Column"], ["inline", "Inline"]];
+  const line = !folder && state.active === id && !pageConcealed(id) && resultsExact && resultsText === shownPlain(id)
+    ? results.findIndex(answer => answer?.display) : -1;
+  const sample = part("div", "item-sample", line < 0 ? "1 + 2" : view.state.doc.line(line + 1).text,
+    part("span", "item-accent", line < 0 ? "3" : results[line].display));
+  const contents = part("p");
+  const preview = next => {
+    value = next;
+    if (folder) contents.textContent = orderedChildren(node, value).map(entryName).join(" · ") || "No pages yet";
+    else sample.classList.toggle("column", value === "column" || (value === "auto" && !settings.hideAnswers));
+  };
+  preview(value);
+  const option = part("div", "item-detail", part("strong", "", title), segments(title, choices, value, preview));
+  if (!folder) option.append(sample);
+  option.append(part("small", "", folder ? "On this device only. Subfolders keep their own order."
+    : `Only this page on this device. The app default is ${settings.hideAnswers ? "Inline" : "Column"}.`));
+  const detail = part("div", "item-detail");
+  if (folder) detail.append(part("strong", "", "Contents"), contents);
+  else if (!pageConcealed(id)) {
+    const change = command("Change…", () => {
+      closeItem();
+      openHandleDialog(id, () => itemSettings(id, value));
+    }, "item-accent");
+    const handle = state.handles.get(id);
+    const count = state.order.filter(pid => pid !== id && !pageConcealed(pid) && shownPlain(pid).includes("@")
+      && referencedHandles(shownPlain(pid)).includes(handle.toLowerCase())).length;
+    detail.append(part("div", "item-line", part("strong", "", "Reference handle"), change),
+      part("code", "", "@" + handle), part("small", "", `Used by ${count} unlocked ${count === 1 ? "page" : "pages"}. Renaming the page keeps this handle.`));
+  } else detail.append(part("p", "", "Unlock the page to see its reference handle."));
+  const cover = coveringLock(state.tree, id);
+  const own = folder ? !!node.lock : ownPageLock(id);
+  const scope = own ? (folder ? "Folder password" : "Page password") : cover ? "Protected by a folder password"
+    : folder ? "No folder password" : "No page password";
+  const note = folder ? "A folder password covers pages without their own." : "A page password protects only this page.";
+  const lock = part("div", "item-line", lockIcon(!own && !cover),
+    part("div", "", part("strong", "", scope), part("small", "", note)));
+  if (!own && !cover) lock.append(command("Lock…", () => {
+    closeItem();
+    openLock(folder ? "create-folder" : "create-page", id);
+  }, "item-accent"));
+  itemDialog(folder ? "Folder settings" : "Page settings", id, [part("div", "item-group", option, detail), lock], {
+    save: "Save",
+    async submit() {
+      if (itemBusy) return;
+      if (stamp(id) !== itemStamp || store.get(key) !== saved) return itemError(changedItem);
+      itemBusy = true;
+      el.item.inert = true;
+      const ok = await store.set(key, value);
+      itemBusy = false;
+      el.item.inert = false;
+      if (!ok) {
+        if (store.get(key) === value) storeAdopt(key, saved);
+        return itemError(saveFailed);
+      }
+      closeItem();
+      if (folder) renderSidebar({ keepPlace: true });
+      else if (id === state.active) applyAnswerLayout();
+    },
+  });
 }
 
 let switcherIndex = 0;
@@ -5226,7 +5704,6 @@ function openSwitcher(resume = false) {
   closeSideMenus();
   closeMenu();
   closeRowMenu();
-  closeMove();
   el.switcher.hidden = false;
   renderSwitcher();
   el.switcherQuery.focus();
@@ -5254,7 +5731,7 @@ function followSwitcher(hit, inspect = false) {
   closeSwitcher(false);
   switcherHits = [];
   if (hit.kind === "new-folder") addFolder(null);
-  else if (hit.kind === "move") openMove(state.active);
+  else if (hit.kind === "move") openMoveTo([state.active]);
   else if (hit.kind === "rename") renameAtCaret();
   else if (hit.id) select(hit.id);
 }
@@ -5266,18 +5743,37 @@ function mountRowMenu() {
   if (typeof menu.showPopover === "function") menu.setAttribute("popover", "manual");
 }
 
-function closeRowMenu() {
+function closeRowMenu(restore = false) {
   const menu = el.rowMenu;
-  if (!menu) return;
+  if (!menu || menu.hidden) return;
+  const id = itemTarget;
   if (typeof menu.hidePopover === "function" && menu.matches(":popover-open")) menu.hidePopover();
   menu.hidden = true;
+  menu.replaceChildren();
+  markTarget(null);
+  if (restore && id) $(`.side-row[data-id="${CSS.escape(id)}"] .row-more`, el.sheets)?.focus({ preventScroll: true });
 }
 
-function openMenu(x, y, items, anchor) {
+el.rowMenu.addEventListener("keydown", event => {
+  const buttons = $$("button", el.rowMenu);
+  const at = buttons.indexOf(event.target);
+  if (!["ArrowDown", "ArrowUp", "Home", "End", "Tab", "Escape"].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === "Escape") return closeRowMenu(true);
+  const delta = event.key === "ArrowUp" || event.shiftKey ? -1 : 1;
+  const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (at + delta + buttons.length) % buttons.length;
+  buttons[index]?.focus();
+});
+
+function openMenu(x, y, items, anchor, id = null) {
   const menu = el.rowMenu;
   if (!menu) return;
   mountRowMenu();
+  markTarget(id);
+  menu.toggleAttribute("data-target", !!id);
   menu.replaceChildren();
+  if (id) menu.append(itemInfo(id), document.createElement("hr"));
   for (const item of items) {
     if (item === "sep") {
       menu.append(document.createElement("hr"));
@@ -5286,11 +5782,14 @@ function openMenu(x, y, items, anchor) {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitem");
-    button.textContent = item.label;
+    if (item.icon) button.append(itemIcon(item.icon));
+    button.append(item.label);
     if (item.danger) button.className = "danger";
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      closeRowMenu();
+      const changed = id && stamp(id) !== itemStamp;
+      closeRowMenu(true);
+      if (changed) return toast(changedItem);
       item.run();
     });
     menu.append(button);
@@ -5308,7 +5807,12 @@ function openMenu(x, y, items, anchor) {
   menu.style.left = `${placed.left}px`;
   menu.style.top = `${placed.top}px`;
   menu.style.visibility = "";
+  $("button", menu)?.focus({ preventScroll: true });
 }
+
+el.rowMenu.addEventListener("click", event => {
+  if (event.target === el.rowMenu) closeRowMenu(true);
+});
 
 function openBlankMenu(x, y) {
   openMenu(x, y, [
@@ -5318,6 +5822,7 @@ function openBlankMenu(x, y) {
 }
 
 function nudge(id, step) {
+  if (store.get("order:" + folderOf(state.tree, id)) === "az") return toast("Choose Manual in Folder settings to reorder pages.");
   if (!moveSibling(state.tree, id, step)) return;
   syncOrder();
   saveIndex();
@@ -5326,11 +5831,16 @@ function nudge(id, step) {
 
 function openRowMenu(row, x, y, anchor) {
   if (!row) return;
+  flushSave();
   const id = row.dataset.id;
   if (row.dataset.kind === "folder") {
-    const items = [{ label: "New page", run: () => { flushSave(); if (addSheet("", { parent: id })) { showSheet(); view?.focus(); } } }];
-    if (canNest(state.tree, id)) items.push({ label: "New folder", run: () => addFolder(id) });
-    items.push({ label: "Rename", run: () => openFolderRename(id) });
+    const items = [
+      { label: "New page here…", icon: "page", run: () => newPageHere(id) },
+      { label: "Move a page here…", icon: "move", run: () => pickPage(id) },
+    ];
+    if (canNest(state.tree, id)) items.push({ label: "New subfolder…", icon: "folder", run: () => addFolder(id) });
+    items.push("sep", { label: "Rename folder…", icon: "rename", run: () => openFolderRename(id) });
+    items.push({ label: "Folder settings…", icon: "settings", run: () => itemSettings(id) });
     items.push("sep");
     const flock = folderLockState(id);
     if (flock === "none") items.push({ label: "Lock…", run: () => openLock("create-folder", id) });
@@ -5340,19 +5850,25 @@ function openRowMenu(row, x, y, anchor) {
       items.push({ label: "Remove lock…", run: () => openLock("remove-folder", id) });
     }
     if (anyUnlocked()) items.push({ label: "Lock now", run: () => lockNow() });
-    items.push("sep", { label: "Delete folder", danger: true, run: () => deleteFolder(id) });
-    openMenu(x, y, items, anchor);
+    items.push("sep", { label: "Remove folder…", run: () => removeFolder(id) });
+    items.push({ label: "Delete folder and pages…", danger: true, run: () => deleteFolder(id) });
+    openMenu(x, y, items, anchor, id);
     return;
   }
   const ends = siblingEnds(state.tree, id);
   const items = [];
-  if (!pageConcealed(id)) items.push({ label: "Preview & share…", run: () => openPagePreview(id, row) });
-  if (!ends.first) items.push({ label: "Move up", run: () => nudge(id, -1) });
-  if (!ends.last) items.push({ label: "Move down", run: () => nudge(id, 1) });
+  if (!pageConcealed(id)) items.push({ label: "Rename page…", icon: "rename", run: () => renamePage(id) });
   items.push({
     label: "Move to…",
+    icon: "move",
     run: () => openMoveTo(sidePick.has(id) ? [...sidePick] : [id]),
   });
+  if (!pageConcealed(id)) items.push({ label: "Preview & share…", run: () => openPagePreview(id, row) });
+  items.push("sep", { label: "Page settings…", icon: "settings", run: () => itemSettings(id) });
+  if (store.get("order:" + folderOf(state.tree, id)) !== "az") {
+    if (!ends.first) items.push({ label: "Move up", run: () => nudge(id, -1) });
+    if (!ends.last) items.push({ label: "Move down", run: () => nudge(id, 1) });
+  }
   if (syncPlaces && typeof syncPlaces.move === "function") {
     items.push({
       label: sidePick.has(id) ? "Deselect" : "Select",
@@ -5367,7 +5883,7 @@ function openRowMenu(row, x, y, anchor) {
   items.push("sep");
   const covered = !!(coveringLock(state.tree, id) && !individualLock(id));
   const choice = pageLockChoice(id);
-  if (choice === "unlock") items.push({ label: "Unlock…", run: () => select(id) });
+  if (choice === "unlock") items.push({ label: "Unlock…", run: () => openLock("unlock-page", id) });
   else if (choice === "create") items.push({ label: "Lock…", run: () => openLock("create-page", id) });
   else if (choice === "relock" && !covered) {
     items.push({ label: "Lock now", run: () => lockNow() });
@@ -5375,7 +5891,7 @@ function openRowMenu(row, x, y, anchor) {
   } else if (choice === "relock") items.push({ label: "Lock now", run: () => lockNow() });
   if (ownPageLock(id)) items.push({ label: "Remove lock…", run: () => openLock("remove-page", id) });
   items.push("sep", { label: "Delete page", danger: true, run: () => deletePage(id) });
-  openMenu(x, y, items, anchor);
+  openMenu(x, y, items, anchor, id);
 }
 
 let drag = null;
@@ -5613,17 +6129,6 @@ if (el.sheets) {
   el.sheets.addEventListener("contextmenu", onSideContext);
 }
 
-el.renameInput?.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    commitFolderRename();
-  } else if (e.key === "Escape") {
-    e.preventDefault();
-    e.stopPropagation();
-    closeFolderRename();
-  }
-});
-
 function filterSwitcher() {
   switcherHits = [];
   switcherIndex = 0;
@@ -5726,7 +6231,7 @@ function swipeStart(event) {
   const open = el.page.classList.contains("drawer");
   const touch = event.touches[0];
   if (open) {
-    if (node?.closest(".side-row, .bar, [data-row-menu], .confirm, .settings")) return;
+    if (node?.closest(".side-row, .bar, [data-row-menu], .confirm, .settings, .item-sheet, .toast")) return;
   } else {
     const side = document.getElementById("side");
     const inset = side ? parseFloat(getComputedStyle(side).paddingLeft) || 0 : 0;
@@ -5799,7 +6304,7 @@ document.addEventListener("touchcancel", swipeEnd, { capture: true });
 document.addEventListener("click", (event) => {
   if (!drawerTap && performance.now() >= drawerSwallowUntil) return;
   const node = event.target instanceof Element ? event.target : event.target?.parentElement;
-  if (node?.closest(".side, .sheets-toggle, .bar, [data-row-menu], .settings, .confirm, .confirm-scrim, .removal-ask")) return;
+  if (node?.closest(".side, .sheets-toggle, .bar, [data-row-menu], .settings, .confirm, .confirm-scrim, .removal-ask, .item-sheet, .toast")) return;
   event.preventDefault();
   event.stopPropagation();
   if (el.page.classList.contains("drawer")) setDrawer(false);
@@ -5923,6 +6428,7 @@ addEventListener("click", event => {
 addEventListener(
   "keydown",
   (e) => {
+    if (el.item.open || !el.rowMenu.hidden) return;
     const panel = pageDecision();
     const mod = e.ctrlKey || e.metaKey;
     if (panel) {
@@ -6012,7 +6518,7 @@ addEventListener(
     if (pagesReady && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if ((el.confirm && !el.confirm.hidden) || (el.pick && !el.pick.hidden) || (el.rename && !el.rename.hidden) || (el.move && !el.move.hidden) || (el.syncMove && !el.syncMove.hidden) || (el.syncDest && !el.syncDest.hidden) || (el.switcher && !el.switcher.hidden)) return;
+      if (nestedDialogOpen()) return;
       if (state.active && state.active !== "shared") {
         e.preventDefault();
         e.stopPropagation();
@@ -6053,18 +6559,6 @@ addEventListener("keydown", (e) => {
       closeSyncMove();
       return;
     }
-    if (el.syncDest && !el.syncDest.hidden) {
-      closeSyncDest();
-      return;
-    }
-    if (el.move && !el.move.hidden) {
-      closeMove();
-      return;
-    }
-    if (el.rename && !el.rename.hidden) {
-      closeFolderRename();
-      return;
-    }
     if (el.rowMenu && !el.rowMenu.hidden) {
       closeRowMenu();
       return;
@@ -6088,10 +6582,13 @@ addEventListener("keydown", (e) => {
     setDrawer(false);
   }
 });
-function openHandleDialog() {
-  if (!el.handleDialog || state.active === "shared" || !state.active) return;
-  const handle = currentHandle();
-  el.handleTitle.textContent = `Handle for “${title(currentText())}”`;
+let handleTarget = null;
+function openHandleDialog(id = state.active, back = null) {
+  if (!el.handleDialog || !state.order.includes(id)) return;
+  if (pageConcealed(id)) return toast("Unlock this page first.");
+  handleTarget = { id, back, stamp: stamp(id) };
+  const handle = state.handles.get(id);
+  el.handleTitle.textContent = `Handle for “${pageLabel(id)}” · @${handle}`;
   el.handleInput.value = handle;
   el.handleNote.textContent = "";
   el.handleNote.classList.remove("handle-error");
@@ -6100,22 +6597,38 @@ function openHandleDialog() {
   el.handleInput.select();
 }
 
-function closeHandleDialog() {
-  if (el.handleDialog) el.handleDialog.hidden = true;
-  view?.focus();
+function closeHandleDialog(restore = true) {
+  el.handleDialog.hidden = true;
+  const target = handleTarget;
+  handleTarget = null;
+  el.handleInput.value = el.handleNote.textContent = el.handleTitle.textContent = "";
+  if (!restore) return;
+  if (target?.back && stamp(target.id) === target.stamp) target.back();
+  else if (!target?.back) view?.focus();
+}
+
+function handleChanges(next) {
+  const id = handleTarget?.id;
+  if (!id || stamp(id) !== handleTarget.stamp || pageConcealed(id)) return { error: true, message: changedItem };
+  const pages = pageCatalog();
+  const result = JSON.parse(propagateHandle(JSON.stringify(pages), pages.findIndex(page => page.id === id), next));
+  if (result.edits?.some(edit => edit.id !== state.active && pageProtected(edit.id))) {
+    return { error: true, message: "A password-protected page would change. Nothing was renamed." };
+  }
+  if (pages.some(page => page.locked) && !result.error) result.blurb += " Locked pages can’t be checked or updated.";
+  return result;
 }
 
 function previewHandle(next) {
-  const current = currentHandle();
+  const current = state.handles.get(handleTarget?.id) || "";
   if (!next || next.toLowerCase() === current.toLowerCase()) {
     el.handleNote.textContent = "";
     el.handleNote.classList.remove("handle-error");
     return;
   }
-  const source = pageIndex(state.active);
   let result;
   try {
-    result = JSON.parse(propagateHandle(JSON.stringify(pageCatalog()), source, next));
+    result = handleChanges(next);
   } catch {
     return;
   }
@@ -6125,16 +6638,18 @@ function previewHandle(next) {
 
 function commitHandle() {
   const next = el.handleInput.value;
-  const source = pageIndex(state.active);
-  const result = JSON.parse(propagateHandle(JSON.stringify(pageCatalog()), source, next));
+  const result = handleChanges(next);
   if (result.error) {
     el.handleNote.textContent = result.message;
     el.handleNote.classList.add("handle-error");
     el.handleInput.focus();
     return;
   }
-  closeHandleDialog();
+  const target = handleTarget;
+  closeHandleDialog(false);
   applyEdits(result.edits, result.blurb);
+  if (target.back) target.back();
+  else view.focus();
 }
 
 el.handleInput?.addEventListener("input", () => previewHandle(el.handleInput.value.trim()));
@@ -6144,6 +6659,7 @@ el.handleInput?.addEventListener("keydown", (event) => {
     commitHandle();
   } else if (event.key === "Escape") {
     event.preventDefault();
+    event.stopPropagation();
     closeHandleDialog();
   }
 });
@@ -6152,7 +6668,6 @@ $("[data-handle-cancel]")?.addEventListener("click", closeHandleDialog);
 
 $("[data-sync-move-yes]")?.addEventListener("click", commitSyncMove);
 $("[data-sync-move-no]")?.addEventListener("click", closeSyncMove);
-$("[data-sync-dest-cancel]")?.addEventListener("click", closeSyncDest);
 $("[data-confirm-yes]")?.addEventListener("click", () => {
   const mode = el.confirm.dataset.mode;
   if (["save-linked", "desktop", "connect"].includes(mode)) {

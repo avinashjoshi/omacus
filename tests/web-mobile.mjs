@@ -302,7 +302,9 @@ check(/\.row-menu \{[^}]*inset: auto/.test(css), "the top layer does not stretch
 check(css.includes(".row-menu:popover-open"), "an open row menu stays a menu in the top layer");
 check(/\.app-page\.drawer \.cm-content \{[^}]*user-select: none/.test(css), "an open drawer does not select page text");
 check(css.includes(".app-page.drawer-swallow .cm-editor"), "a closing tap cannot fall through to the editor");
-check(js.slice(js.indexOf('name === "new"'), js.indexOf('name === "lock"')).includes("setDrawer(false)"), "a new page closes the phone drawer");
+check(js.slice(js.indexOf('name === "new"'), js.indexOf('name === "lock"')).includes("createPage(") &&
+  js.slice(js.indexOf("function createPage("), js.indexOf("function newPageHere(")).includes("setDrawer(false)"),
+  "a new page closes the phone drawer");
 check(html.includes('<meta name="theme-color" content="#1a1b26" media="(prefers-color-scheme: dark)">'), "dark theme-color matches the page");
 check(html.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">'), "light theme-color matches the page");
 check(html.includes('apple-mobile-web-app-status-bar-style" content="black-translucent"'), "the Home Screen page draws under the status bar");
@@ -1036,9 +1038,9 @@ if (pkg) {
     root.scrollTop = root.scrollHeight;
     const canPreview = root.scrollHeight > root.clientHeight + 40 && root.scrollTop > before + 40;
     root.scrollTop = 0;
-    document.body.classList.add("answers-inline");
+    root.classList.add("answers-inline");
     const inline = getComputedStyle(root.querySelector("p.line")).display;
-    document.body.classList.remove("answers-inline");
+    root.classList.remove("answers-inline");
     return {
       blanks: (html.match(/class="line blank"/g) || []).length,
       note: note?.textContent || "",
@@ -1059,9 +1061,9 @@ if (pkg) {
   if (shots) {
     await evalJson(`document.querySelector("[data-page-preview-body]").scrollTop = 0`);
     await plainShot(join(shots, "preview-column.png"));
-    await evalJson(`document.body.classList.add("answers-inline")`);
+    await evalJson(`document.querySelector("[data-page-preview-body]").classList.add("answers-inline")`);
     await plainShot(join(shots, "preview-inline.png"));
-    await evalJson(`document.body.classList.remove("answers-inline")`);
+    await evalJson(`document.querySelector("[data-page-preview-body]").classList.remove("answers-inline")`);
   }
   await evalJson(`(() => {
     document.querySelector("[data-page-preview]").hidden = true;
