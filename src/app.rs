@@ -23,7 +23,7 @@ use crate::settings::{self, Settings};
 use crate::sheets::{Place, SIDEBAR_MAX, SIDEBAR_MIN, SideKind, Store, Trashed, heading_of};
 use crate::sync;
 use crate::theme::{self, Theme};
-use crate::update::{self, Method, State, Updates};
+use crate::update::{self, State, Updates};
 use omacus_engine::{self as engine, Engine, Kind, LineResult, complete};
 use zeroize::Zeroize;
 
@@ -369,6 +369,7 @@ enum Jump {
     Preview(usize),
     Trash(String),
     Settings,
+    Updates,
     NewFolder,
     MoveToFolder,
     /// F2: rename the variable under the caret.
@@ -567,7 +568,8 @@ pub struct OmacusApp {
     help: Option<help::Tab>,
     shortcut_search: Option<String>,
     updates: Updates,
-    update_open: bool,
+    update_later: Option<String>,
+    settings_unsaved: bool,
     /// The Sync tab was opened on purpose. A later dismiss does not reopen it.
     sync_tab_armed: bool,
     reset_asked: bool,
@@ -749,8 +751,8 @@ impl OmacusApp {
                     include_bytes!("../assets/icon-256.png"),
                 ),
             },
-            // With OMACUS_SCREENSHOT, "update" opens the update window instead of help.
-            update_open: std::env::var("OMACUS_SCREENSHOT_HELP").is_ok_and(|t| t == "update"),
+            update_later: None,
+            settings_unsaved: false,
             sync_tab_armed: false,
             reset_asked: false,
             backup_to_restore: None,
@@ -794,8 +796,8 @@ impl OmacusApp {
             shortcut_search: None,
             help: match std::env::var("OMACUS_SCREENSHOT_HELP").ok().as_deref() {
                 Some(
-                    "update" | "switcher" | "preview" | "replace" | "rename" | "renamed" | "picker"
-                    | "hover" | "pick",
+                    "switcher" | "preview" | "replace" | "rename" | "renamed" | "picker" | "hover"
+                    | "pick",
                 )
                 | None => None,
                 Some("settings") => Some(help::Tab::Settings),
@@ -1758,13 +1760,6 @@ rental = rent + 50
             }
             return;
         }
-        if self.update_open {
-            if dismiss && self.updates.state() != State::Installing {
-                self.update_open = false;
-                self.focus_editor = true;
-            }
-            return;
-        }
         if self.help.is_some() {
             if dismiss {
                 if egui::Popup::is_any_open(ctx) {
@@ -2448,13 +2443,19 @@ rental = rent + 50
         self.help = Some(help::Tab::Settings);
         self.switcher = None;
         self.popup = None;
-        self.update_open = false;
         self.pending_delete = None;
         self.focus_editor = false;
     }
 
+    fn open_updates(&mut self) {
+        self.open_settings();
+        self.help = Some(help::open_updates(&self.ctx));
+    }
+
     fn persist_settings(&mut self) {
-        if let Err(e) = settings::save(&self.settings) {
+        let saved = settings::save(&self.settings);
+        self.settings_unsaved = saved.is_err();
+        if let Err(e) = saved {
             self.toast = Some(Toast::error(format!("Couldn't save settings: {e}")));
         }
     }
@@ -2599,9 +2600,12 @@ rental = rent + 50
                 self.store.new_sheet(&help::examples_sheet());
                 self.sheet_switched();
             }
-            Some(help::Action::OpenUpdate) => {
-                self.help = None;
-                self.update_open = true;
+            Some(help::Action::Later(version)) => {
+                self.update_later = Some(version);
+                self.dismiss_sync_window();
+            }
+            Some(help::Action::Restart) => {
+                self.restart(ctx, update::relaunch);
             }
             Some(help::Action::SettingsChanged) => {
                 self.persist_settings();
@@ -2692,7 +2696,6 @@ rental = rent + 50
         self.sync_tab_armed = true;
         self.switcher = None;
         self.popup = None;
-        self.update_open = false;
         self.focus_editor = false;
     }
 
@@ -2773,6 +2776,7 @@ rental = rent + 50
             Jump::Preview(i) => self.apply(SheetAction::Preview(i)),
             Jump::Trash(id) => self.open_preview(id),
             Jump::Settings => self.open_settings(),
+            Jump::Updates => self.open_updates(),
             Jump::NewFolder => self.apply(SheetAction::NewFolderAt(None)),
             Jump::MoveToFolder => self.apply(SheetAction::MoveTo(self.store.active)),
             Jump::Rename => {
@@ -3268,103 +3272,91 @@ rental = rent + 50
         }
     }
 
-    /// The update window: what's new, and installing it.
-    fn show_update(&mut self, ctx: &egui::Context) {
-        if !self.update_open {
-            return;
-        }
-        let Some(latest) = self.updates.available() else {
-            self.update_open = false;
-            return;
-        };
-        let theme = self.theme.clone();
-        let state = self.updates.state();
-        let method = update::method();
-        let busy = state == State::Installing;
-        let (mut install, mut restart, mut close) = (false, false, false);
-
-        let body = match (&state, method) {
-            (State::Installing, _) => "Updating… this takes a few seconds.".to_string(),
-            (State::Installed, _) => {
-                format!("Updated. Restart Omacus to use {latest}; your pages are saved.")
+    fn restart(&mut self, ctx: &egui::Context, launch: impl FnOnce() -> std::io::Result<()>) {
+        let result = self
+            .store
+            .save_before_restart()
+            .and_then(|()| {
+                if self.settings_unsaved {
+                    settings::save(&self.settings)?;
+                    self.settings_unsaved = false;
+                }
+                Ok(())
+            })
+            .map_err(|e| ("Couldn’t finish saving.", e))
+            .and_then(|()| launch().map_err(|e| ("Couldn’t restart Omacus.", e.to_string())));
+        match result {
+            Ok(()) => {
+                self.quit_without_saving = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            (State::Failed(e), _) => format!("The update didn't finish: {e}"),
-            (_, Method::Installer | Method::Replace) => format!("You have {}.", update::current()),
-            (_, Method::Download) => format!(
-                "You have {}. Download the new version from the releases page.",
-                update::current()
-            ),
-        };
-
-        let frame = design::dialog_pad(&theme, Margin::symmetric(24, 20));
-        let modal = egui::Modal::new(egui::Id::unique("omacus-update"))
-            .frame(frame)
-            .backdrop_color(design::backdrop(&theme))
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Omacus").size(20.0).color(theme.accent));
-                    ui.label(
-                        egui::RichText::new(format!("{latest} is available"))
-                            .size(15.0)
-                            .color(theme.foreground),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(body).size(13.5).color(theme.dim));
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    match (&state, method) {
-                        (State::Installing, _) => {
-                            ui.spinner();
-                        }
-                        (State::Installed, _) => {
-                            restart = design::primary(ui, &theme, "Restart").clicked()
-                        }
-                        (State::Failed(_), _) | (_, Method::Download) => {
-                            if design::primary(ui, &theme, "Download").clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                                    "{}/latest",
-                                    update::RELEASES_URL
-                                )));
-                            }
-                        }
-                        (_, Method::Installer | Method::Replace) => {
-                            install = design::primary(ui, &theme, "Update now").clicked()
-                        }
-                    }
-                    if !busy {
-                        if design::quiet(ui, &theme, "What's new").clicked() {
-                            ui.ctx()
-                                .open_url(egui::OpenUrl::new_tab(update::notes_url(&latest)));
-                        }
-                        let later = if state == State::Installed {
-                            "Later"
-                        } else {
-                            "Not now"
-                        };
-                        close = design::quiet(ui, &theme, later).clicked();
-                    }
-                });
-            });
-        if modal.should_close() && !busy {
-            close = true;
-        }
-
-        if install {
-            let ctx = ctx.clone();
-            self.updates.install(move || ctx.request_repaint());
-        }
-        if restart {
-            self.save();
-            match update::relaunch() {
-                Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
-                Err(e) => eprintln!("omacus: couldn't restart: {e}"),
+            Err((summary, detail)) => {
+                self.updates.restart_failed(format!("{summary} {detail}"));
+                self.dismiss_sync_window();
+                self.toast = Some(Toast::error(format!("{summary} Retry in Updates.")));
             }
         }
-        if close {
-            self.update_open = false;
-            self.focus_editor = true;
+    }
+
+    fn update_shortcut(&mut self, ui: &egui::Ui, space: &mut Rect) {
+        use theme::token::*;
+        let labeled = space.width() >= HIT * 16.0;
+        let width = if labeled { HIT * 2.0 + SPACE_5 } else { HIT };
+        let rect = Rect::from_center_size(
+            space.right_center() - vec2(width / 2.0, 0.0),
+            vec2(width, HIT),
+        );
+        space.set_right(rect.left() - SPACE_2);
+        let Some(offer) = self.updates.available() else {
+            return;
+        };
+        let label = match offer.state {
+            State::Installing => return,
+            State::Installed {
+                restart_error: Some(_),
+            }
+            | State::Failed(_) => "Retry",
+            State::Installed { .. } => "Restart",
+            State::Available => "Update",
+        };
+        let hint = format!("{label} · View Omacus {} and release notes", offer.version);
+        let hit = ui.interact(rect, ui.scope_id().with("bar-update"), Sense::click());
+        hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &hint));
+        let theme = &self.theme;
+        let quiet = self.update_later.as_ref() == Some(&offer.version);
+        let painter = ui.painter();
+        let subdued = quiet && !hit.hovered() && !hit.has_focus();
+        let ink = if subdued {
+            theme.dim
+        } else {
+            painter.rect_filled(rect, design::radius_row(), theme.selection);
+            theme.accent
+        };
+        if hit.has_focus() {
+            painter.rect_stroke(
+                rect,
+                design::radius_row(),
+                egui::Stroke::new(1.5, ink),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let center = rect.left_center() + vec2(HIT / 2.0, 0.0);
+        help::update_icon(painter, center, ink);
+        if labeled {
+            painter.text(
+                center + vec2(SPACE_4, 0.0),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(TYPE_LABEL),
+                if subdued { theme.dim } else { theme.text() },
+            );
+        }
+        if hit
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(hint)
+            .clicked()
+        {
+            self.open_updates();
         }
     }
 
@@ -3453,6 +3445,7 @@ rental = rent + 50
         dots.on_hover_text("Share, copy and more");
         let mut space = row;
         space.set_right(dots_rect.left() - SPACE_2);
+        self.update_shortcut(ui, &mut space);
         self.sync_status(ui, space);
         space.set_right(space.right() - HIT * 4.0 - SPACE_2);
         ui.painter().hline(
@@ -6317,7 +6310,6 @@ impl eframe::App for OmacusApp {
         if self.quit_without_saving {
             return;
         }
-        self.show_update(&ctx);
         self.show_removal(&ctx);
         self.show_sync(&ctx);
         self.show_delete(&ctx);

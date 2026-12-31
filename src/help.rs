@@ -6,7 +6,7 @@ use eframe::egui::{self, CornerRadius, FontId, Frame, Margin, RichText, Sense, v
 use crate::design;
 use crate::settings::{self, Settings};
 use crate::theme::{Theme, token::*};
-use crate::update::{self, Check, Updates};
+use crate::update::{self, Check, Method, Notes, Offer, State, Updates};
 use omacus_engine::Engine;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Default)]
@@ -35,7 +35,7 @@ impl Tab {
             "sync" => Tab::Sync,
             "privacy" => Tab::Privacy,
             "data" => Tab::Data,
-            "updates" => Tab::Updates,
+            "update" | "updates" => Tab::Updates,
             _ => Tab::Keyboard,
         }
     }
@@ -88,8 +88,8 @@ pub enum Action {
     Close,
     /// Open the syntax examples as a new sheet to play with.
     OpenExamples,
-    /// Open the update window.
-    OpenUpdate,
+    Later(String),
+    Restart,
     /// A choice on the Settings tab moved.
     SettingsChanged,
     /// Save every page, folder, and setting.
@@ -439,15 +439,14 @@ pub fn show(
             *search = None;
         }
         match *tab {
-            Tab::Settings => index(ui, theme, tab, settings, sync, available.as_deref()),
+            Tab::Settings => index(ui, theme, tab, settings, sync, available.as_ref()),
             Tab::Appearance => settings::appearance(ui, settings, theme, engine),
             Tab::Privacy => settings::privacy(ui, settings, theme),
             Tab::Data => return settings::data(ui, settings, theme),
             Tab::Updates => {
-                if update_panel(ui, theme, updates, available.as_deref()) {
-                    return Some(Action::OpenUpdate);
-                }
+                let action = update_panel(ui, theme, logo, updates, available.as_ref());
                 settings::update_checks(ui, settings, theme);
+                return action;
             }
             Tab::Sync => {
                 if sync.screen == crate::sync::Screen::Closed && sync.move_pending().is_none() {
@@ -591,6 +590,11 @@ fn focused(ui: &egui::Ui) -> Option<egui::Response> {
         .filter(|r| r.layer_id == ui.layer_id())
 }
 
+pub(crate) fn open_updates(ctx: &egui::Context) -> Tab {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("updates-top"), true));
+    Tab::Updates
+}
+
 fn pane(
     ui: &mut egui::Ui,
     key: (Tab, Option<u8>),
@@ -598,8 +602,15 @@ fn pane(
     body: impl FnOnce(&mut egui::Ui) -> Option<Action>,
 ) -> Option<Action> {
     let pad = if small { SPACE_4 } else { SPACE_5 };
-    egui::ScrollArea::vertical()
-        .id_salt(key)
+    let mut scroll = egui::ScrollArea::vertical().id_salt(key);
+    if key.0 == Tab::Updates
+        && ui
+            .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique("updates-top")))
+            .unwrap_or_default()
+    {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -702,7 +713,7 @@ fn index(
     tab: &mut Tab,
     settings: &Settings,
     sync: &crate::sync::Session,
-    available: Option<&str>,
+    available: Option<&Offer>,
 ) {
     ui.spacing_mut().item_spacing.y = SPACE_1;
     for &page in rail() {
@@ -728,8 +739,13 @@ fn index(
             ),
             Tab::Data => "Export, restore, PDF folder and reset".into(),
             Tab::Updates => available.map_or_else(
-                || format!("Installed · v{}", update::current()),
-                |v| format!("Version {v} available"),
+                || format!("Running v{}", update::current()),
+                |offer| match offer.state {
+                    State::Installing => format!("Installing v{}…", offer.version),
+                    State::Installed { .. } => format!("Restart to use v{}", offer.version),
+                    State::Failed(_) => "Installation failed · Try again".into(),
+                    State::Available => format!("Version {} available", offer.version),
+                },
             ),
             Tab::About => "Keyboard shortcuts, syntax and tips".into(),
             _ => unreachable!(),
@@ -861,18 +877,7 @@ fn section_icon(p: &egui::Painter, tab: Tab, c: egui::Pos2, color: egui::Color32
             p.line_segment([c + vec2(-7.0, -2.0), c + vec2(7.0, -2.0)], stroke);
             p.line_segment([c + vec2(-3.0, 1.0), c + vec2(3.0, 1.0)], stroke);
         }
-        Tab::Updates => {
-            p.line_segment([c - vec2(0.0, 7.0), c + vec2(0.0, 3.0)], stroke);
-            p.add(egui::Shape::line(
-                vec![
-                    c + vec2(-4.0, -1.0),
-                    c + vec2(0.0, 3.0),
-                    c + vec2(4.0, -1.0),
-                ],
-                stroke,
-            ));
-            p.line_segment([c + vec2(-7.0, 7.0), c + vec2(7.0, 7.0)], stroke);
-        }
+        Tab::Updates => update_icon(p, c, color),
         Tab::About => {
             p.circle_stroke(c, 7.0, stroke);
             p.text(
@@ -887,53 +892,173 @@ fn section_icon(p: &egui::Painter, tab: Tab, c: egui::Pos2, color: egui::Color32
     }
 }
 
+pub(crate) fn update_icon(p: &egui::Painter, c: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    p.circle_stroke(c, 8.0, stroke);
+    p.line_segment([c + vec2(0.0, 4.0), c - vec2(0.0, 4.0)], stroke);
+    p.add(egui::Shape::line(
+        vec![c - vec2(4.0, 0.0), c - vec2(0.0, 4.0), c + vec2(4.0, 0.0)],
+        stroke,
+    ));
+}
+
 fn update_panel(
     ui: &mut egui::Ui,
     theme: &Theme,
+    logo: &Logo,
     updates: &Updates,
-    available: Option<&str>,
-) -> bool {
-    let mut install = false;
-    settings::card(ui, theme, |ui| {
-        ui.label(
-            RichText::new(format!("Omacus {} is installed", update::current())).size(TYPE_TITLE),
-        );
-        let check = updates.checked();
-        if check == Check::Checking {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new("Checking…").color(theme.dim));
-            });
-            return;
-        }
-        if let Some(new) = available {
-            ui.label(RichText::new(format!("Version {new} is available.")).color(theme.accent));
-        } else if check == Check::Done {
-            ui.label(RichText::new("You’re up to date.").color(theme.dim));
-        }
-        if check == Check::Failed {
-            ui.label(RichText::new("Couldn’t reach GitHub.").color(theme.danger()));
-        }
-        ui.horizontal_wrapped(|ui| {
-            if let Some(new) = available {
-                install = design::primary(ui, theme, "Update now").clicked();
-                if design::quiet(ui, theme, "What’s new").clicked() {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab(update::notes_url(new)));
-                }
+    available: Option<&Offer>,
+) -> Option<Action> {
+    let check = updates.checked();
+    let current = update::current();
+    let title = match available {
+        Some(offer) => match offer.state {
+            State::Installing => format!("Installing Omacus {}…", offer.version),
+            State::Installed { .. } => format!("Omacus {} is installed", offer.version),
+            _ => format!("Omacus {} is available", offer.version),
+        },
+        None if check == Check::Done => "You’re up to date".into(),
+        None => format!("Omacus {current}"),
+    };
+    ui.horizontal(|ui| {
+        ui.add(egui::Image::new((
+            logo.large.id(),
+            vec2(HIT + SPACE_2, HIT + SPACE_2),
+        )));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = SPACE_1;
+            if available.is_some() || check == Check::Done {
+                ui.label(
+                    RichText::new(format!("Running version {current}"))
+                        .size(TYPE_CAPTION)
+                        .color(theme.dim),
+                );
             }
-            let label = if check == Check::Idle {
-                "Check for updates"
-            } else {
-                "Check again"
-            };
-            if design::quiet(ui, theme, label).clicked() {
-                let ctx = ui.ctx().clone();
-                updates.check_now(move || ctx.request_repaint());
-            }
+            ui.label(RichText::new(title).size(TYPE_DISPLAY).color(theme.text()));
         });
     });
-    install
+    let mut action = None;
+    let method = update::method();
+    let state = available.map(|offer| &offer.state);
+    match state {
+        Some(State::Installed {
+            restart_error: Some(error),
+        }) => {
+            ui.label(RichText::new(error).color(theme.danger()));
+        }
+        Some(State::Installed { .. }) => {
+            ui.label("Omacus will save your pages on this computer before restarting.");
+        }
+        Some(State::Failed(error)) => {
+            ui.label(
+                RichText::new(format!("Couldn’t install the update. {error}"))
+                    .color(theme.danger()),
+            );
+        }
+        Some(State::Available) if method == Method::Download => {
+            ui.label("Use your package manager or download the package for your system.");
+        }
+        Some(State::Available) => {
+            ui.label("Install now and restart when you’re ready.");
+        }
+        _ => {}
+    }
+    let can_check = !matches!(state, Some(State::Installing | State::Installed { .. }));
+    if can_check && check == Check::Failed {
+        let message = if available.is_some() {
+            "Couldn’t check for updates. Showing the last version found."
+        } else {
+            "Couldn’t check for updates. Try again when you’re online."
+        };
+        ui.label(RichText::new(message).color(theme.danger()));
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(SPACE_2, SPACE_2);
+        if let Some(offer) = available {
+            let version = &offer.version;
+            let download = |ui: &mut egui::Ui| {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                    "{}/tag/v{version}",
+                    update::RELEASES_URL
+                )));
+            };
+            ui.push_id((version, std::mem::discriminant(&offer.state)), |ui| {
+                match &offer.state {
+                    State::Installing => {
+                        ui.spinner();
+                    }
+                    State::Installed { restart_error } => {
+                        let label = if restart_error.is_some() {
+                            "Retry save and restart"
+                        } else {
+                            "Save and restart"
+                        };
+                        if design::primary(ui, theme, label).clicked() {
+                            action = Some(Action::Restart);
+                        }
+                    }
+                    _ if method == Method::Download => {
+                        if design::primary(ui, theme, "Open downloads").clicked() {
+                            download(ui);
+                        }
+                    }
+                    _ => {
+                        let retry = matches!(offer.state, State::Failed(_));
+                        let label = if retry {
+                            "Retry install"
+                        } else {
+                            "Install update"
+                        };
+                        if design::primary(ui, theme, label).clicked() {
+                            let ctx = ui.ctx().clone();
+                            updates.install(version, move || ctx.request_repaint());
+                        }
+                        if retry && design::quiet(ui, theme, "Open downloads").clicked() {
+                            download(ui);
+                        }
+                    }
+                }
+                if design::quiet(ui, theme, "Later").clicked() {
+                    action = Some(Action::Later(version.clone()));
+                }
+            });
+        }
+        if can_check {
+            if check == Check::Checking {
+                ui.spinner();
+                ui.label("Checking…");
+            } else {
+                let label = match check {
+                    Check::Failed => "Try again",
+                    Check::Idle if available.is_none() => "Check for updates",
+                    _ => "Check again",
+                };
+                if design::quiet(ui, theme, label).clicked() {
+                    let ctx = ui.ctx().clone();
+                    updates.check_now(move || ctx.request_repaint());
+                }
+            }
+        }
+    });
+    let version = available.map_or(current, |offer| offer.version.as_str());
+    settings::card(ui, theme, |ui| {
+        if available.is_some() {
+            let ctx = ui.ctx().clone();
+            ui.label(
+                RichText::new(format!("What’s new in {version}"))
+                    .size(TYPE_LABEL)
+                    .color(theme.text()),
+            );
+            let text = match updates.notes(version, move || ctx.request_repaint()) {
+                Notes::Loading => "Loading release notes…".into(),
+                Notes::Unavailable => "The preview isn’t available.".into(),
+                Notes::Highlight(text) => text,
+            };
+            ui.label(RichText::new(text).size(TYPE_BODY).color(theme.dim));
+        }
+        ui.hyperlink_to("Full release notes", update::notes_url(version));
+    });
+    action
 }
 
 fn about(ui: &mut egui::Ui, theme: &Theme, logo: &Logo, tab: &mut Tab) {
@@ -961,7 +1086,7 @@ fn about(ui: &mut egui::Ui, theme: &Theme, logo: &Logo, tab: &mut Tab) {
         });
     });
     if design::quiet(ui, theme, "Updates").clicked() {
-        *tab = Tab::Updates;
+        *tab = open_updates(ui.ctx());
     }
     ui.add_space(SPACE_3);
     settings::card(ui, theme, |ui| {
