@@ -1012,7 +1012,13 @@ function closeSettings() {
   $("[data-reset-confirmation]", el.settings).hidden = true;
   const back = settingsOpener;
   settingsOpener = null;
-  if (back && document.contains(back)) back.focus({ preventScroll: true });
+  if (back && back === view?.contentDOM) {
+    view.focus();
+    const { anchor, head } = view.state.selection.main;
+    const start = view.domAtPos(anchor);
+    const end = view.domAtPos(head);
+    document.getSelection()?.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+  } else if (back && document.contains(back)) back.focus({ preventScroll: true });
 }
 
 addEventListener("focusin", () => {

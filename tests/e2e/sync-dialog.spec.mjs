@@ -131,6 +131,25 @@ test("direct setup offers all three paths and returns to the previous task", asy
   await expect(panel.getByRole("heading", { name: "How sync works" })).toBeVisible();
 });
 
+test("the first key after leaving recovery lands at the notebook caret", async ({ page }) => {
+  await page.goto("/app/");
+  await expect(page.locator("[data-sync-status]")).toHaveAttribute("data-ready", "1");
+  const editor = page.locator(".cm-content");
+  await editor.focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("12 + 34");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+,");
+  await page.keyboard.press("ArrowDown");
+  await page.locator("#panel-sync").getByRole("button", { name: /Use recovery words/ }).click();
+  await expect(page.locator("#sync-recovery-words")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText("5");
+  await expect(editor.locator(".cm-line").first()).toContainText("12 + 354");
+});
+
 test("one short pane keeps actions above a long list and returns to the right device", async ({ page }) => {
   await page.route("**/app/sync.js", async route => {
     const response = await route.fetch();
