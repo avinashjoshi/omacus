@@ -13,9 +13,8 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ pane: EditorPane, context: Context) {
         pane.display(page, answers: answers, copied: copied)
-        if editing != pane.editor.isFirstResponder {
-            if editing { pane.editor.becomeFirstResponder() }
-            else { pane.editor.resignFirstResponder() }
+        if editing, workspace.editing, !pane.editor.isFirstResponder {
+            pane.editor.becomeFirstResponder()
         }
     }
 }

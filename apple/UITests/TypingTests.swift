@@ -24,10 +24,15 @@ final class TypingTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         app.buttons["New page"].tap()
         editor.typeText("37 + 4")
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.activate()
-        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
-        XCTAssertTrue(app.state == .runningBackground || app.state == .runningBackgroundSuspended)
+        XCUIDevice.shared.press(.home)
+        if !app.wait(for: .runningBackground, timeout: 5), app.state == .runningForeground {
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
+        }
+        let background = app.wait(for: .runningBackground, timeout: 10)
+        XCTAssertTrue(background || app.state == .runningBackgroundSuspended,
+                      "Expected a background scene before termination; state \(app.state.rawValue)")
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 10))

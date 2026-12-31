@@ -17,6 +17,7 @@ final class Workspace {
     private var saved = 0
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     var editing = false
+    var regions = Regions()
     @ObservationIgnored weak var editor: PageEditor?
 
     init(library: Library = Library()) {
@@ -75,7 +76,7 @@ final class Workspace {
     func recalculate() {
         calculation?.cancel()
         calculationFailed = false
-        calculation = Task { [state] in
+        calculation = Task(priority: .medium) { [state] in
             do {
                 let result = try await library.calculate(state)
                 guard !Task.isCancelled, state.revision == self.state.revision else { return }
@@ -103,7 +104,7 @@ final class Workspace {
     private func scheduleWrite() {
         change += 1
         guard write == nil else { return }
-        write = Task {
+        write = Task(priority: .medium) {
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { await persist() }
         }
@@ -137,7 +138,7 @@ final class Workspace {
             }
         }
         write?.cancel()
-        write = Task { await persist() }
+        write = Task(priority: .medium) { await persist() }
     }
 
     private func endBackgroundTask() {

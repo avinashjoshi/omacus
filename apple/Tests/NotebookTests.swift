@@ -113,7 +113,7 @@ final class NotebookTests: XCTestCase {
         for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
                                  (320, Regions()), (680, Regions()), (375, Regions())] {
             controller.view.frame.size.width = CGFloat(width)
-            controller.rootView = NotebookView(workspace: workspace, regions: regions)
+            workspace.regions = regions
             controller.view.layoutIfNeeded()
             await Task.yield()
             XCTAssertTrue(workspace.editor === editor)
@@ -142,7 +142,7 @@ final class NotebookTests: XCTestCase {
             for width in [320, 820] {
                 controller.view.frame.size.width = CGFloat(width)
                 controller.view.layoutIfNeeded()
-                try await Task.sleep(for: .milliseconds(100))
+                await nextFrame()
                 let buttons = pane.subviews.compactMap { $0 as? UIButton }.sorted { $0.frame.minY < $1.frame.minY }
                 XCTAssertEqual(buttons.count, 5)
                 for button in buttons {
@@ -185,7 +185,14 @@ final class NotebookTests: XCTestCase {
         let limit = ContinuousClock.now + .seconds(45)
         while !condition() {
             guard ContinuousClock.now < limit else { throw URLError(.timedOut) }
-            try await Task.sleep(for: .milliseconds(20))
+            await nextFrame()
+        }
+    }
+
+    @MainActor
+    private func nextFrame() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { continuation.resume() }
         }
     }
 }

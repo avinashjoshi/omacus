@@ -3,13 +3,12 @@ import SwiftUI
 @main
 struct OmacusApp: App {
     @State private var workspace = Workspace()
-    @State private var regions = Regions()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            NotebookView(workspace: workspace, regions: regions)
-                .background(RegionReader(regions: $regions))
+            NotebookView(workspace: workspace)
+                .background(RegionReader(regions: $workspace.regions))
                 .task { await workspace.open() }
                 .onChange(of: phase) {
                     if phase != .active { workspace.flush(background: true) }
@@ -20,7 +19,6 @@ struct OmacusApp: App {
 
 struct NotebookView: View {
     let workspace: Workspace
-    var regions = Regions()
     @State private var showingPages = false
     @State private var collapsed = false
 
@@ -37,7 +35,7 @@ struct NotebookView: View {
                 ProgressView()
             } else {
                 GeometryReader { geometry in
-                    let panes = regions.panes(in: geometry.size, collapsed: collapsed)
+                    let panes = workspace.regions.panes(in: geometry.size, collapsed: collapsed)
                     ZStack(alignment: .topLeading) {
                         if let sidebar = panes.sidebar {
                             pages
