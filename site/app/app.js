@@ -721,6 +721,10 @@ const store = {
     });
   },
   remove: (key) => trackLocalWrite(key, null, storeRemove(key)),
+  rollback(key, value) {
+    storeAdopt(key, value);
+    if (unconfirmed.has(key)) unconfirmed.set(key, { value, failed: true });
+  },
 };
 
 // Colors live in site/css/tokens.css (data-app-theme). Auto follows this device.
@@ -5286,7 +5290,7 @@ function renamePage(id) {
       if (state.texts.get(id) !== stored) return itemError(changedItem);
       if (!saved) {
         state.texts.set(id, before);
-        storeAdopt("page:" + id, before);
+        store.rollback("page:" + id, before);
         return itemError(saveFailed);
       }
       closeItem();
@@ -5331,7 +5335,7 @@ async function saveLayout(tree, removed, restored) {
     if (!ok && state.tree === tree) {
       state.tree = before;
       syncOrder();
-      storeAdopt("index", oldIndex);
+      store.rollback("index", oldIndex);
       indexNoted = JSON.stringify([state.tree, [...state.handles]]);
     }
   }

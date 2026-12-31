@@ -140,9 +140,7 @@ test("the installed app offers notes without moving the notebook or taking the c
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting.state)).toBe("installed");
 });
 
-test("Reload retries a failed ordinary save after the debounce and both write queues are empty", async ({ page, host }) => {
-  await installed(page, host.url);
-  await offer(page, host);
+async function refuseWrites(page) {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
     const set = Storage.prototype.setItem;
@@ -152,6 +150,12 @@ test("Reload retries a failed ordinary save after the debounce and both write qu
       Storage.prototype.setItem = set;
     };
   });
+}
+
+test("Reload retries a failed ordinary save after the debounce and both write queues are empty", async ({ page, host }) => {
+  await installed(page, host.url);
+  await offer(page, host);
+  await refuseWrites(page);
   const editor = page.locator(".cm-content");
   await editor.focus();
   await page.keyboard.press("ControlOrMeta+a");
@@ -200,6 +204,25 @@ test("an edit during activation vetoes Reload, even when that edit has finished 
   await page.getByRole("button", { name: "Save and reload" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
   await expect(editor).toContainText("boxes = 41");
+});
+
+test("Reload retries the restored index, not a failed folder creation that was cancelled", async ({ page, host }) => {
+  await installed(page, host.url);
+  await offer(page, host);
+  await page.locator("[data-side-create-toggle]").click();
+  await page.locator("[data-side-create] [data-action=new-folder]").click();
+  const sheet = page.locator("[data-item-sheet]");
+  await sheet.locator("input").fill("Cancelled folder");
+  await refuseWrites(page);
+  await sheet.locator("[data-item-actions] .primary").click();
+  await expect(sheet).toContainText("Couldn't save");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.allowWrites());
+  await page.locator("[data-open-update]").click();
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-running-version", next);
+  await expect(page.locator(".cm-content")).toContainText("Welcome");
+  await expect(page.locator(".side-name", { hasText: "Cancelled folder" })).toHaveCount(0);
 });
 
 test("Reload asks before saving a shared edit, and Cancel keeps it private", async ({ page, host }) => {
@@ -251,15 +274,7 @@ test("a refused copy stays open until Reload can save it", async ({ page, host }
   const reload = page.getByRole("button", { name: "Reload" });
   await page.locator("[data-open-update]").click();
   await reload.click();
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    const set = Storage.prototype.setItem;
-    IDBObjectStore.prototype.put = Storage.prototype.setItem = () => { throw new Error("Full"); };
-    window.allowWrites = () => {
-      IDBObjectStore.prototype.put = put;
-      Storage.prototype.setItem = set;
-    };
-  });
+  await refuseWrites(page);
   await page.locator("[data-confirm-yes]").click();
   await expect(page.locator("[data-toast]")).toContainText("Not saved");
   await page.locator("[data-open-update]").click();
