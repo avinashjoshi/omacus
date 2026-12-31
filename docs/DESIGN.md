@@ -13,6 +13,7 @@ The code is the source of truth. The guide describes it. If they disagree, chang
 | Desktop colors, type, spacing, radii | `src/theme.rs` (`Theme`, `token`, the border mix, danger and warning) |
 | Desktop frames, buttons, switches, egui visuals | `src/design.rs` |
 | Website and web shell | `site/css/tokens.css`, imported first by `site/css/site.css` |
+| Apple notebook | `apple/Omacus/Theme.swift`, with light and dark app colors generated from `site/css/tokens.css` by `apple/palette.py` |
 | Which app theme is on | `documentElement.dataset.appTheme` (`light`, `dark`, `paper`, `dusk`) |
 
 `site/app/app.js` does not set color literals. It sets `data-app-theme`, and reads `--app-bg` for the theme-color when a theme is chosen, so the status bar is the same solid colour as the page. Auto keeps the light and dark `theme-color` tags. Built-in palettes in `tokens.css` are checked against `src/theme.rs` by `tests/check_design.py` (borders included). A hardcoded `Color32::from_rgb(…)` or `hex("#…")` outside `src/theme.rs`, or a hex color in any other file under `site/**/*.css`, fails CI. A justified exception is a `design-allow` comment on that line, or a path in `tests/design-allow.txt`.
@@ -427,6 +428,14 @@ With the on-screen keyboard up and the page focused, a row above the keys shows 
 
 Do: keep the caret in view, disable the arrows at the ends, and copy the complete answer even when the label is shortened.
 Don't: offer a stale answer, cover the last line, or show the row while reading, searching, or using a hardware keyboard alone.
+
+### Apple notebook
+
+The notebook keeps one text view as the window changes size. On a narrow screen, Pages opens a list over the notebook. At 680pt and wider the list sits beside the page, with 240pt for On this device. Use Inter, the selection wash and the 3×16 accent bar. The first line names the page. Plus opens a blank page for typing. Don’t use the title as a page identifier.
+
+Use the space the system leaves available. Keep the whole editor and its answers on one side of an active fold. On an open, flat screen there’s no seam. Don’t change the selection, undo history or keyboard focus to show the list when the window grows.
+
+Set formulas and answers in 16pt JetBrains Mono with a shared right edge, up to 832pt from the start of the notebook. Allocate at least 44pt for each touch row. A wrapped answer gets extra space within its row. Tap the answer to copy it. While editing, keep the line number, Multiply, scrollable current answer and Done above the keyboard. Copy the displayed number and units without the equals sign. Never leave an old value available after typing.
 
 ### Empty states
 

@@ -1,0 +1,205 @@
+import XCTest
+import SwiftUI
+@testable import Omacus
+
+final class NotebookTests: XCTestCase {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        .appendingPathComponent("Notebook.plist")
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    func testLibraryRoundTripAndFreshness() async throws {
+        let library = Library(url: url)
+        var state = try await library.open()
+        state.pages[0].text = "12 × 50\n18 × 24\n5 ft 11 in in cm\n// 🍊 café\n1 / 3\n"
+        state.selection = NSRange(location: 12, length: 2)
+        let answers = try await library.calculate(state)
+        XCTAssertEqual(answers.lines, ["600", "432", "180.34 cm", nil, "0.33", nil])
+        state.pages.append(Page(text: "8 + 1"))
+        state.index = 1
+        XCTAssertNil(answers.value(1, in: state))
+        state.revision += 1
+        try await library.save(state)
+        var restored = try await Library(url: url).open()
+        XCTAssertEqual(restored.page.id, state.page.id)
+        XCTAssertEqual(restored.page.text, "8 + 1")
+        restored.index = 0
+        XCTAssertEqual(restored.page.text, state.pages[0].text)
+        XCTAssertEqual(restored.selection, NSRange(location: 12, length: 2))
+        state.index = 0
+        XCTAssertNil(answers.value(1, in: state))
+    }
+
+    func testBadLibraryIsNotReset() async throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let data = Data("not a library".utf8)
+        try data.write(to: url)
+        do {
+            _ = try await Library(url: url).open()
+            XCTFail("Unreadable notebook was accepted")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+    }
+
+    @MainActor
+    func testFailedWriteRetainsEditForRetry() async throws {
+        let workspace = Workspace(library: Library(url: url))
+        await workspace.open()
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        workspace.edit("2 + 2", selection: NSRange(location: 5, length: 0))
+        workspace.flush()
+        await workspace.write?.value
+        XCTAssertTrue(workspace.saveFailed)
+        try FileManager.default.removeItem(at: url)
+        workspace.flush()
+        await workspace.write?.value
+        XCTAssertFalse(workspace.saveFailed)
+        let reopened = try await Library(url: url).open()
+        XCTAssertEqual(reopened.page.text, "2 + 2")
+    }
+
+    func testReservedAreas() {
+        let size = CGSize(width: 800, height: 680)
+        let vertical = CGRect(x: 390, y: 0, width: 20, height: 680)
+        let book = Regions(division: vertical).panes(in: size, collapsed: false)
+        XCTAssertEqual(book.sidebar?.maxX, 390)
+        XCTAssertEqual(book.page.minX, 410)
+        let horizontal = CGRect(x: 0, y: 320, width: 800, height: 20)
+        let laptop = Regions(division: horizontal).panes(in: size, collapsed: false)
+        XCTAssertFalse(laptop.page.intersects(horizontal))
+        let camera = CGRect(x: 770, y: 0, width: 30, height: 120)
+        let flat = Regions(occlusions: [camera]).panes(in: size, collapsed: true)
+        XCTAssertFalse(flat.page.intersects(camera))
+        XCTAssertNil(flat.sidebar)
+    }
+
+    @MainActor
+    func testResizeWhileTypingAndPasteFreshResult() async throws {
+        let workspace = Workspace(library: Library(url: url))
+        await workspace.open()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        parent.addChild(controller)
+        parent.view.addSubview(controller.view)
+        controller.didMove(toParent: parent)
+        let scale = min(1, window.bounds.width / 820, window.bounds.height / 580)
+        controller.view.layer.anchorPoint = .zero
+        controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 580)
+        controller.view.transform = CGAffineTransform(scaleX: scale, y: scale)
+        controller.view.layoutIfNeeded()
+        try await waitFor { workspace.editor != nil }
+        let editor = try XCTUnwrap(workspace.editor)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.insertText("12 × 50")
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600"])
+        let stale = workspace.state.revision
+        UIPasteboard.general.string = "unchanged"
+        editor.insertText("\n18 × 24")
+        workspace.copy(0, revision: stale)
+        XCTAssertEqual(UIPasteboard.general.string, "unchanged")
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
+        let caret = NSRange(location: 14, length: 0)
+        editor.selectedRange = caret
+        let vertical = Regions(division: CGRect(x: 390, y: 0, width: 20, height: 580))
+        let horizontal = Regions(division: CGRect(x: 0, y: 280, width: 820, height: 20))
+        for (width, regions) in [(820, Regions()), (820, vertical), (820, horizontal),
+                                 (320, Regions()), (680, Regions()), (375, Regions())] {
+            controller.view.bounds.size.width = CGFloat(width)
+            workspace.regions = regions
+            controller.view.layoutIfNeeded()
+            await nextFrame()
+            XCTAssertTrue(workspace.editor === editor)
+            XCTAssertTrue(editor.isFirstResponder, "Lost focus at \(width)pt, \(regions)")
+            XCTAssertEqual(editor.selectedRange, caret)
+            let position = try XCTUnwrap(editor.selectedTextRange?.start)
+            let cursor = editor.convert(editor.caretRect(for: position), to: window)
+            XCTAssertTrue(window.bounds.contains(cursor), "Off-screen caret \(cursor) at \(width)pt")
+        }
+        editor.insertText("0")
+        XCTAssertEqual(editor.text, "12 × 50\n18 × 204")
+        editor.deleteBackward()
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines, ["600", "432"])
+        workspace.copy(workspace.line, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "432")
+        editor.selectedRange = NSRange(location: 15, length: 0)
+        editor.insertText("\n")
+        editor.paste(nil)
+        try await waitFor { editor.text == "12 × 50\n18 × 24\n432" }
+        editor.insertText("\n5 ft 11 in in cm\n1234567890 * -1234567890\n// 🍊 café")
+        await workspace.calculation?.value
+        XCTAssertEqual(workspace.answers?.lines.count, 6)
+        editor.resignFirstResponder()
+        controller.view.transform = .identity
+        let pane = try XCTUnwrap(editor.superview as? EditorPane)
+        try await waitFor { pane.subviews.compactMap { $0 as? UIButton }.count == 5 }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            controller.overrideUserInterfaceStyle = style
+            for width in [320, 820] {
+                controller.view.frame.size.width = CGFloat(width)
+                controller.view.layoutIfNeeded()
+                await nextFrame()
+                let buttons = pane.subviews.compactMap { $0 as? UIButton }.sorted { $0.frame.minY < $1.frame.minY }
+                XCTAssertEqual(buttons.count, 5)
+                for button in buttons {
+                    let label = try XCTUnwrap(button.titleLabel)
+                    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                    XCTAssertLessThanOrEqual(label.sizeThatFits(
+                        CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height,
+                        label.bounds.height + 1)
+                }
+                for (a, b) in zip(buttons, buttons.dropFirst()) {
+                    XCTAssertLessThanOrEqual(a.frame.maxY, b.frame.minY + 1)
+                }
+                let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
+                    controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "\(style == .light ? "light" : "dark")-\(width)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+        let copy = try XCTUnwrap(pane.subviews.first { $0.accessibilityIdentifier == "answer-3" } as? UIButton)
+        copy.sendActions(for: .touchUpInside)
+        XCTAssertEqual(UIPasteboard.general.string, "180.34 cm")
+        workspace.copy(4, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "-1,524,157,875,019,052,100")
+        UIPasteboard.general.string = "\r\n1 / 3"
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: editor.textStorage.length, length: 0)
+        editor.paste(nil)
+        try await waitFor { editor.text.hasSuffix("\n1 / 3") }
+        XCTAssertFalse(editor.text.utf8.contains(13))
+        await workspace.calculation?.value
+        workspace.copy(6, revision: workspace.state.revision)
+        XCTAssertEqual(UIPasteboard.general.string, "0.33")
+    }
+
+    @MainActor
+    private func waitFor(_ condition: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(45)
+        while !condition() {
+            guard ContinuousClock.now < limit else { throw URLError(.timedOut) }
+            await nextFrame()
+        }
+    }
+
+    @MainActor
+    private func nextFrame() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { continuation.resume() }
+        }
+    }
+}

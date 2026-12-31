@@ -1,0 +1,58 @@
+name: Apple notebook
+on:
+  pull_request:
+    paths:
+      - 'apple/**'
+      - 'mobile/**'
+      - 'doc/**'
+      - 'engine/**'
+      - 'Cargo.*'
+      - 'site/css/tokens.css'
+      - 'assets/fonts/**'
+      - '.github/workflows/apple.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [phone, pad, duo]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Compile Rust for arm64 iOS Simulator
+        run: bash apple/prepare.sh
+        timeout-minutes: 8
+      - name: Select an installed runtime
+        run: bash apple/simulator.sh "${{ matrix.model }}" select
+        timeout-minutes: 2
+      - name: Build app and tests
+        run: bash apple/simulator.sh "${{ matrix.model }}" build
+        timeout-minutes: 5
+      - name: Test on Simulator
+        run: bash apple/simulator.sh "${{ matrix.model }}" test
+        timeout-minutes: 20
+      - name: Export test attachments
+        if: always()
+        run: bash apple/simulator.sh "${{ matrix.model }}" export
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: notebook-${{ matrix.model }}
+          path: ${{ runner.temp }}/screens/
+          retention-days: 3
