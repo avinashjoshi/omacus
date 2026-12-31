@@ -46,6 +46,23 @@ final class NotebookTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedWriteRetainsEditForRetry() async throws {
+        let workspace = Workspace(library: Library(url: url))
+        await workspace.open()
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        workspace.edit("2 + 2", selection: NSRange(location: 5, length: 0))
+        workspace.flush()
+        await workspace.write?.value
+        XCTAssertTrue(workspace.saveFailed)
+        try FileManager.default.removeItem(at: url)
+        workspace.flush()
+        await workspace.write?.value
+        XCTAssertFalse(workspace.saveFailed)
+        let reopened = try await Library(url: url).open()
+        XCTAssertEqual(reopened.page.text, "2 + 2")
+    }
+
+    @MainActor
     func testRapidEditsCopyAndFlushOnlyTheLatestRevision() async throws {
         let workspace = Workspace(library: Library(url: url))
         await workspace.open()
@@ -71,23 +88,6 @@ final class NotebookTests: XCTestCase {
             XCTAssertEqual(reopened.page.text, text)
             XCTAssertEqual(reopened.selection, workspace.state.selection)
         }
-    }
-
-    @MainActor
-    func testFailedWriteRetainsEditForRetry() async throws {
-        let workspace = Workspace(library: Library(url: url))
-        await workspace.open()
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        workspace.edit("2 + 2", selection: NSRange(location: 5, length: 0))
-        workspace.flush()
-        await workspace.write?.value
-        XCTAssertTrue(workspace.saveFailed)
-        try FileManager.default.removeItem(at: url)
-        workspace.flush()
-        await workspace.write?.value
-        XCTAssertFalse(workspace.saveFailed)
-        let reopened = try await Library(url: url).open()
-        XCTAssertEqual(reopened.page.text, "2 + 2")
     }
 
     func testReservedAreas() {
