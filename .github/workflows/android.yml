@@ -38,17 +38,23 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' \
             emulator platform-tools 'system-images;android-35;google_apis;x86_64' >/dev/null
-      - name: Build debug app
-        run: bash android/build.sh
-      - name: Test installed app on API 35
+      - name: Build and test on API 35
         run: |
           sudo chmod 666 /dev/kvm
+          adb start-server
           echo no | avdmanager create avd -n notebook -k 'system-images;android-35;google_apis;x86_64' -d pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd notebook -no-window -no-snapshot -no-audio \
-            -no-boot-anim -gpu swiftshader -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/emulator/emulator" -avd notebook -no-window -no-snapshot -noaudio \
+            -no-boot-anim -gpu swiftshader_indirect -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
           trap 'adb -e emu kill || true' EXIT
-          timeout 180 adb -e wait-for-device
-          timeout 180 bash -c 'until adb -e shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          trap 'grep -Ei "error|fatal|warning|panic|failed|unknown option" "$RUNNER_TEMP/emulator.log" | tail -30' ERR
+          until adb -e shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            kill -0 "$pid"
+            test "$SECONDS" -lt 240
+            sleep 2
+          done
+          bash android/build.sh
           adb -e shell input keyevent KEYCODE_WAKEUP
           adb -e shell wm dismiss-keyguard
           python3 android/smoke.py
