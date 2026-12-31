@@ -71,7 +71,7 @@ jobs:
       - &cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - name: macOS packaging checks
-        run: python3 tests/check_dmg_retry.py
+        run: python3 tests/check_dmg_retry.py && python3 tests/check_mac_signing.py
       - name: Linux build dependencies
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev
       - name: Design tokens
@@ -156,6 +156,7 @@ jobs:
           tiffutil -cathidpicheck installer/dmg-background.png installer/dmg-background@2x.png -out installer/dmg-background.tiff
           python3 .github/scripts/bundle-macos.py target/debug/omacus "$RUNNER_TEMP/bundle"
           .github/scripts/dmg-retry.sh 180 dmgbuild -s installer/dmg-settings.py -D app="$RUNNER_TEMP/bundle/Omacus.app" Omacus omacus-macos-debug.dmg
+          python3 tests/check_mac_signing.py
           .github/scripts/dmg-retry.sh 60 hdiutil attach -quiet -nobrowse -readonly -mountpoint mnt omacus-macos-debug.dmg
           ls -la mnt
           test -x mnt/Omacus.app/Contents/MacOS/omacus

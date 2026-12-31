@@ -54,6 +54,12 @@ fi
 echo
 echo
 
+mac_install='Open the `.dmg` and drag Omacus to Applications.'
+if [[ "${MAC_MODE:-adhoc}" == adhoc ]]; then
+  mac_install+=" It isn't notarized yet, so the first
+time right-click the app and choose **Open**, or run \`xattr -dr com.apple.quarantine /Applications/Omacus.app\`."
+fi
+
 cat <<EOF
 ## Install
 
@@ -81,8 +87,7 @@ curl -fsSL https://omacus.com/install | bash
 **Ubuntu / Debian:** \`sudo apt install ./omacus-linux-x86_64.deb\`
 **Fedora:** \`sudo dnf install ./omacus-linux-x86_64.rpm\`
 
-**macOS:** open the \`.dmg\` and drag Omacus to Applications. It isn't notarized yet, so the first
-time right-click the app and choose **Open**, or run \`xattr -dr com.apple.quarantine /Applications/Omacus.app\`.
+**macOS:** $mac_install
 
 **Windows:** unzip and run \`omacus.exe\`. If SmartScreen warns about an unknown publisher, choose
 **More info → Run anyway**. It works from a terminal too: \`omacus.exe "\$100 in INR"\`.
