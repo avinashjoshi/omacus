@@ -121,7 +121,7 @@ The editor is monospace (JetBrains Mono, bundled, 16px). UI chrome uses bundled 
 
 Weights: regular for body, medium is not a separate file on desktop. Don't bold a whole sentence to make it important. Use the title size, or the accent, once.
 
-The editor size (`FONT_SIZE`, 16) and the answer column geometry stay put. A design change does not reflow a page someone has open.
+Desktop keeps the editor at 16px (`FONT_SIZE`) with 24px body rows. The width of an answer never sets the width of the page.
 
 ## Spacing
 
@@ -231,11 +231,15 @@ The stored values do not change meaning. "Hide the answers column" on means the 
 
 ### App bar
 
-The bar is a solid surface in the page background (`--app-bg`), the same colour as `theme-color` and the safe areas, with a strong border under it (`--app-line-strong`). It is fixed to the top edge and sits above the page and the drawer scrim. It pads by the top safe area, so the notch and the clock sit on that surface with no seam. The Home Screen status bar is `black-translucent`, which lets the page draw behind it; the bar paints an opaque colour over that whole strip. It is not blurred. The page name, the pages button, and the ⋯ button use the interface face and the text color. The wordmark in a wide bar is a label, not a link, so a tap there never leaves the app. The website is linked from About. Buttons in the bar use the same fill as the bar. The slash before the name stays secondary. The bar has no Private lock. That note lives in About.
+The bar is a solid surface in the page background (`--app-bg`), the same colour as `theme-color` and the safe areas, with a strong border under it (`--app-line-strong`). It is fixed to the top edge and sits above the page and the drawer scrim. It pads by the top safe area, so the notch and the clock sit on that surface with no seam. The Home Screen status bar is `black-translucent`, which lets the page draw behind it; the bar paints an opaque colour over that whole strip. It is not blurred. The wordmark in a wide bar is a label, not a link. The website is linked from About. Buttons in the bar use the same fill as the bar. The bar has no Private lock. That note lives in About.
+
+On the web, Pages stays at the left of the bar. The page name uses the interface face, without a slash. When both the list and a matching first-line heading are in view, don't repeat the heading above it. Keep the right end for status, optional actions and ⋯. The name yields space before a button does. Don't add a second bar when the status changes.
 
 On an iPhone where Omacus is on the Home Screen, the document is `100vh` and the shell is pinned to the top and bottom of the viewport, with `viewport-fit=cover`. A percentage height drops that edge-to-edge layout, and the dynamic viewport unit is wrong until the phone is rotated. A shell whose height is `100vh` and whose bottom is left unset stops short and leaves a band. The sidebar, its divider, the page, and the drawer scrim run to the screen edges. Safe areas pad the words, the buttons, and the version. They do not inset the boxes. The safe areas are measured again on launch, after a short wait, and when the window, the rotation, or the visual viewport changes. `html` and `body` use the page background. There is no separate canvas; the page is the shell.
 
-A collapsed sidebar is a rail. Its column is the rail plus the left safe area, so the buttons sit clear of the notch and stay above the page.
+A collapsed sidebar is a rail. Its column is the rail plus the left safe area, so the buttons sit clear of the notch and stay above the page. From 761 to 903px the web app shows the rail and opens the list over the note. At 904px and up, restore the person's choice of list or rail and leave at least 608px for the sheet when sizing the list. Don't save a temporary fit as a new divider position.
+
+Use a split only when the browser reports two segments separated by a positive gap. Keep Pages on the left and the entire notebook on the right when spanning wide panels. In a narrow or stacked view keep the notebook and drawer together on the first panel. A continuous fold uses ordinary responsive widths.
 
 With the keyboard up, an iPhone slides the page to show the caret and covers the bottom of it without resizing anything. The app follows: `--vv-top` is how far the page slid and `--kb` is how much the keys cover, both read from the visual viewport. The bar moves down by the first, and the shell pads by both, so the sidebar and the page end just above the keys and the bar stays at the top of what can be seen. The page's bottom padding shrinks by `--kb`, since the keyboard is already that room. A pinch-zoom is not a keyboard and changes neither. While the keys are up the sidebar is about half as tall, so it drops what it can spare: the version line hides, the home indicator's padding goes, and the pages may shrink to one row. Recently deleted keeps its whole row.
 
@@ -290,11 +294,22 @@ A fresh library opens on Welcome to Omacus. That page is the first row, above th
 Do: keep the ⋯ column lined up with the buttons in the top bar.
 Don't: wrap a name onto a second line, or paint the row border in the selection color. Don't leave the row menu inside the page, where the sidebar can cover it.
 
+### Desktop page and folder options
+
+Each row has a visible ⋯. Outline its target in the accent while keeping the selection fill and bar on the open page. Start the menu and dialog with the name, path and handle or page count. Rename page, Move to and Page settings come first; More keeps sharing, export and the other page commands. Rename variable belongs to the editor and F2. Preview the heading before replacing it. If the first line might be a calculation or a note, add a heading above it instead.
+
+Use a `design::dialog_pad` frame with a scrollable body and a fixed action row. Keep the name field, destination and preview together. New folder lives beside New page in the + menu and inside Move to. An empty folder offers New page and Move a page here. Remove folder names the destination for its contents; Delete folder and pages names the count going to Recently deleted. Only offer Undo for the actual change, never a rollback of page text.
+
+Page settings shows App default, Column or Inline. Folder settings previews Manual or A–Z for direct entries only. Both views stay on this device. Use the existing password and handle flows for separate changes.
+
+Do: identify the row by its stable ID through a reorder, and keep the draft and selection in the editor.
+Don't: reveal a locked title or handle, change password scope on a move, or create a folder before confirmation.
+
 ### Desktop Settings
 
 At 800×470 or larger, keep a 224px rail beside one scrolling detail pane. Its 40px rows use the sidebar selection and accent bar: Appearance & editing, Sync, Privacy, Data & backups, Updates, Help & About. An update puts a dot on Updates. Below either dimension, use the whole window for the section list with current values. A detail replaces the list. Keep Back, the title and Close above the scroll area. Give each section its own scroll position. Don't nest a second scroll area inside Sync.
 
-Setting descriptions wrap; stack controls below them when space runs out. Column and Inline are two choices for one app-wide setting (`hide_answers` means Inline), including previews and PDFs. The example uses the engine, editor highlighting and current answer placement. Privacy explains which pages and folders the inactivity timer can lock.
+Setting descriptions wrap; stack controls below them when space runs out. Column and Inline set the app default (`hide_answers` means Inline). A choice in Page settings takes precedence for that page, its preview and its PDF. The example uses the engine, editor highlighting and the app default. Privacy explains which pages and folders the inactivity timer can lock.
 
 In Data & backups, keep Export everything, Restore backup…, PDF settings and Reset app… distinct. Show the actual PDF folder. Restore replaces the local library; it isn't an additive import. After the file picker, the shared dialog shows the backup’s page count and explains what it will replace. “Restore and quit” is a danger button, with Cancel beside it. Sync is off on this computer when Omacus reopens.
 
@@ -323,9 +338,18 @@ In the web app a question opens high on the screen, under the bar, so the keyboa
 Do: one question, two actions.
 Don't: a third button that repeats Cancel, or a dialog wider than the sentence needs. 380px is enough for replace and handle. 340px is enough for delete.
 
-Pick one line uses the same frame at 380px. It shows the two copies of one line and two actions: Keep this line, then Use the other line. A locked page asks Pick one copy and does not show the locked text.
+### Web page decisions
 
-On a phone, Settings, Sync, and About are one full-width sheet that starts at the bottom of the top bar. The title and Close stay on screen, and the sheet clears the home indicator. A wide window keeps the centered card, centered in the room between the top bar and the home indicator, and it uses all of that room before it scrolls. The title and Close stay at the top of the card while the groups scroll under them. The Sync tab uses that same card.
+Go to page (Ctrl/Cmd+J) searches titles, folders, handles and text. A result shows its location, handle and matching line, with the match in the accent. The selected result follows the arrow keys. Enter opens it. Shift+Enter previews it and Back returns to the result. The vault filter affects only the switcher. Concealed pages have no searchable body or handle.
+
+Preview & share uses the page named in the bar, even from another page’s row. The document and sharing options sit side by side, or stack in one scroll on a phone. Back returns to the editor, row or search. Snapshot copies plain text with answers. Editable link previews only the text in the link. List linked pages separately, never in the printed page. A received link starts disconnected; review matching local pages before connecting or saving. Unsaved edits stay in the tab through reload.
+
+A deleted preview offers Back, Restore and Delete forever… only. The question names the page and starts on Cancel. Resolve changes shows the affected page and both alternatives, with nearby lines for context. Keep both saves a separate page when there’s one unprotected line to decide. Decide later or Escape leaves changes pending and Review changes brings them back. A locked page shows neither copy’s contents.
+
+Do: keep focus and shortcuts inside the decision. Keep the selected result in view and leave the editor’s selection alone.
+Don’t: let the page underneath own a command, assume a matching handle means the same source, or resolve a conflict on dismissal.
+
+Web Settings has its own full-height phone layout (see Web Settings below). The heading and Close stay on screen in every section.
 
 ### Toasts
 
@@ -344,14 +368,25 @@ Don't: clear the saved pages, or hide the list behind another spinner.
 
 ### Editor
 
-The page fills the sheet. Focusing it shows the caret, not a ring, a shadow, or a tap highlight. Otherwise the contenteditable's focus outline, including the one from the site stylesheet, becomes a rounded frame around the whole page on iPhone Safari. A screen-reader announcement stays in the page and is clipped so it is not drawn on the sheet.
+The editor fills the sheet. Focusing it shows the caret, not a ring, a shadow, or a tap highlight. Otherwise the contenteditable's focus outline, including the one from the site stylesheet, becomes a rounded frame around the whole page on iPhone Safari. A screen-reader announcement stays in the page and is clipped so it is not drawn on the sheet.
+
+On the web, the writing starts at the left inset. Its reading width stops at 832px, including the right-aligned answers. A faint accent wash connects the focused line to its answer. Inline keeps the answer after the expression. On a phone, a quiet equals sign marks the column result, including when it drops below its expression. Let long values wrap inside their own line, preferably between digit groups. Don't omit a sign, digit or unit, move the column to fit another line, or put layout characters on the clipboard.
 
 Do: keep the accent focus ring on buttons, menus, sidebar rows, and fields. Keep `img.cm-widgetBuffer` inline, so a short line holds its answer beside the text.
 Don't: outline the editor, or restyle the empty-page hint. It stays secondary text.
 
+### Desktop notebook
+
+The page name, its folder when there’s room, sync status and ⋯ share a single row level with the sidebar toggle. Reserve the status space even while it’s empty. Leave 12px between the vault picker, search and the compact page list. If the preferred sidebar would leave less than 420px for the notebook, show the 48px rail. Ctrl+B opens the list temporarily; returning to a wider window restores the preferred width and visibility.
+
+Aligned answers end at a shared edge at most 832px from the start of the text. Keep the 24px left inset and 32px gap. Draw a quiet rule only on the active line when there’s room. Inline uses the available width and follows the expression instead.
+
+Do: keep an answer with the last row of its formula. If it won’t fit, give it as many rows as it needs directly below. Copy the full result without inserting display line breaks.
+Don’t: shorten an amount, resize the column while typing, or give a status change a second title row.
+
 ### Current line on a phone
 
-With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column.
+With the on-screen keyboard up and the page focused, a row above the keys shows the line number and its answer. Previous and Next move to the ends of the neighboring lines. Tap the answer to copy it, or Done to return to reading. The row uses the sidebar surface, a hairline, 44px targets, and the editor face for the answer only. It takes space from the scroller, not from the text column. Long values wrap and can scroll inside the copy button. The install hint waits until the keyboard closes. Count the whole loss of visual height when detecting the keyboard, even when the browser has panned to a lower line.
 
 Do: keep the caret in view, disable the arrows at the ends, and copy the complete answer even when the label is shortened.
 Don't: offer a stale answer, cover the last line, or show the row while reading, searching, or using a hardware keyboard alone.
@@ -362,11 +397,22 @@ An empty page shows `empty_sheet_hint`: where pages are, and Ctrl+B / Ctrl+J. Se
 
 ### Settings
 
-Grouped cards on the surface color, with a caption above each group: Appearance, Answers, Lock, Export, Updates. The web app has a Pages group after Appearance with one switch, Start typing when a page opens (`data-setting=type-on-open`). On, opening a page puts the caret in it. Off, the page opens to read and a tap on it starts editing. Until someone chooses, it is off on a touch screen, where the caret also brings up the keyboard, and on everywhere else. It is kept on this device and is not a synced setting. A new page always takes the caret. Both Settings screens offer Reset app. The web app adds a This copy group below it. The web window is 436px wide and centered on the page, with a 19px title, a 28px bordered close button, and Settings, Sync, and About in one bordered segmented control. On a phone, Settings, Sync, and About fill the screen under the bar. Each sync step is one of these cards in that same window: turn on, join, approve, recover, the device list, and turn off. A paused computer keeps Sync in the sidebar, and the card offers Join again and Check again. When the list of phones and computers changes, a note in that tab names the change. It can be opened or dismissed, and it does not stop pages from saving. Each row is a label, a description, and a control aligned to the right. The path of `settings.toml` is a caption under the groups.
+Grouped cards on the surface color, with a caption above each group: Appearance, Answers, Lock, Export, Updates. Each row is a label, a description, and a control aligned to the right. The path of `settings.toml` is a caption under the groups.
 
-Lock is the "Lock again after" combo (1, 5, 15, 30, or 60 minutes, or Never). The web select is `data-setting=lock-minutes`, with 5 selected. Desktop keeps the folder picker, Omarchy, Custom, and update checks. Export everything is a quiet button in the Export group, on the desktop and on the web. It writes one file of pages, folders, settings, and Recently deleted. Locked pages stay locked in that file. The web app's Export group also holds Import pages and the desktop download, plus a note that the desktop app chooses the PDF folder. The web checkbox `data-setting=hide-answers` still means hide when checked. The lock dialog uses the shared dialog frame. Choosing Lock on a page with no password asks for a password and a confirmation, tells you to save it in a password manager, then locks the page. Remove lock asks for the current password and stores the page without one. A wrong password leaves the page as it was. "Remove lock" is a danger button. Unlock, Lock, and Change stay primary.
+Lock is the "Lock again after" combo (1, 5, 15, 30, or 60 minutes, or Never). Desktop keeps the folder picker, Omarchy, Custom, and update checks. Export everything is a quiet button in the Export group. It writes one file of pages, folders, settings, and Recently deleted. Locked pages stay locked in that file. The lock dialog uses the shared dialog frame. Choosing Lock on a page with no password asks for a password and a confirmation, tells you to save it in a password manager, then locks the page. Remove lock asks for the current password and stores the page without one. A wrong password leaves the page as it was. "Remove lock" is a danger button. Unlock, Lock, and Change stay primary.
 
-This copy is web only. Its caption is Build. The hash sits under the help line in `.build-hash`: mono, caption size, `--app-fg`, wrapping anywhere. An unpublished copy says Not a published build. The node is `data-build-hash`.
+### Web Settings
+
+At 800×470 and up, keep a fixed rail with Appearance & editing, Sync, Privacy, Data & backups, Updates and Help & About. Give the selected row the selection fill and an accent bar. Up and Down change sections. At smaller widths **or** heights, use one full-height index with current values, then a detail screen with Back. Escape goes back from a compact detail or closes Settings. Close returns to the opener. Keep the heading and controls inside the safe areas and the visual viewport above the keyboard.
+
+Do: scroll the detail pane, including the list of synced devices and the actions after it. Keep the header and rail in place. Open direct links in the requested section.
+Don't: nest another scrollable list in a panel or put controls under the notebook bar.
+
+Use a segmented radio pair for Column and Inline. The sample follows the same app-wide theme and answer display as the editor. Preview and PDF follow the answer display too. Start typing when a page opens is local to this device; by default touch screens open to read, other devices to edit. A new page always takes the caret.
+
+Privacy shows the idle timer for password-protected pages and folders, not an app lock: 1, 5 (default), 15, 30 or 60 minutes, or Never. Keep the password warning alongside the timer.
+
+Data & backups separates Export everything (pages, folders, settings and Recently deleted, with locks intact) from additive Import pages and the confirmed Reset app action. Don’t promise a desktop restore. Updates shows the running version, release notes link, install options and Reload only when offered by the existing updater. Help & About groups searchable keyboard shortcuts, syntax and tips above About. Show build hashes there in wrapping monospace caption text; an unpublished copy says Not a published build.
 
 ### About
 
@@ -501,7 +547,7 @@ Don't: give it a kicker or a serif headline, name a phone brand, say "PWA", or p
 
 ### Preview and PDF typography
 
-The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
+The preview is a document: title at 16px, body in the proportional face, answers in brackets in the accent (or `--print-accent` / `ANSWER_INK` when printed). Edit is a primary button on desktop. The web app has a quiet Back button and makes Copy the primary action. Print and Export PDF are quiet buttons. "Delete forever" on a trashed page is danger text, not a filled button, so Restore stays the one primary action.
 
 A fenced code block in the on-screen preview uses the hover fill, the border token, an 8px radius, and the monospace face, with 8px of side padding and 6px above and below. A long line wraps. Print and PDF use the paper fill and Courier, above, not the screen accent.
 

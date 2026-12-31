@@ -31,10 +31,12 @@
 </head>
 <body class="app-page">
   <header class="bar">
-    <button class="icon-btn sheets-toggle" type="button" aria-label="Pages" aria-controls="side" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-    <span class="brand"><img src="/img/icon.svg" alt="" width="24" height="24">omacus</span>
+    <div class="side-head bar-start">
+      <button class="icon-btn sheets-toggle" type="button" aria-label="Pages" aria-controls="side" aria-expanded="false" title="Pages (Ctrl+B)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>
+      </button>
+      <div class="brand"><img src="/img/icon.svg" alt="" width="24" height="24">omacus</div>
+    </div>
     <span class="bar-title" data-title></span>
     <button class="sync-setup" type="button" data-turn-on-sync data-action="turn-on-sync">Turn on sync</button>
     <div class="bar-actions">
@@ -47,7 +49,8 @@
           <div data-menu-panel="page">
             <button role="menuitem" data-action="find-in-page">Find in page</button>
             <button role="menuitem" data-action="rename">Rename</button>
-            <button role="menuitem" data-action="share">Share link</button>
+            <button role="menuitem" data-action="switch-page">Go to page…</button>
+            <button role="menuitem" data-action="share">Preview &amp; share…</button>
             <button role="menuitem" data-menu-open="copy"><span>Copy / Export</span><span class="menu-more" aria-hidden="true">›</span></button>
             <button role="menuitem" data-action="handle">Handle…</button>
             <button role="menuitem" data-action="lock">Lock…</button>
@@ -71,20 +74,16 @@
   <div class="workspace" data-workspace>
     <aside class="side" id="side">
       <div class="rail" data-action="expand-side" title="Expand sidebar">
-        <button class="side-btn" type="button" data-action="expand-side" aria-label="Expand sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+        <button class="side-btn" type="button" data-action="find-page" aria-label="Find a page" title="Find a page (Ctrl+J)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button>
         <button class="side-btn" type="button" data-action="new-folder" aria-label="New folder" title="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8.5h6l2-2.2h9v11.2h-17z"/></svg></button>
         <button class="side-btn" type="button" data-action="new" aria-label="New page" title="New page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg></button>
         <button class="side-btn" type="button" data-turn-on-sync data-action="turn-on-sync" aria-label="Turn on sync" title="Turn on sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H9a5.5 5.5 0 1 1 5.3-7h1.4a3.6 3.6 0 1 1 0 7Z"/></svg></button>
         <button class="side-btn" type="button" data-device-waiting data-action="device-waiting" hidden aria-label="Device waiting" title="Device waiting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 18.5H9a5.5 5.5 0 1 1 5.3-7h1.4a3.6 3.6 0 1 1 0 7Z"/></svg></button>
         <button class="side-btn rail-settings" type="button" data-action="settings" aria-label="Settings" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-.6 2.2-1.8 1L4.4 6 2.9 8.6l1.5 1.7v2.1l-1.5 1.7 1.5 2.6 2.2-.2 1.8 1L9 20h3l.6-2.5 1.8-1 2.2.2 1.5-2.6-1.5-1.7v-2.1l1.5-1.7L16.6 6l-2.2.2-1.8-1L12 3Z" transform="translate(1.5 .5)"/><circle cx="12" cy="12" r="3"/></svg></button>
-        <img src="/img/icon.svg" alt="" width="20" height="20">
       </div>
       <div class="side-body">
         <div class="side-head">
           <button class="vault-switch" type="button" data-vault-switch aria-expanded="false" aria-controls="vault-menu"><span data-vault-label>On this device</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></button>
-          <span class="side-head-actions">
-            <button class="side-btn" type="button" data-action="collapse-side" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
-          </span>
           <div class="vault-menu" id="vault-menu" data-vault-menu hidden>
             <div data-vault-choices></div>
             <hr>
@@ -122,13 +121,19 @@
 
     <main class="sheet">
       <div class="shared-banner preview-banner" hidden data-preview>
-        <span><b data-preview-title></b> Recently deleted. This copy is read-only.</span>
+        <button class="btn small" type="button" data-action="back-trash">Back</button>
+        <span><b data-preview-title></b> Recently deleted · Read-only</span>
         <button class="btn small primary" type="button" data-action="restore-trash">Restore</button>
-        <button class="btn small" type="button" data-action="purge-trash">Delete forever</button>
+        <button class="btn small" type="button" data-action="purge-trash">Delete forever…</button>
       </div>
-      <pre class="preview-body" hidden data-preview-body></pre>
+      <pre class="preview-body" hidden data-preview-body tabindex="0"></pre>
+      <div class="shared-banner" hidden data-pending>
+        <span data-pending-note></span>
+        <button class="btn small" type="button" data-review>Review changes</button>
+      </div>
       <div class="shared-banner" hidden data-shared>
-        <span><b>Shared page.</b> Edits stay here until you save it.</span>
+        <span><b>Shared page.</b> Edits stay in this tab until you save.</span>
+        <button class="btn small" type="button" hidden data-sources>Review sources…</button>
         <button class="btn small" type="button" data-action="open-app">Open in Omacus</button>
         <button class="btn small primary" type="button" data-action="save-shared">Save to my pages</button>
       </div>
@@ -152,15 +157,29 @@
           <button class="btn small primary" type="button" data-action="gate-unlock">Unlock</button>
         </div>
       </div>
-      <div class="page-preview" hidden data-page-preview>
+      <div class="page-preview" hidden data-page-preview role="dialog" aria-modal="true" aria-label="Preview and share">
         <div class="page-preview-bar">
-          <button class="btn small primary" type="button" data-action="close-preview">Edit</button>
-          <span class="page-preview-hint">Esc</span>
+          <button class="btn small" type="button" data-action="close-preview">Back</button>
+          <span class="page-preview-hint">Preview &amp; share</span>
           <span class="page-preview-spacer"></span>
           <button class="btn small" type="button" data-action="print-preview">Print</button>
           <button class="btn small" type="button" data-action="export-preview">Export PDF</button>
         </div>
-        <div class="page-preview-body" data-page-preview-body></div>
+        <div class="page-preview-body" data-page-preview-body tabindex="0">
+          <div class="output-document">
+            <p class="page-context" data-output-context></p>
+            <div data-rendered></div>
+            <pre data-formulas hidden></pre>
+          </div>
+          <section class="output-options" aria-label="Sharing options">
+            <h2>Share this page</h2>
+            <label><input type="radio" name="output" value="snapshot" checked><span>Snapshot<small>Plain text with formulas and fixed answers.</small></span></label>
+            <label><input type="radio" name="output" value="link"><span>Editable link<small>Anyone with the link can edit a copy. No access to your pages.</small></span></label>
+            <p data-output-sources hidden></p>
+            <button class="btn small primary" type="button" data-action="copy-output">Copy with answers</button>
+            <p data-output-status role="status"></p>
+          </section>
+        </div>
       </div>
       <div class="editor" data-editor>
         <div class="page-find" data-page-find hidden role="search" aria-label="Find in page">
@@ -194,22 +213,29 @@
       <div class="confirm" hidden data-confirm role="dialog" aria-modal="true" aria-labelledby="confirm-text">
         <p id="confirm-text" data-confirm-text></p>
         <div>
+          <button class="btn small primary" type="button" data-save-draft hidden>Save a copy</button>
           <button class="btn small primary" type="button" data-confirm-yes>Delete</button>
           <button class="btn small" type="button" data-confirm-no>Cancel</button>
         </div>
       </div>
       <div class="confirm" hidden data-pick role="dialog" aria-modal="true" aria-labelledby="pick-title">
-        <p id="pick-title" data-pick-title>Pick one line</p>
-        <p class="confirm-note" data-pick-detail>This line was changed in two places.</p>
+        <p id="pick-title" data-pick-title></p>
+        <p class="confirm-note" data-pick-detail></p>
         <div data-pick-lines>
-          <p class="pick-label">This window</p>
+          <p class="pick-label" data-pick-before></p>
+          <p class="pick-label">Current version</p>
           <p class="pick-line" data-pick-ours></p>
           <p class="pick-label">The other copy</p>
           <p class="pick-line" data-pick-theirs></p>
+          <p class="pick-label" data-pick-after></p>
+          <p data-pick-impact></p>
         </div>
+        <p class="confirm-note" data-pick-consequence></p>
         <div>
           <button class="btn small primary" type="button" data-pick-keep>Keep this line</button>
           <button class="btn small" type="button" data-pick-other>Use the other line</button>
+          <button class="btn small" type="button" data-pick-both>Keep both</button>
+          <button class="btn small" type="button" data-pick-later>Decide later</button>
         </div>
       </div>
       <div class="confirm" hidden data-move role="dialog" aria-modal="true" aria-label="Move to folder">
@@ -256,10 +282,18 @@
         </div>
       </div>
       <div class="switcher" hidden data-switcher>
-        <button class="switcher-scrim" type="button" data-action="close-switcher" aria-label="Close"></button>
+        <button class="switcher-scrim" type="button" data-action="close-switcher" aria-label="Close" tabindex="-1"></button>
         <div class="switcher-card" role="dialog" aria-modal="true" aria-label="Go to a page">
-          <input data-switcher-query type="search" placeholder="Go to a page" autocomplete="off" spellcheck="false">
-          <div class="switcher-hits" data-switcher-hits></div>
+          <div class="switcher-top">
+            <input data-switcher-query role="combobox" aria-label="Go to a page" aria-expanded="true" aria-controls="page-hits" aria-autocomplete="list" type="search" placeholder="Title, @handle, folder or text" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn small" data-action="close-switcher">Close</button>
+          </div>
+          <select hidden data-switcher-scope aria-label="Search in"></select>
+          <div class="switcher-hits" role="listbox" id="page-hits" data-switcher-hits></div>
+          <div class="switcher-foot">
+            <span role="status" data-switcher-count></span>
+            <button class="btn small" type="button" data-switcher-preview>Preview &amp; share <kbd>Shift ↵</kbd></button>
+          </div>
         </div>
       </div>
       <p class="loading" data-loading>Loading the engine…</p>
@@ -278,57 +312,84 @@
     <button class="settings-scrim" type="button" data-action="close-settings" tabindex="-1" aria-hidden="true" aria-label="Close"></button>
     <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="settings-head">
+        <button type="button" data-settings-back aria-label="Back to Settings" hidden>← Back</button>
         <h2 id="settings-title">Settings</h2>
         <button class="icon-btn small" type="button" data-action="close-settings" aria-label="Close">×</button>
       </div>
-      <div class="settings-tabs" role="tablist">
-        <button type="button" role="tab" data-settings-tab="settings" aria-selected="true">Settings</button>
-        <button type="button" role="tab" data-settings-tab="about" aria-selected="false">About</button>
+      <div class="settings-rail">
+        <div class="settings-label">Settings</div>
+        <nav class="settings-tabs" aria-label="Settings sections">
+          <button type="button" data-settings-tab="settings" aria-controls="panel-settings" aria-labelledby="section-settings" aria-describedby="summary-settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18m4-14v10"/></svg>
+            <span><span id="section-settings">Appearance &amp; editing</span><small id="summary-settings"></small></span>
+          </button>
+          <button type="button" data-settings-tab="sync" aria-controls="panel-sync" aria-labelledby="section-sync" aria-describedby="summary-sync" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a5 5 0 0 1-1-9.9A7 7 0 0 1 18.6 10 4.5 4.5 0 0 1 18 19Z"/></svg>
+            <span><span id="section-sync">Sync</span><small id="summary-sync">Set up sync</small></span>
+          </button>
+          <button type="button" data-settings-tab="privacy" aria-controls="panel-privacy" aria-labelledby="section-privacy" aria-describedby="summary-privacy">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+            <span><span id="section-privacy">Privacy</span><small id="summary-privacy"></small></span>
+          </button>
+          <button type="button" data-settings-tab="data" aria-controls="panel-data" aria-labelledby="section-data" aria-describedby="summary-data">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/></svg>
+            <span><span id="section-data">Data &amp; backups</span><small id="summary-data">Export, import or reset</small></span>
+          </button>
+          <button type="button" data-settings-tab="updates" aria-controls="panel-updates" aria-labelledby="section-updates" aria-describedby="summary-updates">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6M12 8v8m-3-3 3 3 3-3"/></svg>
+            <span><span id="section-updates">Updates</span><small id="summary-updates">Version and release notes</small></span>
+          </button>
+          <button type="button" data-settings-tab="about" aria-controls="panel-about" aria-labelledby="section-about" aria-describedby="summary-about">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1.5 1-1.5 1.5-1.5 2.5M12 17v-.2"/></svg>
+            <span><span id="section-about">Help &amp; About</span><small id="summary-about">Shortcuts, syntax and tips</small></span>
+          </button>
+        </nav>
+        <div class="settings-version"><img src="/img/icon.svg" width="20" height="20" alt="">Omacus <span data-settings-version></span></div>
       </div>
-      <div data-settings-panel="settings">
-        <section class="settings-group">
-          <h3>Appearance</h3>
+      <div id="panel-settings" data-settings-panel="settings" hidden>
+        <label class="setting-row">
+          <span><span class="setting-label">Theme</span><span class="setting-help" data-theme-note></span></span>
+          <select data-setting="theme" aria-label="Theme">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="paper">Paper</option>
+            <option value="dusk">Dusk</option>
+          </select>
+        </label>
+        <section>
           <div class="setting-row">
             <div>
-              <div class="setting-label">Theme</div>
-              <p class="setting-help" data-theme-note></p>
+              <div class="setting-label" id="answer-display">Answer display</div>
+              <p class="setting-help">For all pages, previews and PDFs.</p>
             </div>
-            <select data-setting="theme" aria-label="Theme">
-              <option value="auto">Auto</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="paper">Paper</option>
-              <option value="dusk">Dusk</option>
-            </select>
+            <div class="answer-choice" role="radiogroup" aria-labelledby="answer-display">
+              <label><input type="radio" name="answers" value="column" checked><span>Column</span></label>
+              <label><input type="radio" name="answers" value="inline" data-setting="hide-answers"><span>Inline</span></label>
+            </div>
+          </div>
+          <div class="answer-example" role="group" aria-label="Answer preview">
+            <div><span><b>seats</b> = 12</span><strong>12</strong></div>
+            <div><span><b>price</b> = $25</span><strong>$25</strong></div>
+            <div><span><i>seats</i> * <i>price</i></span><strong>$300</strong></div>
           </div>
         </section>
-        <section class="settings-group">
-          <h3>Pages</h3>
+        <label class="setting-row">
+          <span>
+            <span class="setting-label">Start typing when a page opens</span>
+            <span class="setting-help">Put the cursor in the page and open the keyboard on touch screens. This setting stays on this device.</span>
+          </span>
+          <input class="switch" type="checkbox" data-setting="type-on-open" aria-label="Start typing when a page opens">
+        </label>
+      </div>
+      <div id="panel-sync" class="sync-panel" data-settings-panel="sync" hidden></div>
+      <div id="panel-privacy" data-settings-panel="privacy" hidden>
+        <section>
           <label class="setting-row">
-            <div>
-              <div class="setting-label">Start typing when a page opens</div>
-              <p class="setting-help">Off, a page opens to read, and a tap on it starts editing. On a phone, on also brings up the keyboard.</p>
-            </div>
-            <input class="switch" type="checkbox" data-setting="type-on-open" aria-label="Start typing when a page opens">
-          </label>
-        </section>
-        <section class="settings-group">
-          <h3>Answers</h3>
-          <label class="setting-row">
-            <div>
-              <div class="setting-label">Hide the answers column</div>
-              <p class="setting-help">Answers sit after each line. Ctrl+\ toggles this. The preview and PDF follow this too.</p>
-            </div>
-            <input class="switch" type="checkbox" data-setting="hide-answers" aria-label="Hide the answers column">
-          </label>
-        </section>
-        <section class="settings-group">
-          <h3>Lock</h3>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Lock again after</div>
-              <p class="setting-help">An open lock closes after this long with no typing or clicking, and when you leave the page. A forgotten password can't be recovered.</p>
-            </div>
+            <span>
+              <span class="setting-label">Lock again after</span>
+              <span class="setting-help">When you stop typing or clicking.</span>
+            </span>
             <select data-setting="lock-minutes" aria-label="Lock again after">
               <option value="1">1 minute</option>
               <option value="5" selected>5 minutes</option>
@@ -337,50 +398,111 @@
               <option value="60">1 hour</option>
               <option value="0">Never</option>
             </select>
-          </div>
+          </label>
+          <p class="setting-note" data-lock-example></p>
         </section>
-        <section class="settings-group">
-          <h3>Export</h3>
-          <p class="setting-help">The desktop app chooses the PDF folder and can check for updates. Here, Print and Export PDF use the page title, and the browser decides where the file goes.</p>
-          <div class="setting-actions">
-            <button class="btn small" type="button" data-action="export">Export everything</button>
-            <button class="btn small" type="button" data-action="import">Import pages…</button>
-            <a class="btn small" href="https://omacus.com/download/">Get the desktop app</a>
-            <button class="btn small" type="button" data-action="install" hidden data-install>Install as an app</button>
-          </div>
+        <section>
+          <h3>What this protects</h3>
+          <p>The timer only applies to pages and folders you’ve locked with a password. It doesn’t lock the whole app.</p>
+          <p>Choose <b>Lock…</b> in a page or folder menu. Keep the password safe. Omacus can’t recover it, even with your sync recovery words.</p>
         </section>
-        <section class="settings-group">
-          <h3>Reset</h3>
+      </div>
+      <div id="panel-data" data-settings-panel="data" hidden>
+        <section>
+          <h3>Back up this browser</h3>
+          <p>Download one ZIP with pages, folders, settings and Recently deleted. Locked pages stay locked.</p>
+          <button class="btn small" type="button" data-action="export">Export everything</button>
+        </section>
+        <section>
+          <h3>Add pages from a file</h3>
+          <p>Import a text file or ZIP without replacing your pages. Folders and handles may not carry over. To replace a library, use <b>Restore backup…</b> in the desktop app.</p>
+          <button class="btn small" type="button" data-action="import">Import pages…</button>
+        </section>
+        <section>
+          <h3>Reset this browser</h3>
+          <p>Clear this browser’s pages, settings and sync connection. Omacus will reload. Synced copies stay on your other devices.</p>
           <button class="btn small" type="button" data-action="ask-reset">Reset app…</button>
-          <div data-reset-confirmation hidden>
-            <p class="setting-help">This permanently clears pages, settings, and sync from this browser. Synced copies stay on your other devices.</p>
+          <div data-reset-confirmation hidden role="group" aria-label="Confirm reset">
+            <p>This permanently deletes local copies, including Recently deleted. Unsynced changes will be lost.</p>
             <div class="setting-actions">
               <button class="btn small danger" type="button" data-action="reset-app">Reset app</button>
               <button class="btn small" type="button" data-action="cancel-reset">Cancel</button>
             </div>
           </div>
         </section>
-        <section class="settings-group">
-          <h3>This copy</h3>
-          <div class="setting-label">Build</div>
-          <p class="setting-help">The hash of this web app. It matches the hash on the release page when this is that copy.</p>
-          <p class="build-hash" data-build-hash></p>
+      </div>
+      <div id="panel-updates" data-settings-panel="updates" hidden>
+        <section>
+          <h3>Omacus <span data-settings-version></span></h3>
+          <p data-update-note>The web app checks automatically. When an update is ready, choose Reload to use it.</p>
+          <div class="setting-actions">
+            <button type="button" class="btn small primary" data-settings-reload hidden>Reload</button>
+            <a class="btn small" href="https://omacus.com/updates/" target="_blank" rel="noopener">What’s new</a>
+          </div>
+        </section>
+        <section>
+          <h3>Use Omacus as an app</h3>
+          <p>On iPhone or iPad, choose Share, then Add to Home Screen. The desktop app also lets you choose a PDF folder. Here, the browser decides where PDFs go.</p>
+          <div class="setting-actions">
+            <button class="btn small" type="button" data-action="install" hidden data-install>Install as an app</button>
+            <a class="btn small" href="https://omacus.com/download/" target="_blank" rel="noopener">Get the desktop app</a>
+          </div>
         </section>
       </div>
-      <div data-settings-panel="about" hidden>
-        <div class="about-brand">
-          <img src="/img/icon.svg" alt="" width="40" height="40">
-          <div>
-            <p class="about-name">Omacus</p>
-            <p class="about-tag">Math, the way you write it.</p>
+      <div id="panel-about" data-settings-panel="about" hidden>
+        <details>
+          <summary>Keyboard shortcuts</summary>
+          <input type="search" aria-label="Search shortcuts" placeholder="Search by key or action" data-shortcut-search>
+          <dl class="shortcut-list">
+            <div><dt>Ctrl + J</dt><dd>Find a page or command</dd></div>
+            <div><dt>Ctrl + F</dt><dd>Find in this page</dd></div>
+            <div><dt>Ctrl + B</dt><dd>Show or hide the sidebar</dd></div>
+            <div><dt>Ctrl + ,</dt><dd>Open Settings</dd></div>
+            <div><dt>Ctrl + \</dt><dd>Switch answers between Column and Inline</dd></div>
+            <div><dt>Ctrl + P</dt><dd>Preview the page</dd></div>
+            <div><dt>Ctrl + Shift + S</dt><dd>Copy with answers</dd></div>
+            <div><dt>Ctrl + Shift + M</dt><dd>Copy as a Markdown table</dd></div>
+            <div><dt>Ctrl + Shift + L</dt><dd>Share a link</dd></div>
+            <div><dt>Alt + ↑ or ↓</dt><dd>Move the page up or down</dd></div>
+            <div><dt>F2</dt><dd>Rename a variable</dd></div>
+            <div><dt>Control + Space</dt><dd>Show suggestions</dd></div>
+            <div><dt>Tab</dt><dd>Accept a suggestion</dd></div>
+            <div><dt>Esc</dt><dd>Go back or close a dialog</dd></div>
+          </dl>
+          <p role="status" data-no-shortcuts hidden>No matching shortcuts.</p>
+        </details>
+        <details>
+          <summary>Syntax</summary>
+          <p>Give a value a name with <code>price = $25</code>. Use it on the next line: <code>price * 12</code>.</p>
+          <p>Use <code>prev</code> for the previous answer, <code>total</code> to add a group of lines, or <code>5 km in miles</code> to convert units.</p>
+        </details>
+        <details>
+          <summary>Tips</summary>
+          <p>Tap an answer to copy it. Start a note with <code>//</code> to keep it out of the calculation.</p>
+          <p>Give a page a handle like <code>trip</code> and refer to its total as <code>@trip.total</code> on another page.</p>
+        </details>
+        <section>
+          <div class="about-brand">
+            <img src="/img/icon.svg" alt="" width="40" height="40">
+            <div>
+              <p class="about-name">Omacus <span data-settings-version></span></p>
+              <p class="about-tag">Math, the way you write it.</p>
+            </div>
           </div>
-        </div>
-        <section class="settings-group">
           <h3>Private by design</h3>
-          <p class="setting-help">Pages stay in this browser, on this device. With sync on, a sealed copy can go to your other phones and computers. A share link carries the page after the #, which browsers don't send to any server. Export a copy from Settings. On iPhone and iPad, add Omacus to the Home Screen so Safari keeps them.</p>
-          <p class="settings-note" data-persist-note hidden>This browser may clear saved pages. Export a copy from Settings to keep one.</p>
+          <p>Pages stay in this browser, on this device. With sync on, a sealed copy can go to your other phones and computers. On iPhone and iPad, add Omacus to the Home Screen so Safari keeps them.</p>
+          <p>A share link carries the page after the #. Browsers don’t send that part to servers, but anyone with the link can read it.</p>
+          <p class="settings-note" data-persist-note hidden>This browser may clear saved pages. Export a copy from Data &amp; backups to keep one.</p>
+          <div class="about-links">
+            <button type="button" data-show-updates>Updates</button>
+            <a href="https://omacus.com">Website</a><a href="https://omacus.com/docs/">Docs</a><a href="https://omacus.com/updates/">What's new</a><a href="https://omacus.com/privacy/">Privacy</a><a href="https://github.com/avinashjoshi/omacus">Source</a>
+          </div>
         </section>
-        <p class="about-links"><a href="https://omacus.com">Website</a><a href="https://omacus.com/docs/">Docs</a><a href="https://omacus.com/updates/">What's new</a><a href="https://omacus.com/privacy/">Privacy</a><a href="https://github.com/avinashjoshi/omacus">Source</a></p>
+        <section>
+          <h3>Build</h3>
+          <p>Compare this web app’s hash with the one on the release page.</p>
+          <p class="build-hash" data-build-hash></p>
+        </section>
       </div>
     </div>
   </div>

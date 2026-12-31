@@ -140,6 +140,22 @@ test.describe("installed iPhone", () => {
     await pretendInstalled(page);
   });
 
+  test("Settings keeps navigation and the last action clear of the safe areas", async ({ page }) => {
+    await openApp(page);
+    await page.keyboard.press("Control+,");
+    await page.locator("[data-settings-tab=data]").tap();
+    const back = page.locator("[data-settings-back]");
+    expect((await back.boundingBox()).y).toBeGreaterThanOrEqual(59);
+    await page.locator("[data-action=ask-reset]").tap();
+    const cancel = page.locator("[data-action=cancel-reset]");
+    await cancel.scrollIntoViewIfNeeded();
+    const rect = await cancel.boundingBox();
+    expect(rect.y + rect.height).toBeLessThanOrEqual(664 - 34);
+    await cancel.tap();
+    await back.tap();
+    await expect(page.locator("[data-settings-tab=data]")).toBeFocused();
+  });
+
   test("the page and the sidebar fill the viewport, and the bar is solid", async ({ page }, info) => {
     await openApp(page);
     const box = await frame(page);
