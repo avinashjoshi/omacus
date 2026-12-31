@@ -80,6 +80,7 @@ final class Book {
     private final Map<String, String> applied = new HashMap<>();
     private long handle;
     private byte[] document;
+    private boolean saved;
 
     Book(File directory) {
         file = new File(directory, "notebook");
@@ -95,6 +96,7 @@ final class Book {
     }
 
     State load() throws IOException, JSONException {
+        saved = false;
         byte[] bytes;
         try {
             bytes = Files.readAllBytes(file.toPath());
@@ -125,6 +127,7 @@ final class Book {
                 state.pages.put(id, new Page(id, applied.get(id), range.getInt(1), range.getInt(2)));
             }
             require(state.pages.containsKey(state.active));
+            saved = true;
             return state;
         } catch (IOException | JSONException failure) {
             disconnect();
@@ -173,6 +176,7 @@ final class Book {
                 byte[] next = save(handle);
                 require(next != null && next.length > 0);
                 document = next;
+                saved = false;
             }
             return values;
         } catch (IOException | JSONException failure) {
@@ -200,8 +204,14 @@ final class Book {
                 stream.getFD().sync();
             }
             if (!pending.renameTo(file)) throw new IOException("Could not replace notebook");
+            saved = true;
         } finally {
             if (pending.isFile()) pending.delete();
         }
+    }
+
+    byte[] savedDocument() throws IOException {
+        require(saved && document != null);
+        return document.clone();
     }
 }

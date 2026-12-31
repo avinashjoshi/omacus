@@ -1,9 +1,10 @@
 # Android notebook
 
-Offline debug app for Android 11 (API 30) and newer. Native Android views, the
+Debug app for Android 11 (API 30) and newer. Native Android views, the
 SDK command-line tools and a small JNI adapter to the existing
-[mobile library](../mobile/README.md). No WebView, network permission, account,
-sync, live rates or release target.
+[mobile library](../mobile/README.md). The editor stays offline. The APK has
+Internet permission for the [foreground Sync client](SYNC.md), but no Sync screens or
+automatic network activity. No WebView, live rates or release target.
 
 ## Build on Linux x86-64
 

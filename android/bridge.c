@@ -1,29 +1,6 @@
-#include <jni.h>
-#include "omacus_mobile.h"
+#include "bridge.h"
 
 #define JNI(name) Java_com_omacus_notebook_Book_##name
-
-static OmacusBytes borrow(JNIEnv *env, jbyteArray array) {
-    jsize len = (*env)->GetArrayLength(env, array);
-    if (!len) return (OmacusBytes){0};
-    return (OmacusBytes){(uint8_t *)(*env)->GetByteArrayElements(env, array, NULL), len};
-}
-
-static void release(JNIEnv *env, jbyteArray array, OmacusBytes bytes) {
-    if (bytes.data)
-        (*env)->ReleaseByteArrayElements(env, array, (jbyte *)bytes.data, JNI_ABORT);
-}
-
-static jbyteArray copy(JNIEnv *env, OmacusReply reply) {
-    jbyteArray array = NULL;
-    if (reply.status == OMACUS_OK && reply.bytes.len <= INT32_MAX) {
-        array = (*env)->NewByteArray(env, reply.bytes.len);
-        if (array && reply.bytes.len)
-            (*env)->SetByteArrayRegion(env, array, 0, reply.bytes.len, (const jbyte *)reply.bytes.data);
-    }
-    omacus_free_reply(reply);
-    return array;
-}
 
 JNIEXPORT jlong JNICALL JNI(open)(JNIEnv *env, jclass cls, jbyteArray saved) {
     OmacusBook *book = NULL;
