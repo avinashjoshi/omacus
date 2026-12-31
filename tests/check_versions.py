@@ -19,12 +19,14 @@ CRATES = {
     "omacus-web": ROOT / "web" / "Cargo.toml",
     "omacus-sync-web": ROOT / "sync-web" / "Cargo.toml",
     "omacus-doc": ROOT / "doc" / "Cargo.toml",
+    "omacus-mobile": ROOT / "mobile" / "Cargo.toml",
     "omacus-relay": ROOT / "relay" / "Cargo.toml",
 }
 LOCK_NAMES = (
     "omacus",
     "omacus-doc",
     "omacus-engine",
+    "omacus-mobile",
     "omacus-relay",
     "omacus-sync-web",
     "omacus-web",

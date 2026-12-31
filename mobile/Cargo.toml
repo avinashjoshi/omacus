@@ -1,0 +1,16 @@
+[package]
+name = "omacus-mobile"
+version.workspace = true
+edition = "2024"
+description = "Offline Omacus notebooks for native clients"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+omacus-doc = { path = "../doc" }
+omacus-engine = { path = "../engine" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

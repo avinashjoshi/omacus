@@ -103,6 +103,23 @@ impl Library {
         Ok(lib)
     }
 
+    /// Open a complete local save without turning empty or unrelated Automerge
+    /// data into a new notebook through `ensure_root`.
+    pub fn load_saved(bytes: &[u8]) -> Result<Self, String> {
+        let doc = AutoCommit::load(bytes).map_err(|e| e.to_string())?;
+        let lib = Self { doc };
+        if lib.root_str("doc").is_none()
+            || lib.root_str("vault").as_deref() != Some(VAULT_ID)
+            || !matches!(
+                lib.doc.get(ROOT, "pages"),
+                Ok(Some((Value::Object(ObjType::List), _)))
+            )
+        {
+            return Err("Not an Omacus library".into());
+        }
+        Ok(lib)
+    }
+
     pub fn save(&mut self) -> Vec<u8> {
         self.doc.save()
     }
@@ -1278,7 +1295,7 @@ fn union_many(texts: &[&str]) -> String {
     combined
 }
 
-fn is_sealed(text: &str) -> bool {
+pub fn is_sealed(text: &str) -> bool {
     text.starts_with(LOCK_PREFIX)
 }
 
@@ -1770,6 +1787,18 @@ mod tests {
     use super::*;
 
     mod line_alignment;
+
+    #[test]
+    fn opening_a_saved_library_does_not_initialize_unrelated_data() {
+        assert!(Library::load_saved(&[]).is_err());
+        let mut foreign = AutoCommit::new();
+        foreign.put(ROOT, "other", "value").unwrap();
+        assert!(Library::load_saved(&foreign.save()).is_err());
+        let mut library = Library::new();
+        let reopened = Library::load_saved(&library.save()).unwrap();
+        assert_eq!(reopened.doc_id(), library.doc_id());
+        assert!(reopened.page_ids().is_empty());
+    }
 
     #[test]
     fn migrating_pages_round_trips_and_names_the_vault() {
