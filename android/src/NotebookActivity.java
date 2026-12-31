@@ -342,6 +342,8 @@ public class NotebookActivity extends Activity {
             rows.get(key).setText(name);
         }
         line.setText("Line " + (editor.line() + 1));
+        line.setContentDescription(notebook.lines != null && notebook.lines.limited.get(editor.line())
+            ? line.getText() + ". Timed out. Try a smaller calculation." : null);
         String value = editor.answer();
         copy.setVisibility(value == null ? GONE : VISIBLE);
         copy.setText(value == null ? "" : "Copy " + value);

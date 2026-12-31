@@ -20,6 +20,8 @@
   answers immediately on editing. Use a new UInt64 request revision for each
   edit/open, evaluate the corresponding text in serial order and only display
   or copy if the active ID and revision still match. Skip superseded requests.
+  On Android only, an optional `limited` array lists zero-based indices of
+  lines stopped by the engine limit. Those entries in `lines` remain null.
 * `omacus_save` returns the entire offline library, not JSON or a delta.
   Atomically save that data with local UI state (selection, active ID, etc.).
   `omacus_load` accepts only previously saved library bytes; do not substitute

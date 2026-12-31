@@ -28,10 +28,10 @@ final class Notebook {
     private long revision;
     private boolean dirty, localDirty, working, pendingQuick;
     private long evaluated = -1;
-    private String[] result;
+    private Book.Answers result;
 
     Book.State state;
-    String[] lines;
+    Book.Answers lines;
     boolean failed, foreground, protectedError, missing, localOnly;
     int replacement;
 
@@ -198,7 +198,7 @@ final class Notebook {
                         : calculator.evaluate(remote.text, request);
                     evaluated = request;
                 }
-                String[] ready = result;
+                Book.Answers ready = result;
                 ui.post(() -> {
                     if (request == revision && snapshot.active.equals(state.active)) {
                         lines = ready;

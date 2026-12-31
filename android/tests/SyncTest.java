@@ -105,7 +105,7 @@ public final class SyncTest extends Instrumentation {
         add(state, "normal_note", "Quick calculation\n2 × 4");
         add(state, QUICK, "Quick calculation\n7 + 3");
         add(state, "private_note", "Milk 14");
-        require("30".equals(book.evaluate(state, 1)[1]));
+        require("30".equals(book.evaluate(state, 1).values[1]));
         book.persist(state);
         byte[] offline = book.savedDocument();
         File local = new File(directory, "notebook");

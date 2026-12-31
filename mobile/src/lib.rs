@@ -166,7 +166,11 @@ struct Answers {
     id: String,
     revision: u64,
     lines: Vec<Option<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    limited: Vec<usize>,
 }
+
+const ANDROID_ANSWERS: bool = cfg!(any(target_os = "android", test));
 
 impl Notebook {
     fn open(saved: Option<Vec<u8>>) -> Result<Self> {
@@ -185,10 +189,15 @@ impl Notebook {
                 library
             }
         };
+        let sheet = if ANDROID_ANSWERS {
+            Sheet::default().with_arithmetic_retry()
+        } else {
+            Sheet::default()
+        };
         Ok(Self {
             library,
             engine: Engine::new(Rates::default()).with_clock(monotonic_ms),
-            sheet: Sheet::default(),
+            sheet,
         })
     }
 
@@ -220,16 +229,24 @@ impl Notebook {
             }
             Command::Answers(id, revision) => {
                 let text = self.library.snapshot(&id).ok_or(NO_PAGE)?;
+                let mut limited = Vec::new();
                 let lines = self
                     .engine
                     .eval_sheet(&text, &mut self.sheet)
                     .into_iter()
-                    .map(|r| (!r.stale && !r.display.is_empty()).then_some(r.display))
+                    .enumerate()
+                    .map(|(i, r)| {
+                        if ANDROID_ANSWERS && !r.stale && r.hit_limit() {
+                            limited.push(i);
+                        }
+                        (!r.stale && !r.display.is_empty()).then_some(r.display)
+                    })
                     .collect();
                 serde_json::to_vec(&Answers {
                     id,
                     revision,
                     lines,
+                    limited,
                 })
                 .map_err(|_| INTERNAL)
             }
@@ -335,6 +352,85 @@ unsafe extern "C" fn omacus_free_reply(reply: Reply) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use std::cell::Cell;
+
+    thread_local! {
+        static TICKS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn tick() -> f64 {
+        let n = TICKS.get();
+        TICKS.set(n + 1);
+        f64::from(n) * 200.0
+    }
+
+    fn calculate(book: &mut Notebook, id: &str, text: &str, revision: u64) -> Value {
+        book.run(Command::Edit(id.into(), text.into())).unwrap();
+        let reply = book.run(Command::Answers(id.into(), revision)).unwrap();
+        serde_json::from_slice(&reply).unwrap()
+    }
+
+    #[test]
+    fn transient_limit_recovers_before_dependencies_and_cache() {
+        for id in ["ferry", "current"] {
+            let mut book = Notebook::open(None).unwrap();
+            book.run(Command::Add(id.into())).unwrap();
+            book.engine = Engine::new(Rates::default()).with_clock(|| 0.0);
+            assert_eq!(
+                calculate(&mut book, id, "Ferry\n9 × 7", 1)["lines"][1],
+                "63"
+            );
+            TICKS.set(0);
+            book.engine = book.engine.clone().with_clock(|| tick().min(200.0));
+            let text = "Ferry\n5 × 6\nprev + 2\ntotal";
+            let expected = json!([null, "30", "32", "62"]);
+            assert_eq!(
+                calculate(&mut book, id, text, 2),
+                json!({"id":id, "revision":2, "lines":expected})
+            );
+            let reads = TICKS.get();
+            assert_eq!(calculate(&mut book, id, text, 3)["lines"], expected);
+            assert_eq!(TICKS.get(), reads);
+            assert_eq!(book.library.snapshot(id).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn persistent_limit_is_not_copyable_and_retries_only_one_simple_line() {
+        let mut book = Notebook::open(None).unwrap();
+        book.run(Command::Add("current".into())).unwrap();
+        TICKS.set(0);
+        book.engine = Engine::new(Rates::default()).with_clock(tick);
+        let text = "5 * 6\n3 + 7\n100000!\nx = 7\n// comment";
+        let reply = calculate(&mut book, "current", text, 1);
+        assert_eq!(reply["lines"], json!([null, null, null, null, null]));
+        assert_eq!(reply["limited"], json!([0, 1, 2, 3]));
+        assert_eq!(TICKS.get(), 10);
+        assert_eq!(
+            calculate(&mut book, "current", text, 2)["limited"],
+            reply["limited"]
+        );
+        assert_eq!(TICKS.get(), 10);
+        book.engine = book.engine.clone().with_clock(|| 0.0);
+        let next = calculate(&mut book, "current", "5 * 7\n1 / 0", 3);
+        assert_eq!(
+            next,
+            json!({"id":"current","revision":3,"lines":["35",null]})
+        );
+    }
+
+    #[test]
+    fn limits_on_expensive_expressions_and_assignments_are_final() {
+        for text in ["100000!", "10^10^7", "10**999999", "a = 5 * 6", "7; 5 * 6"] {
+            let mut book = Notebook::open(None).unwrap();
+            book.run(Command::Add("a".into())).unwrap();
+            TICKS.set(0);
+            book.engine = Engine::new(Rates::default()).with_clock(tick);
+            let reply = calculate(&mut book, "a", text, 1);
+            assert_eq!(reply["limited"], json!([0]), "{text}");
+            assert_eq!(TICKS.get(), 2, "{text}");
+        }
+    }
 
     #[test]
     fn bridge_contains_a_panic_and_can_still_calculate() {
