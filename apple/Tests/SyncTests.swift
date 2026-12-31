@@ -231,16 +231,18 @@ final class SyncTests: XCTestCase {
         let workspace = Workspace(library: Library(url: url), client: peer)
         await workspace.open()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let parent = try XCTUnwrap(scene.keyWindow?.rootViewController)
+        let window = try XCTUnwrap(scene.keyWindow)
+        let presenter = try XCTUnwrap(window.rootViewController)
+        let parent = UIViewController()
+        parent.modalPresentationStyle = .overFullScreen
         let host = UIHostingController(rootView: NotebookView(workspace: workspace))
         parent.addChild(host)
         parent.view.addSubview(host.view)
         host.didMove(toParent: parent)
+        presenter.present(parent, animated: false)
         defer {
             host.view.endEditing(true)
-            host.willMove(toParent: nil)
-            host.view.removeFromSuperview()
-            host.removeFromParent()
+            parent.dismiss(animated: false)
         }
         func resize(_ width: CGFloat) async throws {
             host.view.transform = .identity
@@ -256,6 +258,8 @@ final class SyncTests: XCTestCase {
         await workspace.calculation?.value
         try await resize(820)
         let editor = try XCTUnwrap(workspace.editor)
+        XCTAssertTrue(presenter.presentedViewController === parent)
+        XCTAssertTrue(editor.window === window && window.isKeyWindow)
         XCTAssertEqual(editor.text, "Ferry\n12 × 50")
         XCTAssertEqual(workspace.answers?.lines.last, "600")
         let old = workspace.state.revision
