@@ -71,6 +71,39 @@ fn frame(app: &mut OmacusApp, events: impl Into<Vec<Event>>) {
     paint(app, events);
 }
 
+#[test]
+fn shortcut_search_keeps_the_page_and_insertion_point() {
+    run_in_profile(|app| {
+        frame(
+            app,
+            [press(ArrowLeft, Mods::NONE, false), release(ArrowLeft)],
+        );
+        frame(app, [press(F1, Mods::NONE, false), release(F1)]);
+        frame(app, []);
+        frame(
+            app,
+            [press(F, Mods::CTRL | Mods::COMMAND, false), release(F)],
+        );
+        assert!(!app.page_find.open);
+        let output = paint(app, [Event::Text("ShIFt".into())]);
+        let visible = |label: &str| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t)
+                    if t.galley.text() == label && shape.clip_rect.contains(t.pos))
+            })
+        };
+        assert!(visible("Ctrl+Shift+C"));
+        assert!(visible("Copy the last result"));
+        assert!(!visible("Ctrl+N"));
+        assert_eq!(app.store.current().text, "# Park\n6");
+        frame(app, [press(Escape, Mods::NONE, false), release(Escape)]);
+        frame(app, []);
+        frame(app, [Event::Text("4".into())]);
+        assert_eq!(app.store.current().id, "park");
+        assert_eq!(app.store.current().text, "# Park\n46");
+    });
+}
+
 fn sidebar_label(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     output
         .shapes

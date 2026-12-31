@@ -555,6 +555,7 @@ pub struct OmacusApp {
     focus_editor: bool,
     title: String,
     help: Option<help::Tab>,
+    shortcut_search: Option<String>,
     updates: Updates,
     update_open: bool,
     /// The Sync tab was opened on purpose. A later dismiss does not reopen it.
@@ -776,6 +777,7 @@ impl OmacusApp {
                 .checked_sub(HINT_IDLE)
                 .unwrap_or_else(Instant::now),
             cursor_line: None,
+            shortcut_search: None,
             help: match std::env::var("OMACUS_SCREENSHOT_HELP").ok().as_deref() {
                 Some(
                     "update" | "switcher" | "preview" | "replace" | "rename" | "renamed" | "picker"
@@ -1576,6 +1578,9 @@ rental = rent + 50
         let mut toggle_preview = false;
         for chord in chords {
             match chord {
+                Shortcut::FindPage if self.help == Some(help::Tab::Keyboard) => {
+                    ctx.memory_mut(|m| m.request_focus(help::shortcut_search_id()));
+                }
                 Shortcut::FindPage => {
                     self.page_find.open = true;
                     self.page_find.focus = true;
@@ -1608,9 +1613,8 @@ rental = rent + 50
             self.toggle_help();
         }
         if open_settings {
-            if self.help == Some(help::Tab::Settings) {
-                self.help = None;
-                self.focus_editor = true;
+            if matches!(self.help, Some(help::Tab::Settings | help::Tab::Appearance)) {
+                self.dismiss_sync_window();
             } else {
                 self.open_settings();
             }
@@ -1756,9 +1760,18 @@ rental = rent + 50
             }
             return;
         }
-        if self.help.is_some() {
+        if let Some(tab) = self.help {
             if dismiss {
-                self.dismiss_sync_window();
+                if egui::Popup::is_any_open(ctx) {
+                    egui::Popup::close_all(ctx);
+                } else if help::compact(ctx.content_rect().size())
+                    && let Some(parent) = tab.back(true)
+                    && !self.sync.frozen()
+                {
+                    self.help = Some(parent);
+                } else {
+                    self.dismiss_sync_window();
+                }
             }
             return;
         }
@@ -2396,12 +2409,13 @@ rental = rent + 50
     }
 
     fn toggle_help(&mut self) {
-        self.help = match self.help {
-            Some(_) => None,
-            None => Some(help::Tab::default()),
-        };
+        if self.help.is_some() {
+            self.dismiss_sync_window();
+            return;
+        }
+        self.help = Some(help::Tab::default());
         self.popup = None;
-        self.focus_editor = self.help.is_none();
+        self.focus_editor = false;
     }
 
     fn open_settings(&mut self) {
@@ -2517,7 +2531,10 @@ rental = rent + 50
     }
 
     fn show_help(&mut self, ctx: &egui::Context) {
-        let Some(mut tab) = self.help else { return };
+        let Some(mut tab) = self.help else {
+            self.shortcut_search = None;
+            return;
+        };
         if tab == help::Tab::Sync && !self.sync_tab_armed {
             if self.sync.screen == sync::Screen::Closed && self.sync.move_pending().is_none() {
                 self.sync.open_entry();
@@ -2537,6 +2554,7 @@ rental = rent + 50
             &self.updates,
             &mut self.settings,
             &mut self.sync,
+            &mut self.shortcut_search,
         );
         let dismissed = before != sync::Screen::Closed && self.sync.screen == sync::Screen::Closed;
         self.help = Some(tab);
@@ -6999,7 +7017,7 @@ fn paint_dots(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 #[derive(Clone, Copy)]
-enum Icon {
+pub(crate) enum Icon {
     Plus,
     Sidebar,
     Gear,
@@ -7146,7 +7164,7 @@ fn seed_sync_screen(store: &mut Store, kind: &str) {
 }
 
 /// Drawn rather than typed, so they match each other, Share and ⋯ in any font.
-fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) {
+pub(crate) fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) {
     let stroke = egui::Stroke::new(1.5, color);
     match icon {
         Icon::Plus => {
@@ -8189,7 +8207,7 @@ fn sidebar_row(ui: &mut egui::Ui, theme: &Theme, look: RowLook<'_>) -> egui::Res
     resp
 }
 
-fn paint_lock(painter: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
+pub(crate) fn paint_lock(painter: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
     let stroke = egui::Stroke::new(1.3, color);
     let body = Rect::from_center_size(c + vec2(0.0, 2.2), vec2(8.0, 6.0));
     painter.rect_stroke(
@@ -8208,7 +8226,7 @@ fn paint_lock(painter: &egui::Painter, c: Pos2, closed: bool, color: Color32) {
     );
 }
 
-fn paint_chevron(painter: &egui::Painter, c: Pos2, collapsed: bool, color: Color32) {
+pub(crate) fn paint_chevron(painter: &egui::Painter, c: Pos2, collapsed: bool, color: Color32) {
     let stroke = egui::Stroke::new(1.4, color);
     if collapsed {
         painter.line_segment([c + vec2(-3.0, -4.0), c + vec2(3.0, 0.0)], stroke);

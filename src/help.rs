@@ -4,12 +4,12 @@
 use eframe::egui::{self, CornerRadius, FontId, Frame, Margin, RichText, Sense, vec2};
 
 use crate::design;
-use crate::settings::Settings;
-use crate::theme::{self, Theme};
+use crate::settings::{self, Settings};
+use crate::theme::{Theme, token::*};
 use crate::update::{self, Check, Updates};
 use omacus_engine::Engine;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
     Keyboard,
@@ -17,7 +17,11 @@ pub enum Tab {
     Tips,
     About,
     Settings,
+    Appearance,
     Sync,
+    Privacy,
+    Data,
+    Updates,
 }
 
 impl Tab {
@@ -27,31 +31,55 @@ impl Tab {
             "tips" => Tab::Tips,
             "about" => Tab::About,
             "settings" => Tab::Settings,
+            "appearance" => Tab::Appearance,
             "sync" => Tab::Sync,
+            "privacy" => Tab::Privacy,
+            "data" => Tab::Data,
+            "updates" => Tab::Updates,
             _ => Tab::Keyboard,
         }
     }
 
     fn title(self) -> &'static str {
         match self {
-            Tab::Keyboard => "Keyboard",
+            Tab::Keyboard => "Keyboard shortcuts",
             Tab::Syntax => "Syntax",
             Tab::Tips => "Tips & tricks",
-            Tab::About => "About",
+            Tab::About => "Help & About",
             Tab::Settings => "Settings",
+            Tab::Appearance => "Appearance & editing",
             Tab::Sync => "Sync",
+            Tab::Privacy => "Privacy",
+            Tab::Data => "Data & backups",
+            Tab::Updates => "Updates",
+        }
+    }
+
+    fn section(self) -> Self {
+        match self {
+            Self::Keyboard | Self::Syntax | Self::Tips => Self::About,
+            _ => self,
+        }
+    }
+
+    pub fn back(self, compact: bool) -> Option<Self> {
+        if self != self.section() {
+            Some(Self::About)
+        } else if compact && self != Self::Settings {
+            Some(Self::Settings)
+        } else {
+            None
         }
     }
 }
 
-/// Left rail, top to bottom. Sync sits between Settings and Keyboard.
-pub fn rail() -> &'static [Tab] {
+fn rail() -> &'static [Tab] {
     &[
-        Tab::Settings,
+        Tab::Appearance,
         Tab::Sync,
-        Tab::Keyboard,
-        Tab::Syntax,
-        Tab::Tips,
+        Tab::Privacy,
+        Tab::Data,
+        Tab::Updates,
         Tab::About,
     ]
 }
@@ -104,10 +132,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Click a result", "Copy it, with a short confirmation"),
             ("Hover a name or number", "See its value"),
-            (
-                "Ctrl+\\",
-                "Hide the answers column (answers sit after each line)",
-            ),
+            ("Ctrl+\\", "Switch answers between Column and Inline"),
             ("Ctrl+Shift+C", "Copy the last result"),
             ("Ctrl+Shift+S", "Copy the page with its answers"),
             ("Ctrl+Shift+M", "Copy the page as a Markdown table"),
@@ -343,7 +368,7 @@ const TIPS: &[(&str, &str)] = &[
     ),
     (
         "Theme",
-        "Settings is the first tab here. `Ctrl+,`, or the gear at the bottom of the sidebar (and of the collapsed strip), opens it. It picks the theme: Light, Dark, Paper, Dusk, the Omarchy theme, or your own file at `{theme}`. Auto uses that file if it exists, then the Omarchy theme, then the system's light or dark mode. `Ctrl+\\` hides the answers column so each answer sits after its line. Export PDF writes to the folder chosen there (Downloads by default), named after the page. If that file is already there, Omacus asks before replacing it.",
+        "Open Settings with `Ctrl+,` or the gear at the bottom of the sidebar. Appearance & editing offers Light, Dark, Paper, Dusk, the Omarchy theme, or your own file at `{theme}`. Auto uses that file if it exists, then the Omarchy theme, then the system's light or dark mode. `Ctrl+\\` switches answers between Column and Inline. In Data & backups, choose where to save PDFs and whether to ask before replacing one.",
     ),
 ];
 
@@ -382,7 +407,12 @@ pub struct Logo {
 const SITE: &str = "https://omacus.com";
 const REPO: &str = "https://github.com/avinashjoshi/omacus";
 
-/// The help window: a rail of sections on the left, the section on the right.
+pub fn compact(size: egui::Vec2) -> bool {
+    size.x < 800.0 || size.y < 470.0
+}
+
+const RAIL: f32 = 224.0;
+
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ctx: &egui::Context,
@@ -393,166 +423,203 @@ pub fn show(
     updates: &Updates,
     settings: &mut Settings,
     sync: &mut crate::sync::Session,
+    search: &mut Option<String>,
 ) -> Option<Action> {
-    let mut action = None;
-    let screen = ctx.content_rect();
-    let size = vec2(
-        (screen.width() - 80.0).clamp(360.0, 860.0),
-        (screen.height() - 60.0).clamp(240.0, 640.0),
-    );
     let available = updates.available();
-    let rail_width = if size.x < 560.0 { 130.0 } else { 172.0 };
-
-    let id = egui::Id::unique("omacus-help");
-    let modal = egui::Modal::new(id)
-        .area(settings_area(id, screen, size))
-        .frame(design::dialog_pad(theme, Margin::same(0)))
-        .backdrop_color(design::backdrop(theme))
-        .show(ctx, |ui| {
-            ui.set_width(size.x);
-            ui.set_height(size.y);
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ui.horizontal_top(|ui| {
-                // The rail.
-                Frame::NONE
-                    .inner_margin(Margin {
-                        left: 14,
-                        right: 10,
-                        top: 18,
-                        bottom: 14,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_width(rail_width - 24.0);
-                        ui.set_height(size.y - 32.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_space(4.0);
-                                ui.add(egui::Image::new((logo.small.id(), vec2(22.0, 22.0))));
-                                ui.add_space(8.0);
-                                ui.label(RichText::new("Omacus").size(17.0).color(theme.accent));
-                            });
-                            ui.add_space(18.0);
-                            for t in rail().iter().copied() {
-                                let dot = t == Tab::About && available.is_some();
-                                if rail_button(ui, theme, t.title(), *tab == t, dot) {
-                                    *tab = t;
-                                }
-                                ui.add_space(2.0);
-                            }
-                            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                                let version = egui::Button::new(
-                                    RichText::new(format!("v{}", update::current()))
-                                        .size(12.0)
-                                        .color(theme.comment),
-                                )
-                                .frame(false);
-                                if ui.add(version).on_hover_text("About Omacus").clicked() {
-                                    *tab = Tab::About;
-                                }
-                            });
-                        });
-                    });
-
-                // A hairline between the rail and the section.
-                let (line, _) = ui.allocate_exact_size(vec2(1.0, size.y), Sense::hover());
-                ui.painter()
-                    .rect_filled(line, CornerRadius::ZERO, theme.border());
-
-                Frame::NONE
-                    .fill(theme.background)
-                    .corner_radius(CornerRadius {
-                        ne: 12,
-                        se: 12,
-                        ..Default::default()
-                    })
-                    .inner_margin(Margin {
-                        left: 28,
-                        right: 20,
-                        top: 18,
-                        bottom: 14,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_width(size.x - rail_width - 1.0 - 48.0);
-                        ui.set_height(size.y - 32.0);
-                        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(tab.title())
-                                        .size(19.0)
-                                        .color(theme.foreground),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let close =
-                                            egui::Button::new(RichText::new("✕").color(theme.dim))
-                                                .frame(false);
-                                        if ui.add(close).on_hover_text("Close (Esc)").clicked() {
-                                            action = Some(Action::Close);
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(12.0);
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| match tab {
-                                    Tab::Keyboard => keyboard(ui, theme),
-                                    Tab::Syntax => {
-                                        if syntax(ui, theme, engine) {
-                                            action = Some(Action::OpenExamples);
-                                        }
-                                    }
-                                    Tab::Tips => tips(ui, theme),
-                                    Tab::Settings => {
-                                        let mut export = false;
-                                        let mut restore = false;
-                                        if crate::settings::controls(
-                                            ui,
-                                            settings,
-                                            theme,
-                                            &mut export,
-                                            &mut restore,
-                                        ) {
-                                            action = Some(Action::SettingsChanged);
-                                        }
-                                        if export {
-                                            action = Some(Action::ExportEverything);
-                                        }
-                                        if restore {
-                                            action = Some(Action::RestoreBackup);
-                                        }
-                                        ui.separator();
-                                        if design::quiet(ui, theme, "Reset app…").clicked() {
-                                            action = Some(Action::AskReset);
-                                        }
-                                    }
-                                    Tab::Sync => {
-                                        if sync.screen == crate::sync::Screen::Closed
-                                            && sync.move_pending().is_none()
-                                        {
-                                            sync.open_entry();
-                                        }
-                                        if let Some(id) = crate::sync::embed(ui, theme, sync) {
-                                            action = Some(Action::Unlock(id));
-                                        }
-                                    }
-                                    Tab::About => {
-                                        if about(ui, theme, logo, updates, available.as_deref()) {
-                                            action = Some(Action::OpenUpdate);
-                                        }
-                                    }
-                                });
-                        });
-                    });
-            });
-        });
-
-    if modal.should_close() {
-        action.get_or_insert(Action::Close);
+    let before = settings.clone();
+    let frame = Window {
+        theme,
+        logo,
+        update: available.is_some(),
+        sync_step: sync.screen as u8,
+        frozen: sync.frozen(),
+    };
+    let action = frame.show(ctx, tab, |ui, tab| {
+        if *tab != Tab::Keyboard {
+            *search = None;
+        }
+        match *tab {
+            Tab::Settings => index(ui, theme, tab, settings, sync, available.as_deref()),
+            Tab::Appearance => settings::appearance(ui, settings, theme, engine),
+            Tab::Privacy => settings::privacy(ui, settings, theme),
+            Tab::Data => return settings::data(ui, settings, theme),
+            Tab::Updates => {
+                if update_panel(ui, theme, updates, available.as_deref()) {
+                    return Some(Action::OpenUpdate);
+                }
+                settings::update_checks(ui, settings, theme);
+            }
+            Tab::Sync => {
+                if sync.screen == crate::sync::Screen::Closed && sync.move_pending().is_none() {
+                    sync.open_entry();
+                }
+                return crate::sync::embed(ui, theme, sync).map(Action::Unlock);
+            }
+            Tab::About => about(ui, theme, logo, tab),
+            Tab::Keyboard => keyboard(ui, theme, search),
+            Tab::Syntax => return syntax(ui, theme, engine).then_some(Action::OpenExamples),
+            Tab::Tips => tips(ui, theme),
+        }
+        None
+    });
+    if before != *settings {
+        Some(Action::SettingsChanged)
+    } else {
+        action
     }
-    action
+}
+
+struct Window<'a> {
+    theme: &'a Theme,
+    logo: &'a Logo,
+    update: bool,
+    sync_step: u8,
+    frozen: bool,
+}
+
+impl Window<'_> {
+    fn show(
+        &self,
+        ctx: &egui::Context,
+        tab: &mut Tab,
+        body: impl FnOnce(&mut egui::Ui, &mut Tab) -> Option<Action>,
+    ) -> Option<Action> {
+        let screen = ctx.content_rect();
+        let small = compact(screen.size());
+        let size = if small {
+            screen.size() - vec2(2.0, 2.0)
+        } else {
+            (screen.size() - vec2(SPACE_6, SPACE_6)).min(vec2(860.0, 640.0))
+        };
+        if !small && *tab == Tab::Settings {
+            *tab = Tab::Appearance;
+        }
+        let id = egui::Id::unique("omacus-help");
+        let radius = if small { 0 } else { RADIUS_LG };
+        let mut action = None;
+        let modal = egui::Modal::new(id)
+            .area(settings_area(id, screen, size))
+            .frame(design::dialog_pad(self.theme, Margin::ZERO).corner_radius(radius))
+            .backdrop_color(design::backdrop(self.theme))
+            .show(ctx, |ui| {
+                ui.set_width(size.x);
+                ui.set_height(size.y);
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                ui.spacing_mut().interact_size.y = HIT;
+                ui.horizontal_top(|ui| {
+                    if !small {
+                        sidebar(ui, self.theme, tab, self.logo, self.update);
+                        let (line, _) = ui.allocate_exact_size(vec2(1.0, size.y), Sense::hover());
+                        ui.painter()
+                            .rect_filled(line, CornerRadius::ZERO, self.theme.border());
+                    }
+                    Frame::NONE
+                        .fill(self.theme.background)
+                        .corner_radius(CornerRadius {
+                            ne: radius,
+                            se: radius,
+                            ..Default::default()
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(size.x - if small { 0.0 } else { RAIL + 1.0 });
+                            ui.set_height(size.y);
+                            ui.vertical(|ui| {
+                                self.header(ui, tab, small);
+                                let step = (*tab == Tab::Sync).then_some(self.sync_step);
+                                action = pane(ui, (*tab, step), small, |ui| body(ui, tab));
+                            });
+                        });
+                });
+                if let Some(r) = focused(ui) {
+                    ui.painter().with_clip_rect(r.interact_rect).rect_stroke(
+                        r.rect,
+                        design::radius_row(),
+                        egui::Stroke::new(1.5, self.theme.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            });
+        if modal.should_close() {
+            action.get_or_insert(Action::Close);
+        }
+        action
+    }
+
+    fn header(&self, ui: &mut egui::Ui, tab: &mut Tab, small: bool) {
+        let inset = if small { SPACE_2 } else { SPACE_4 };
+        let pad = if small { SPACE_4 } else { SPACE_5 };
+        Frame::NONE
+            .inner_margin(Margin::symmetric(pad as i8, inset as i8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_2;
+                    if let Some(parent) = tab.back(small)
+                        && !self.frozen
+                        && ui
+                            .add(
+                                egui::Button::new(RichText::new("← Back").color(self.theme.accent))
+                                    .frame(false),
+                            )
+                            .clicked()
+                    {
+                        *tab = parent;
+                    }
+                    let title = RichText::new(tab.title())
+                        .size(if small { TYPE_TITLE } else { TYPE_DISPLAY })
+                        .color(self.theme.text());
+                    ui.label(title);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let close = egui::Button::new(
+                            RichText::new("✕").size(TYPE_TITLE).color(self.theme.dim),
+                        )
+                        .min_size(vec2(HIT, HIT))
+                        .frame(false);
+                        if ui.add(close).on_hover_text("Close settings").clicked() {
+                            ui.close();
+                        }
+                    });
+                });
+            });
+        ui.separator();
+    }
+}
+
+fn focused(ui: &egui::Ui) -> Option<egui::Response> {
+    let id = ui.memory(|m| m.focused())?;
+    ui.ctx()
+        .read_response(id)
+        .filter(|r| r.layer_id == ui.layer_id())
+}
+
+fn pane(
+    ui: &mut egui::Ui,
+    key: (Tab, Option<u8>),
+    small: bool,
+    body: impl FnOnce(&mut egui::Ui) -> Option<Action>,
+) -> Option<Action> {
+    let pad = if small { SPACE_4 } else { SPACE_5 };
+    egui::ScrollArea::vertical()
+        .id_salt(key)
+        .min_scrolled_height(0.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let result = Frame::NONE
+                .inner_margin(Margin::same(pad as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(SPACE_2, SPACE_4);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    body(ui)
+                });
+            if let Some(r) = focused(ui)
+                && r.gained_focus()
+                && result.response.rect.contains(r.rect.center())
+            {
+                r.scroll_to_me(None);
+            }
+            result.inner
+        })
+        .inner
 }
 
 fn settings_area(id: egui::Id, screen: egui::Rect, size: egui::Vec2) -> egui::Area {
@@ -565,107 +632,297 @@ fn settings_area(id: egui::Id, screen: egui::Rect, size: egui::Vec2) -> egui::Ar
         .constrain(false)
 }
 
-fn rail_button(ui: &mut egui::Ui, theme: &Theme, label: &str, active: bool, dot: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+fn sidebar(ui: &mut egui::Ui, theme: &Theme, tab: &mut Tab, logo: &Logo, update: bool) {
+    let height = ui.available_height();
+    Frame::NONE
+        .inner_margin(Margin::same(SPACE_3 as i8))
+        .show(ui, |ui| {
+            ui.set_width(RAIL - 2.0 * SPACE_3);
+            ui.set_height(height - 2.0 * SPACE_3);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = SPACE_1;
+                ui.horizontal(|ui| {
+                    ui.add_space(SPACE_3);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(SPACE_5, HIT + SPACE_2), Sense::hover());
+                    crate::app::paint_icon(
+                        ui.painter(),
+                        crate::app::Icon::Gear,
+                        rect.center(),
+                        theme.dim,
+                    );
+                    ui.add_space(SPACE_2);
+                    ui.label(
+                        RichText::new("Settings")
+                            .size(TYPE_TITLE)
+                            .color(theme.text()),
+                    );
+                });
+                ui.add_space(SPACE_3);
+                for &page in rail() {
+                    if link_row(
+                        ui,
+                        theme,
+                        page,
+                        None,
+                        tab.section() == page,
+                        update && page == Tab::Updates,
+                    ) {
+                        *tab = page;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_1;
+                        ui.add_space(SPACE_4);
+                        ui.add(egui::Image::new((logo.small.id(), vec2(SPACE_4, SPACE_4))));
+                        let label = RichText::new(format!("Omacus   v{}", update::current()))
+                            .size(TYPE_BODY)
+                            .color(theme.dim);
+                        if ui
+                            .add(
+                                egui::Button::new(label)
+                                    .frame(false)
+                                    .min_size(vec2(0.0, HIT)),
+                            )
+                            .on_hover_text("About Omacus")
+                            .clicked()
+                        {
+                            *tab = Tab::About;
+                        }
+                    });
+                });
+            });
+        });
+}
+
+fn index(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    tab: &mut Tab,
+    settings: &Settings,
+    sync: &crate::sync::Session,
+    available: Option<&str>,
+) {
+    ui.spacing_mut().item_spacing.y = SPACE_1;
+    for &page in rail() {
+        let summary = match page {
+            Tab::Appearance => format!(
+                "{} · {}",
+                settings.theme.label(),
+                if settings.hide_answers {
+                    "Inline answers"
+                } else {
+                    "Answers in a column"
+                }
+            ),
+            Tab::Sync => sync
+                .chip(std::time::Instant::now())
+                .label()
+                .unwrap_or("Set up or manage sync")
+                .to_owned(),
+            Tab::Privacy if settings.lock_minutes == 0 => "No inactivity timer".into(),
+            Tab::Privacy => format!(
+                "Lock again after {}",
+                settings::lock_label(settings.lock_minutes)
+            ),
+            Tab::Data => "Export, restore, PDF folder and reset".into(),
+            Tab::Updates => available.map_or_else(
+                || format!("Installed · v{}", update::current()),
+                |v| format!("Version {v} available"),
+            ),
+            Tab::About => "Keyboard shortcuts, syntax and tips".into(),
+            _ => unreachable!(),
+        };
+        if link_row(ui, theme, page, Some(&summary), false, false) {
+            *tab = page;
+        }
+        if page != Tab::About {
+            ui.separator();
+        }
+    }
+}
+
+fn link_row(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    tab: Tab,
+    summary: Option<&str>,
+    active: bool,
+    dot: bool,
+) -> bool {
+    let width = ui.available_width();
+    let detail = summary.map(|s| {
+        ui.painter().layout(
+            s.into(),
+            FontId::proportional(TYPE_BODY),
+            theme.dim,
+            width - 2.0 * SPACE_6,
+        )
+    });
+    let height = detail
+        .as_ref()
+        .map_or(HIT + SPACE_2, |g| g.size().y + HIT + SPACE_4);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, tab.title())
+    });
     let painter = ui.painter();
     if active {
         painter.rect_filled(rect, design::radius_row(), theme.selection);
+        painter.rect_filled(
+            egui::Rect::from_center_size(rect.left_center() + vec2(1.5, 0.0), vec2(3.0, SPACE_4)),
+            design::radius_row(),
+            theme.accent,
+        );
     } else if resp.hovered() {
         painter.rect_filled(rect, design::radius_row(), theme.hover);
     }
-    let color = if active { theme.foreground } else { theme.dim };
-    let text = painter.text(
-        rect.left_center() + vec2(10.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(14.0),
-        color,
-    );
+    let color = if active || detail.is_some() {
+        theme.text()
+    } else {
+        theme.dim
+    };
+    let center = rect.left_center();
+    if matches!(tab, Tab::Keyboard | Tab::Syntax | Tab::Tips) {
+        crate::app::paint_chevron(
+            painter,
+            rect.right_center() - vec2(SPACE_4, 0.0),
+            true,
+            theme.dim,
+        );
+    } else {
+        section_icon(
+            painter,
+            tab,
+            center + vec2(if detail.is_some() { SPACE_3 } else { SPACE_5 }, 0.0),
+            if active || detail.is_some() {
+                theme.accent
+            } else {
+                theme.dim
+            },
+        );
+    }
+    let text = if let Some(galley) = detail {
+        let at = rect.left_top() + vec2(SPACE_6, SPACE_3);
+        let title = painter.text(
+            at,
+            egui::Align2::LEFT_TOP,
+            tab.title(),
+            FontId::proportional(TYPE_TITLE),
+            color,
+        );
+        painter.galley(title.left_bottom() + vec2(0.0, SPACE_1), galley, theme.dim);
+        crate::app::paint_chevron(
+            painter,
+            rect.right_center() - vec2(SPACE_3, 0.0),
+            true,
+            theme.dim,
+        );
+        title
+    } else {
+        let offset = if tab != tab.section() {
+            SPACE_3
+        } else {
+            SPACE_6 + SPACE_2
+        };
+        painter.text(
+            center + vec2(offset, 0.0),
+            egui::Align2::LEFT_CENTER,
+            tab.title(),
+            FontId::proportional(TYPE_LABEL),
+            color,
+        )
+    };
     if dot {
-        painter.circle_filled(text.right_center() + vec2(9.0, 0.0), 3.0, theme.accent);
+        painter.circle_filled(text.right_center() + vec2(SPACE_3, 0.0), 3.0, theme.accent);
     }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
-/// The About section. Returns true when the user wants to install an update.
-fn about(
+fn section_icon(p: &egui::Painter, tab: Tab, c: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    match tab {
+        Tab::Appearance => {
+            p.circle_stroke(c, 7.0, stroke);
+            p.line_segment([c - vec2(0.0, 7.0), c + vec2(0.0, 7.0)], stroke);
+            p.line_segment([c + vec2(3.0, -4.0), c + vec2(3.0, 4.0)], stroke);
+        }
+        Tab::Privacy => crate::app::paint_lock(p, c, true, color),
+        Tab::Sync => crate::app::paint_icon(p, crate::app::Icon::Cloud, c, color),
+        Tab::Data => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, vec2(14.0, 12.0)),
+                1,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            p.line_segment([c + vec2(-7.0, -2.0), c + vec2(7.0, -2.0)], stroke);
+            p.line_segment([c + vec2(-3.0, 1.0), c + vec2(3.0, 1.0)], stroke);
+        }
+        Tab::Updates => {
+            p.line_segment([c - vec2(0.0, 7.0), c + vec2(0.0, 3.0)], stroke);
+            p.add(egui::Shape::line(
+                vec![
+                    c + vec2(-4.0, -1.0),
+                    c + vec2(0.0, 3.0),
+                    c + vec2(4.0, -1.0),
+                ],
+                stroke,
+            ));
+            p.line_segment([c + vec2(-7.0, 7.0), c + vec2(7.0, 7.0)], stroke);
+        }
+        Tab::About => {
+            p.circle_stroke(c, 7.0, stroke);
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "?",
+                FontId::proportional(TYPE_CAPTION),
+                color,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn update_panel(
     ui: &mut egui::Ui,
     theme: &Theme,
-    logo: &Logo,
     updates: &Updates,
     available: Option<&str>,
 ) -> bool {
     let mut install = false;
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.add(egui::Image::new((logo.large.id(), vec2(56.0, 56.0))));
-        ui.add_space(14.0);
-        ui.vertical(|ui| {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Omacus")
-                    .size(theme::token::TYPE_DISPLAY)
-                    .color(theme.accent),
-            );
-            ui.label(
-                RichText::new("Math, the way you write it.")
-                    .size(13.5)
-                    .color(theme.dim),
-            );
-        });
-    });
-    ui.add_space(theme::token::SPACE_4);
-
-    card(ui, theme, |ui| {
+    settings::card(ui, theme, |ui| {
         ui.label(
-            RichText::new(format!("Version {}", update::current()))
-                .size(theme::token::TYPE_LABEL)
-                .color(theme.foreground),
+            RichText::new(format!("Omacus {} is installed", update::current())).size(TYPE_TITLE),
         );
-        ui.add_space(theme::token::SPACE_2);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
-            // Only a check that's still in flight hides the button. A finished
-            // result (up to date, an update, or an error) always offers another.
-            if updates.checked() == Check::Checking {
+        let check = updates.checked();
+        if check == Check::Checking {
+            ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Checking…").size(13.5).color(theme.dim));
-                return;
-            }
+                ui.label(RichText::new("Checking…").color(theme.dim));
+            });
+            return;
+        }
+        if let Some(new) = available {
+            ui.label(RichText::new(format!("Version {new} is available.")).color(theme.accent));
+        } else if check == Check::Done {
+            ui.label(RichText::new("You’re up to date.").color(theme.dim));
+        }
+        if check == Check::Failed {
+            ui.label(RichText::new("Couldn’t reach GitHub.").color(theme.danger()));
+        }
+        ui.horizontal_wrapped(|ui| {
             if let Some(new) = available {
-                ui.label(
-                    RichText::new(format!("Version {new} is available."))
-                        .size(13.5)
-                        .color(theme.accent),
-                );
                 install = design::primary(ui, theme, "Update now").clicked();
-                if design::quiet(ui, theme, "What's new").clicked() {
+                if design::quiet(ui, theme, "What’s new").clicked() {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(update::notes_url(new)));
                 }
-            } else {
-                match updates.checked() {
-                    Check::Done => {
-                        ui.label(
-                            RichText::new("✓  You're up to date.")
-                                .size(13.5)
-                                .color(theme.dim),
-                        );
-                    }
-                    Check::Failed => {
-                        ui.label(
-                            RichText::new("Couldn't reach GitHub.")
-                                .size(13.5)
-                                .color(theme.dim),
-                        );
-                    }
-                    Check::Idle | Check::Checking => {}
-                }
             }
-            let label = if updates.checked() == Check::Idle {
+            let label = if check == Check::Idle {
                 "Check for updates"
             } else {
                 "Check again"
@@ -676,30 +933,44 @@ fn about(
             }
         });
     });
-    ui.add_space(theme::token::SPACE_3);
+    install
+}
 
-    card(ui, theme, |ui| {
-        ui.label(
-            RichText::new("Private by design")
-                .size(theme::token::TYPE_LABEL)
-                .color(theme.foreground),
-        );
-        ui.add_space(theme::token::SPACE_1);
-        ui.label(
-            RichText::new(
-                "Your pages stay on this computer, as plain text files. With sync on, a sealed \
-             copy can leave, and the server cannot read it. There's no account and no \
-             tracking. Omacus also goes online for exchange rates, about twice a day and \
-             saved for offline use, and to check GitHub for a new version.",
-            )
-            .size(theme::token::TYPE_BODY)
-            .color(theme.text_secondary()),
-        );
+fn about(ui: &mut egui::Ui, theme: &Theme, logo: &Logo, tab: &mut Tab) {
+    ui.spacing_mut().item_spacing.y = SPACE_1;
+    for page in [Tab::Keyboard, Tab::Syntax, Tab::Tips] {
+        if link_row(ui, theme, page, None, false, false) {
+            *tab = page;
+        }
+        ui.separator();
+    }
+    ui.add_space(SPACE_3);
+    ui.horizontal(|ui| {
+        ui.add(egui::Image::new((logo.large.id(), vec2(48.0, 48.0))));
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(format!("Omacus {}", update::current()))
+                    .size(TYPE_TITLE)
+                    .color(theme.text()),
+            );
+            ui.label(
+                RichText::new("Math, the way you write it.")
+                    .size(TYPE_BODY)
+                    .color(theme.dim),
+            );
+        });
     });
-    ui.add_space(theme::token::SPACE_4);
-
+    if design::quiet(ui, theme, "Updates").clicked() {
+        *tab = Tab::Updates;
+    }
+    ui.add_space(SPACE_3);
+    settings::card(ui, theme, |ui| {
+        ui.label(RichText::new("Private by design").size(TYPE_LABEL));
+        ui.label(RichText::new("Your pages stay on this computer. Sync sends an encrypted copy that the server can’t read. No account or tracking. Omacus also goes online for exchange rates and update checks.").size(TYPE_BODY).color(theme.dim));
+    });
+    ui.add_space(SPACE_3);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 6.0);
+        ui.spacing_mut().item_spacing = vec2(SPACE_4, SPACE_1);
         for (label, url) in [
             ("Website", SITE.to_string()),
             ("Docs", format!("{SITE}/docs/")),
@@ -708,8 +979,8 @@ fn about(
             ("Report an issue", format!("{REPO}/issues/new/choose")),
             ("Source code", REPO.to_string()),
         ] {
-            let link =
-                egui::Button::new(RichText::new(label).size(13.5).color(theme.accent)).frame(false);
+            let link = egui::Button::new(RichText::new(label).size(TYPE_BODY).color(theme.accent))
+                .frame(false);
             let resp = ui.add(link);
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -719,80 +990,109 @@ fn about(
             }
         }
     });
-    ui.add_space(26.0);
+    ui.add_space(SPACE_5);
     ui.label(
         RichText::new("Free and open source under the MIT license. Math by fend.")
-            .size(12.5)
+            .size(TYPE_CAPTION)
             .color(theme.comment),
-    );
-    install
-}
-
-fn card(ui: &mut egui::Ui, theme: &Theme, body: impl FnOnce(&mut egui::Ui)) {
-    Frame::NONE
-        .fill(theme.surface())
-        .stroke(egui::Stroke::new(1.0, theme.border()))
-        .corner_radius(CornerRadius::same(theme::token::RADIUS_LG))
-        .inner_margin(Margin::symmetric(16, 12))
-        .show(ui, |ui| body(ui));
-}
-
-fn left_cell(ui: &mut egui::Ui, size: egui::Vec2, label: egui::Label) {
-    ui.allocate_ui_with_layout(
-        size,
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_size(size);
-            ui.add(label);
-        },
     );
 }
 
 fn heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
-    ui.add_space(theme::token::SPACE_2);
-    ui.label(
-        RichText::new(text)
-            .size(theme::token::TYPE_CAPTION)
-            .color(theme.text_muted()),
-    );
-    ui.add_space(2.0);
+    ui.add_space(SPACE_2);
+    ui.label(RichText::new(text).size(TYPE_LABEL).color(theme.text()));
 }
 
-fn keyboard(ui: &mut egui::Ui, theme: &Theme) {
-    for (section, shortcuts) in KEYS {
-        heading(ui, theme, section);
-        for (key, what) in *shortcuts {
-            // The global hotkey is a Hyprland keybind.
-            if key.starts_with("Super") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none()
-            {
-                continue;
-            }
-            let key = keys(key);
-            ui.horizontal(|ui| {
-                left_cell(
-                    ui,
-                    vec2(250.0, 22.0),
-                    egui::Label::new(RichText::new(key).monospace().color(theme.keyword))
-                        .truncate(),
-                );
-                ui.label(RichText::new(*what).color(theme.foreground));
+fn pair(ui: &mut egui::Ui, left: RichText, right: RichText) {
+    let width = ui.available_width();
+    if width < 520.0 {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = SPACE_1;
+            ui.label(left);
+            ui.label(right);
+        });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(width * 0.45);
+                ui.label(left);
             });
-        }
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                ui.label(right);
+            });
+        });
     }
 }
 
-/// Returns true when "Open as a page" is clicked.
+fn matches_shortcut(query: &str, section: &str, key: &str, what: &str) -> bool {
+    query.is_empty()
+        || [section, key, what, &keys(key)]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
+}
+
+pub fn shortcut_search_id() -> egui::Id {
+    egui::Id::unique("shortcut-search")
+}
+
+fn keyboard(ui: &mut egui::Ui, theme: &Theme, search: &mut Option<String>) {
+    ui.spacing_mut().item_spacing.y = SPACE_2;
+    let focus = search.is_none();
+    let query = search.get_or_insert_default();
+    let field = ui.add(
+        egui::TextEdit::singleline(query)
+            .id(shortcut_search_id())
+            .hint_text("Search shortcuts or actions")
+            .desired_width(f32::INFINITY)
+            .margin(Margin::same(SPACE_2 as i8)),
+    );
+    if focus {
+        field.request_focus();
+    }
+    if focus || field.changed() {
+        field.scroll_to_me(None);
+    }
+    let query = query.trim().to_lowercase();
+    let mut any = false;
+    for (section, shortcuts) in KEYS {
+        let mut first = true;
+        for (key, what) in *shortcuts {
+            if key.starts_with("Super") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none()
+                || !matches_shortcut(&query, section, key, what)
+            {
+                continue;
+            }
+            if first {
+                heading(ui, theme, section);
+                first = false;
+                any = true;
+            }
+            pair(
+                ui,
+                RichText::new(keys(key))
+                    .monospace()
+                    .size(TYPE_BODY)
+                    .color(theme.accent),
+                RichText::new(*what).size(TYPE_BODY).color(theme.dim),
+            );
+            ui.separator();
+        }
+    }
+    if !any {
+        ui.label(
+            RichText::new("No matching shortcuts. Try a key or an action, like Copy.")
+                .color(theme.dim),
+        );
+    }
+}
+
 fn syntax(ui: &mut egui::Ui, theme: &Theme, engine: &Engine) -> bool {
-    let mut open = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Every result below is calculated live.").color(theme.dim));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            open = ui
-                .button(RichText::new("Open as a page").color(theme.accent))
-                .on_hover_text("Create a new page with all these examples")
-                .clicked();
-        });
-    });
+    ui.spacing_mut().item_spacing.y = SPACE_2;
+    ui.label(RichText::new("Every result below is calculated live.").color(theme.dim));
+    let open = design::quiet(ui, theme, "Open as a page")
+        .on_hover_text("Create a new page with all these examples")
+        .clicked();
 
     // The examples' answers, worked out once a minute rather than every frame (the
     // minute keeps the clock examples current).
@@ -815,34 +1115,26 @@ fn syntax(ui: &mut egui::Ui, theme: &Theme, engine: &Engine) -> bool {
             })
             .clone()
     });
-    let width = ui.available_width();
     for ((group, lines), results) in SYNTAX.iter().zip(&results) {
         heading(ui, theme, group);
         for (line, result) in lines.iter().zip(results) {
-            ui.horizontal(|ui| {
-                left_cell(
-                    ui,
-                    vec2(width * 0.55, 20.0),
-                    egui::Label::new(RichText::new(*line).monospace().color(theme.foreground))
-                        .truncate(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(result.as_str())
-                            .monospace()
-                            .color(theme.accent),
-                    );
-                });
-            });
+            pair(
+                ui,
+                RichText::new(*line).monospace().color(theme.foreground),
+                RichText::new(result.as_str())
+                    .monospace()
+                    .color(theme.accent),
+            );
         }
     }
     open
 }
 
 fn tips(ui: &mut egui::Ui, theme: &Theme) {
+    ui.spacing_mut().item_spacing.y = SPACE_2;
     for (title, body) in TIPS {
-        ui.add_space(8.0);
-        ui.label(RichText::new(*title).size(15.0).color(theme.accent));
+        ui.add_space(SPACE_2);
+        ui.label(RichText::new(*title).size(TYPE_TITLE).color(theme.accent));
         let mut job = egui::text::LayoutJob::default();
         // `code` spans are highlighted.
         let data =
@@ -861,7 +1153,7 @@ fn tips(ui: &mut egui::Ui, theme: &Theme) {
             job.append(
                 part,
                 0.0,
-                egui::TextFormat::simple(FontId::new(14.0, family), color),
+                egui::TextFormat::simple(FontId::new(TYPE_LABEL, family), color),
             );
         }
         job.wrap.max_width = ui.available_width();
@@ -963,11 +1255,74 @@ mod tests {
     #[test]
     fn sync_sits_between_settings_and_keyboard() {
         let rail = super::rail();
-        let settings = rail.iter().position(|tab| *tab == Tab::Settings).unwrap();
+        assert_eq!(
+            rail,
+            &[
+                Tab::Appearance,
+                Tab::Sync,
+                Tab::Privacy,
+                Tab::Data,
+                Tab::Updates,
+                Tab::About
+            ]
+        );
+        let settings = rail.iter().position(|tab| *tab == Tab::Appearance).unwrap();
         let sync = rail.iter().position(|tab| *tab == Tab::Sync).unwrap();
-        let keyboard = rail.iter().position(|tab| *tab == Tab::Keyboard).unwrap();
+        let keyboard = rail
+            .iter()
+            .position(|tab| *tab == Tab::Keyboard.section())
+            .unwrap();
         assert_eq!(sync, settings + 1);
-        assert_eq!(keyboard, sync + 1);
+        assert_eq!(keyboard, rail.len() - 1);
         assert!(Tab::from_name("sync") == Tab::Sync);
+    }
+
+    #[test]
+    fn compact_index_and_direct_routes_have_a_way_back() {
+        for size in [vec2(420.0, 220.0), vec2(420.0, 800.0), vec2(844.0, 390.0)] {
+            assert!(compact(size));
+        }
+        assert!(!compact(vec2(800.0, 470.0)));
+        assert!(!compact(vec2(980.0, 600.0)));
+        for tab in rail() {
+            assert_eq!(tab.back(true), Some(Tab::Settings));
+            assert_eq!(tab.back(false), None);
+        }
+        assert_eq!(Tab::Settings.back(true), None);
+        for name in ["keyboard", "syntax", "tips"] {
+            assert_eq!(Tab::from_name(name).back(true), Some(Tab::About));
+            assert_eq!(Tab::from_name(name).back(false), Some(Tab::About));
+        }
+    }
+
+    #[test]
+    fn shortcut_descriptions_fit_below_keys_on_narrow_windows() {
+        let ctx = egui::Context::default();
+        let mut search = Some("password".to_owned());
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(320.0);
+            keyboard(ui, &Theme::dark(), &mut search);
+        });
+        let bounds = |prefix: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| {
+                    if let egui::Shape::Text(text) = &shape.shape
+                        && text.galley.text().starts_with(prefix)
+                    {
+                        Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        let key = bounds("Lock…");
+        let description = bounds("Password-lock");
+        assert!(description.top() > key.bottom());
+        assert_eq!(key.left(), description.left());
+        assert!(description.width() <= 320.0);
+        output.textures_delta.clear();
     }
 }
