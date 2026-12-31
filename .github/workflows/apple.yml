@@ -13,6 +13,7 @@ on:
       - 'assets/fonts/**'
       - 'assets/icon-256.png'
       - '.github/workflows/apple.yml'
+      - '.github/workflows/testflight.yml'
 
 permissions:
   contents: read
@@ -70,6 +71,10 @@ jobs:
             awk '/Dead Stripped Symbols/ {exit} /isPlatformVersionAtLeast|isOSVersionAtLeast|os_version_check|lookup_version|2fs4read5inner|_fstat|4mmap|_Unwind_Backtrace/' {} \;
       - name: Enforce private archive API check
         run: python3 apple/check_archive.py --testflight "$RUNNER_TEMP/Internal.xcarchive" org.example.Notebook 1.2.3 42
+      - name: Check TestFlight controls without signing or uploading
+        run: |
+          python3 apple/testflight_test.py
+          python3 -I apple/testflight.py dry-run
 
   simulator:
     strategy:
