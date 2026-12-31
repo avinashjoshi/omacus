@@ -106,7 +106,7 @@ def main() -> None:
             fail(f"{path.relative_to(ROOT)} does not report the crate version")
 
     prepare = (ROOT / ".github/scripts/prepare-release.sh").read_text()
-    for token in ("version.js", "version.json", "sw.js", "omacus-web", "omacus-sync-web", "omacus-engine"):
+    for token in ("version.js", "version.json", "sw.js", "omacus-web", "omacus-sync-web", "omacus-engine", "omacus-mobile"):
         if token not in prepare:
             fail(f"prepare-release.sh does not bump {token}")
 
