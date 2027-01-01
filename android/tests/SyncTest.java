@@ -139,16 +139,26 @@ public final class SyncTest extends Instrumentation {
         for (String excluded : Arrays.asList(QUICK, "7 + 3", "private_note", "Milk 14"))
             require(!plain.contains(excluded));
         expect(INVALID, phone.save(joined, "private_note", "Not shared", null));
-        require(!await(phone.exchange(joined)).pending);
+        Shared synced = await(phone.exchange(joined));
+        require(!synced.pending);
         desktop("return");
+        byte[] previous = store.read();
+        require(blocked.mkdir());
+        expect(PROTECTION, phone.save(synced, "trip", "Trip\ntrain 18", new Position("trip", 7, 9, true)));
+        require(Arrays.equals(previous, store.read()) && blocked.delete());
+        Files.write(blocked.toPath(), Arrays.copyOf(previous, 12));
         require(Arrays.equals(original, Files.readAllBytes(local.toPath())));
     }
 
     private void offline() throws Exception {
+        File pending = new File(directory, "sync.tmp");
+        require(pending.length() == 12);
         Shared old = await(phone.open());
+        require(!old.pending && old.pages.get("trip").equals("Trip\ntrain 8"));
         require(old.pages.get("map").equals("Map\nroute 3"));
         Position position = new Position("trip", 7, 9, true);
         Shared edit = await(phone.save(old, "trip", "Trip\ntrain 18", position));
+        require(!pending.exists());
         byte[] saved = store.read();
         require(edit.pending);
         expect(OFFLINE, phone.exchange(edit));

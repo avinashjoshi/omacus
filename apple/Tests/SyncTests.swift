@@ -149,11 +149,28 @@ final class SyncTests: XCTestCase {
         _ = try await phone.exchange(joined.revision)
         try desktop("return")
 
+        let position = SharedPosition(id: "trip", selection: NSRange(location: 7, length: 2), editing: true)
+        let edit = Page(id: "trip", text: "Trip\ntrain 18")
+        let previous = try XCTUnwrap(store.read())
+        let writer = ForegroundSync(store: store, loopback: 0)
+        let current = try await writer.open()
+        let directory = store.directory.path
+        let manager = FileManager.default
+        let attributes = try manager.attributesOfItem(atPath: directory)
+        let permissions = try XCTUnwrap(attributes[.posixPermissions])
+        do {
+            try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
+            defer { try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: directory) }
+            try await expect(.protection) {
+                _ = try await writer.save(XCTUnwrap(current).revision, edit: edit, position: position)
+            }
+            XCTAssertTrue(try store.read() == previous)
+        }
         let disconnected = ForegroundSync(store: store, loopback: 0)
         let before = try await disconnected.open()
-        let position = SharedPosition(id: "trip", selection: NSRange(location: 7, length: 2), editing: true)
-        let edited = try await disconnected.save(XCTUnwrap(before).revision,
-            edit: Page(id: "trip", text: "Trip\ntrain 18"), position: position)
+        XCTAssertTrue(before?.pending == false)
+        XCTAssertEqual(before?.pages.first { $0.id == "trip" }?.text, "Trip\ntrain 8")
+        let edited = try await disconnected.save(XCTUnwrap(before).revision, edit: edit, position: position)
         try await expect(.offline) { _ = try await disconnected.exchange(edited.revision) }
         let restarted = ForegroundSync(store: store, loopback: invite.port)
         let restored = try await restarted.open()
