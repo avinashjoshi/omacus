@@ -17,6 +17,8 @@ pub fn app_version() -> String {
 
 pub mod desk;
 pub mod invite;
+#[cfg(feature = "sync-pq-preview")]
+pub mod preview;
 use desk::{Desk, b64_decode, b64_encode};
 
 thread_local! {
