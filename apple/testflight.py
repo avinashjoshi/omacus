@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -32,6 +33,33 @@ def require(condition):
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, capture_output=True, **kwargs).stdout
+
+
+def failure_category(error):
+    if not isinstance(error, subprocess.CalledProcessError):
+        return "local file operation" if isinstance(error, OSError) else "validation"
+    stderr = error.stderr or b""
+    stdout = error.stdout or b""
+    if isinstance(stderr, str) or isinstance(stdout, str):
+        return "command failed"
+    output = stderr.lower() + b"\n" + b"\n".join(
+        line for line in stdout.lower().splitlines() if b"error:" in line or b"failed" in line
+    )
+    for category, patterns in (
+        ("certificate trust", (b"unable to build chain", b"not trusted", b"cssmerr_tp")),
+        ("key access", (b"errsecinternalcomponent", b"interaction is not allowed", b"keychain")),
+        ("provisioning", (b"provisioning profile", b"no profiles for")),
+        ("identity", (b"signing certificate", b"signing identity")),
+        ("entitlements", (b"entitlements",)),
+        ("signature", (b"command codesign failed", b"invalid signature")),
+        ("linking", (b"ld: ", b"linker command failed")),
+        ("compilation", (b"command swiftcompile failed", b"command compileswift failed")),
+        ("privacy review", (b"review required-reason apis",)),
+        ("authorization", (b"http 403", b"http 401", b"authentication failed")),
+    ):
+        if any(pattern in output for pattern in patterns):
+            return category
+    return "command failed"
 
 
 def check_dispatch(env):
@@ -88,7 +116,7 @@ def check_xcode():
     option = re.search(r"(?m)^\s*testFlightInternalTestingOnly\s*:\s*Bool\s*\n\s*(.+)", help_text)
     require(option and "When enabled, this build cannot be distributed via external TestFlight or the App Store" in option[1])
     require("app-store-connect" in help_text and "manageAppVersionAndBuildNumber" in help_text)
-    print(option[0].strip())
+    print("Xcode supports the required TestFlight export controls.", flush=True)
 
 
 def link_settings():
@@ -158,31 +186,52 @@ def check_profile(profile, team, bundle, fingerprint):
     return profile["UUID"]
 
 
-def import_identity(stack, directory, p12, password):
+def signing_keychain(stack, directory, p12, password):
     keychain = directory / "private.keychain-db"
     key = secrets.token_hex(32)
+    search = ("security", "list-keychains", "-d", "user")
+    previous = shlex.split(run(*search).decode())
     run("security", "create-keychain", "-p", key, keychain)
     stack.callback(run, "security", "delete-keychain", keychain)
+    stack.callback(run, *search, "-s", *previous)
+    run(*search, "-s", keychain, *previous)
+    run("security", "set-keychain-settings", "-lut", "3600", keychain)
     run("security", "unlock-keychain", "-p", key, keychain)
     import_p12(run, keychain, p12, password)
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", key, keychain)
-    run("security", "list-keychains", "-d", "user", "-s", keychain)
-    identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).decode()
+    return keychain
+
+
+def import_identity(stack, directory, p12, password):
+    keychain = signing_keychain(stack, directory, p12, password)
+    print("Checking certificate trust and default signing identity lookup.", flush=True)
+    find = ("security", "find-identity", "-v", "-p", "codesigning")
+    identities = run(*find, keychain).decode()
     [fingerprint] = re.findall(r'\d+\) ([A-F0-9]{40}) "Apple Distribution: ', identities)
+    require(fingerprint in run(*find).decode())
     return fingerprint
 
 
+def verify_signature(directory, path, team, bundle, fingerprint):
+    print("Checking signature integrity.", flush=True)
+    run("codesign", "--verify", "--strict", path)
+    print("Checking signing certificate.", flush=True)
+    prefix = str(directory / bundle) + ".cert"
+    run("codesign", "-d", f"--extract-certificates={prefix}", path)
+    require(hashlib.sha1(Path(prefix + "0").read_bytes()).hexdigest().upper() == fingerprint)
+    print("Checking signed entitlements.", flush=True)
+    check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
+
+
 def verify_archive(directory, archive, team, app, version, build, embedded, fingerprint):
+    print("Checking archive products and privacy.", flush=True)
     run(sys.executable, "-I", "apple/check_archive.py", "--testflight", archive, app, version, build)
     host = archive / "Products/Applications/Omacus.app"
     require(list(archive.glob("Products/**/*.app")) == [host])
     for bundle, path in ((app + ".QuickWidget", host / "PlugIns/QuickWidget.appex"), (app, host)):
+        print("Checking embedded app profile." if bundle == app else "Checking embedded widget profile.", flush=True)
         require((path / "embedded.mobileprovision").read_bytes() == embedded[bundle])
-        run("codesign", "--verify", "--strict", path)
-        prefix = str(directory / bundle) + ".cert"
-        run("codesign", "-d", f"--extract-certificates={prefix}", path)
-        require(hashlib.sha1(Path(prefix + "0").read_bytes()).hexdigest().upper() == fingerprint)
-        check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
+        verify_signature(directory, path, team, bundle, fingerprint)
 
 
 def deliver(token, config):
@@ -207,6 +256,7 @@ def deliver(token, config):
         install = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
         install.mkdir(parents=True, exist_ok=True)
         for bundle, data in embedded.items():
+            print("Installing app profile." if bundle == app else "Installing widget profile.", flush=True)
             source = directory / "profile.mobileprovision"
             source.write_bytes(data)
             profile = plistlib.loads(run("security", "cms", "-D", "-i", source))
@@ -216,22 +266,25 @@ def deliver(token, config):
             with path.open("xb") as file:
                 stack.callback(path.unlink)
                 file.write(data)
+        print("Checking Xcode target settings and profile mapping.", flush=True)
         args = settings(team, app, version, build, profiles)
         archive = directory / "Omacus.xcarchive"
-        print("Archiving and verifying app and widget.", flush=True)
+        print("Creating signed archive.", flush=True)
         run(*archive_command(directory, archive, args))
         verify_archive(directory, archive, team, app, version, build, embedded, fingerprint)
-        check_main(token, approved=True)
+        print("Preparing export options and upload key.", flush=True)
         options = directory / "ExportOptions.plist"
         audience = os.environ["IOS_AUDIENCE"]
         options.write_bytes(plistlib.dumps(export_options(team, profiles, fingerprint, audience)))
         private = directory / "AuthKey.p8"
         private.write_bytes(key)
+        print("Rechecking main and owner approval.", flush=True)
+        check_main(token, approved=True)
         print(f"Uploading to App Store Connect: {audience}.", flush=True)
         run("xcodebuild", "-exportArchive", "-archivePath", archive, "-exportOptionsPlist", options,
             "-exportPath", directory / "export", "-allowProvisioningUpdates", "-authenticationKeyPath", private,
             "-authenticationKeyID", config["TF_KEY_ID"], "-authenticationKeyIssuerID", config["TF_ISSUER"])
-        print("Check processing, audience and compliance in App Store Connect.")
+        print("Upload command completed. Check processing, audience and compliance in App Store Connect.", flush=True)
 
 
 def main():
@@ -240,8 +293,10 @@ def main():
     token = os.environ.pop("GH_TOKEN")
     [mode] = sys.argv[1:]
     require(mode in ("preflight", "deliver"))
+    print("Checking dispatch and owner controls.", flush=True)
     check_main(token, approved=mode == "deliver")
     if mode == "deliver":
+        print("Checking delivery inputs and Xcode support.", flush=True)
         deliver(token, config)
 
 
@@ -268,5 +323,6 @@ if __name__ == "__main__":
     else:
         try:
             main()
-        except Exception:
+        except Exception as error:
+            print(f"Failure category: {failure_category(error)}.", flush=True)
             sys.exit("Delivery stopped. Check prerequisites and processing; never switch audiences to retry.")
