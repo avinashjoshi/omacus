@@ -33,6 +33,18 @@ The fixture borrows slices within a 1 MiB record and a **test-only** 256 KiB his
 
 Raising the history limit only delays exhaustion. A production version needs a reviewed way to bound authenticated history while preserving continuity, recovery and rollback checks. Budget stored records, approvals, encoded requests and backups separately. The fixture does not choose a history representation or change any limits.
 
+## Offline page transfer
+
+`tests/sync_pq/pages.rs` signs each synthetic snapshot separately with one preview identity. The test supplies the key and every expected byte independently of delivery. These pins stand in for a missing authenticated history reference, not a way to discover one. Member rows are padding. The receiver compares the retained prefix and stages only missing snapshots. It appends nothing until the exact suffix verifies and the stream ends.
+
+| Fixture | Pages / full signature checks | Largest page (bytes) | Total signed bytes | Base64 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Five devices and recovery | 6 | 22,279 | 86,394 | 115,200 |
+| Rows 1, 2, 3 then 30 remove/add pairs | 63 | 12,823 | 703,833 | 938,568 |
+| 64 rows on every page (size ceiling only) | 64 | 205,095 | 13,126,080 | 17,501,440 |
+
+Totals omit the inline fixture's 18-byte header, any legacy prefix and transport framing. A single input is capped at 273,460 base64 bytes before decoding. One missing final page costs one signature check, but comparing the pinned prefix still takes linear work. Paging bounds each transfer, not total storage or recovery cost. This in-memory test does not model network buffering, crash-safe persistence or verification of real membership changes.
+
 ## Before changing the protocol
 
 1. Require a reviewed profile, provider and independent vectors for every target, including a verifier-only implementation for both relays. Never ship the client opener to a relay. Verify entropy failure handling, stack use and CPU budgets on target.
