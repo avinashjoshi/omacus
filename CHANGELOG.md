@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Keep your Sync key on Linux**
+
+If Omacus can’t read your keyring while saving, it leaves your key alone. You can try again when the keyring is available.
+
 **Keep your notebook open when the device history is full**
 
 If adding another device would make the history too large to reopen, Sync stops before changing your notebook. You can keep using it on your linked devices.
