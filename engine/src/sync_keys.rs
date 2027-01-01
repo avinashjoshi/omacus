@@ -86,6 +86,7 @@ pub const LIST_STEP: &str = "The list has to change by one phone or computer.";
 pub const NO_LIST: &str = "This device doesn't have the list yet.";
 pub const NOT_ON_LIST: &str = "This device is no longer on the list.";
 pub const ALREADY_ON_LIST: &str = "That device is already on the list.";
+pub const HISTORY_FULL: &str = "The device history is full. This device can't be added.";
 /// The first link is stored only after the six numbers are checked on this phone.
 pub const CONFIRM_LINK: &str =
     "Check the six numbers on your other phone or computer, then tap These match.";
@@ -826,6 +827,17 @@ impl DeviceChain {
             }
         }
         out
+    }
+
+    pub fn approval_bytes(&self) -> Result<Vec<u8>, SyncKeyError> {
+        if self.lists.len() > DEVICE_CAP {
+            return Err(SyncKeyError::NotApproved(HISTORY_FULL));
+        }
+        let bytes = self.to_bytes();
+        if bytes.len() > MAX_CHAIN_BYTES {
+            return Err(SyncKeyError::NotApproved(HISTORY_FULL));
+        }
+        Ok(bytes)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SyncKeyError> {
