@@ -36,7 +36,18 @@ bundle="$RUNNER_TEMP/notebook.xcresult"
 
 case "${2:-all}" in
   select) destination "$1" ;;
-  build) run -quiet build-for-testing ;;
+  build)
+    if [[ $1 == phone ]]; then
+      target=aarch64-apple-ios-sim
+      IPHONEOS_DEPLOYMENT_TARGET=17.0 SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path) \
+        cargo build --manifest-path tests/mobile-signatures/Cargo.toml --locked --release \
+          --target "$target" --target-dir target/signatures
+      run -quiet build-for-testing FIXTURE_CONDITION=SIGNATURE_FIXTURE \
+        FIXTURE_HEADER="$PWD/tests/mobile-signatures/fixture.h" \
+        FIXTURE_ARCHIVE="$PWD/target/signatures/$target/release/libsignature_fixture.a"
+    else
+      run -quiet build-for-testing
+    fi ;;
   test) run test-without-building -resultBundlePath "$bundle" ;;
   export)
     if [[ -d "$bundle" ]]; then
@@ -46,7 +57,7 @@ case "${2:-all}" in
   all)
     bash apple/prepare.sh
     destination "$1"
-    run -quiet build-for-testing
+    bash apple/simulator.sh "$1" build
     trap 'bash apple/simulator.sh "$1" export' EXIT
     run test-without-building -resultBundlePath "$bundle" ;;
   *) exit 2 ;;

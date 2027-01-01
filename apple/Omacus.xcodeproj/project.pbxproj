@@ -494,6 +494,9 @@
 			buildSettings = {
 				ARCHS = arm64;
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(inherited) $(FIXTURE_ARCHIVE)";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]" = "$(inherited) $(FIXTURE_CONDITION)";
+				"SWIFT_OBJC_BRIDGING_HEADER[sdk=iphonesimulator*]" = "$(FIXTURE_HEADER)";
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
