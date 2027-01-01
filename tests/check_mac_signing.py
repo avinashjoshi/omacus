@@ -134,13 +134,16 @@ class DirectMac(unittest.TestCase):
 
     @patch.object(mac, "run")
     def test_wrong_identity_and_cleanup(self, run):
+        search = ("security", "list-keychains", "-d", "user")
         for label in ("Apple Distribution: Example (ABCDEFGHIJ)",
                       "Developer ID Application: Example (KLMNOPQRST)"):
-            run.return_value = f'1) {"A" * 40} "{label}"'
+            run.side_effect = lambda *args: ('"first path"\n"second"' if args == search
+                                             else f'1) {"A" * 40} "{label}"')
             with TemporaryDirectory() as temp, self.assertRaises(ValueError):
                 with mac.identity(Path(temp), "ABCDEFGHIJ", "YQ==", "fixture"):
                     self.fail("accepted wrong identity")
             self.assertEqual(run.call_args.args[:2], ("security", "delete-keychain"))
+            self.assertEqual(run.call_args_list[-2], call(*search, "-s", "first path", "second"))
 
     @patch.object(mac, "run")
     def test_notary_decision(self, run):
@@ -161,7 +164,7 @@ class DirectMac(unittest.TestCase):
     @patch.object(mac, "run")
     def test_both_images(self, run, check):
         def fake(*args):
-            if args[:2] == ("security", "find-certificate"):
+            if args[1] in ("find-certificate", "list-keychains"):
                 return ""
             if args[:2] == ("security", "find-identity"):
                 return f'1) {"B" * 40} "Developer ID Application: Example (ABCDEFGHIJ)"'

@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -88,8 +89,11 @@ def repack(source, output, directory, chip, version, sign):
 def signing_keychain(directory, data, password):
     keychain = directory / "direct.keychain-db"
     unlock = secrets.token_hex(32)
+    search = ("security", "list-keychains", "-d", "user")
+    previous = shlex.split(run(*search))
     run("security", "create-keychain", "-p", unlock, keychain)
     try:
+        run(*search, "-s", keychain, *previous)
         run("security", "set-keychain-settings", "-lut", "3600", keychain)
         run("security", "unlock-keychain", "-p", unlock, keychain)
         import_p12(run, keychain, data, password)
@@ -99,7 +103,10 @@ def signing_keychain(directory, data, password):
             run("security", "import", G2, "-t", "cert", "-k", keychain)
         yield keychain
     finally:
-        run("security", "delete-keychain", keychain)
+        try:
+            run(*search, "-s", *previous)
+        finally:
+            run("security", "delete-keychain", keychain)
 
 
 @contextmanager
