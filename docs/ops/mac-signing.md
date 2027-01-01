@@ -1,10 +1,10 @@
 # Direct Mac downloads
 
-`MAC_MODE: adhoc` in `.github/workflows/release.yml` keeps today's releases.
-Adding secrets alone does nothing. The direct app stays `dev.omacus.Omacus`;
+`MAC_MODE: developer-id` in `.github/workflows/release.yml` requires owner
+approval for new releases. Existing downloads don't change. The direct app stays `dev.omacus.Omacus`;
 no App Store record, provisioning profiles, new bundle ID or iOS secrets are needed.
 
-## Owner setup, before enabling
+## Owner setup
 
 1. As Account Holder, use a fresh private key and CSR on a trusted Mac for a
    [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
@@ -31,20 +31,61 @@ no App Store record, provisioning profiles, new bundle ID or iOS secrets are nee
    | `MAC_KEY_ID` | API key ID |
    | `MAC_ISSUER` | Team key issuer UUID |
 
-## Activation and release
+## Notarize main without publishing a release
 
-In a separate reviewed change, set `MAC_MODE: developer-id` and coordinate
-the README, help and download page instructions with the first signed release.
+1. As repository owner, go to **Actions → Release → Run workflow**. Choose
+   **main** and action **notarize** (not `prepare` or `build`). Ignore the bump.
+   This builds the current main SHA, **not** the previous tag's binaries.
+   It runs CI and packaging, but never tags, publishes, signs an updater
+   manifest, replaces downloads or deploys anything.
+2. Check the run's SHA, workflow and environment rules. Wait for CI and both
+   Mac builds. In **check → Check mac-direct protection before requesting
+   approval**, copy `mac-notarize <full commit SHA>` with the actual 40 digits
+   shown. In **Review deployments**, select only **mac-direct**, paste that
+   exact comment and approve. This authorizes signing and two submissions to
+   Apple. **Do not approve** a `mac-direct <SHA>` prompt for this task.
+3. Require a green **sign-mac** and skipped **publish** and deploy jobs.
+   On the run summary, download **Artifacts → notarized-mac**, not the
+   `release-macos-*` build inputs. Unzip to get `omacus-macos-arm64.dmg`
+   and `omacus-macos-x86_64.dmg`. Workflow artifacts in this public repo
+   are downloadable by signed-in readers until they expire; they aren't private.
+4. On a Mac, in the extracted folder, check both images:
+
+   ```sh
+   for image in omacus-macos-*.dmg; do
+     codesign --verify --strict --verbose=2 "$image" &&
+     xcrun stapler validate "$image" &&
+     spctl --assess --type open --context context:primary-signature -vv "$image" || exit 1
+   done
+   ```
+
+   Mount the matching image and check `codesign -dv --verbose=4 /Volumes/Omacus/Omacus.app`
+   for the expected Developer ID Application and TeamIdentifier, then
+   `spctl --assess --type execute -vv /Volumes/Omacus/Omacus.app` for acceptance.
+   Use the actual mount path if it differs. Don't override a failed assessment.
+
+## Publish a new version
+
+Keep the existing first-open instructions until signed downloads are live.
+At the first signed release, verify both public downloads, then limit
+Open Anyway instructions to legacy versions in README.md, site/docs/index.html
+(including FAQ metadata) and site/tools/gen.py. Regenerate the download page
+and site/llms-full.txt and check tests/check_site_pages.py. The release notes
+already select the installation instructions by signing mode.
 Do not rerun older workflows to publish. A new version on main now rebuilds
 from the merged commit instead of reusing branch candidates. Both native
-builds and CI must pass. Already-tagged versions don't request signing.
+builds and CI must pass. Pushes and `build` for tagged versions don't request
+signing. An approval delay or Mac failure holds back the whole new release,
+including Linux, Windows, the web app, site release deploy and sync worker.
 
 Review the Release run, its workflow and the **built** commit (for `prepare`,
 the merged SHA, not the dispatch SHA). Verify the environment rules above.
 Approve only `mac-direct` with the exact comment `mac-direct <full commit SHA>`
 shown in the check job. This authorizes both Apple submissions **and automatic
 publication**. The release queue waits for approval. There is no preview pause
-after notarization.
+after notarization. Signing requires the first attempt of a run so an earlier
+approval cannot be reused. After investigating a signing failure, start a
+fresh dispatch with the intended action rather than re-running jobs.
 
 A fresh hosted Mac replaces the ad-hoc signatures with timestamped, hardened
 Developer ID signatures, signs each DMG, submits the outer image to Apple,

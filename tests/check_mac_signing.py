@@ -1,5 +1,6 @@
 """Exercise the release gate without a signing identity or network access."""
 
+import json
 import os
 from pathlib import Path
 import platform
@@ -16,12 +17,62 @@ import sign_mac as mac
 
 
 class DirectMac(unittest.TestCase):
+    def test_activation_only_for_confirmed_new_version(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        version = workflow.split("      - id: version\n", 1)[1].split("      - name:", 1)[0]
+        mode = re.search(r"MAC_MODE: (\S+)", version)[1]
+        script = version.split("run: |\n", 1)[1].replace("${{ needs.wait.outputs.sha || github.sha }}", "built")
+        with TemporaryDirectory() as temp:
+            output = Path(temp, "output")
+            for action, status, release in (("", 0, "false"), ("build", 0, "false"),
+                                            ("", 2, "true"), ("", 128, None),
+                                            ("notarize", 2, "false"), ("notarize", 0, "false")):
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-ec", f'git() {{ return {status}; }}\ncurl() {{ echo \'{{"version":"old"}}\'; }}\n' + script],
+                    env={**os.environ, "GITHUB_OUTPUT": str(output), "MAC_MODE": mode, "ACTION": action,
+                         "GITHUB_ACTOR": "owner", "GITHUB_REPOSITORY_OWNER": "owner"}, cwd=ROOT)
+                self.assertEqual(result.returncode == 0, release is not None)
+                if action == "notarize":
+                    self.assertIn("web_catchup=false\n", output.read_text())
+                if release is not None:
+                    self.assertIn(f"release={release}\n", output.read_text())
+                else:
+                    self.assertNotIn("release=true", output.read_text())
+        self.assertEqual(mode, "developer-id")
+
+    def test_only_owner_can_approve_built_sha(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        step = workflow.split("      - name: Require owner approval", 1)[1].split("      - uses:", 1)[0]
+        script = step.split("run: |\n", 1)[1]
+        sha = "a" * 40
+        approval = dict(user={"login": "owner"}, state="approved", comment=f"mac-direct {sha}",
+                        environments=[{"name": "mac-direct"}])
+        for action, attempt, change, allowed in (
+            ("", "1", {}, True), ("", "2", {}, False),
+            ("", "1", {"user": {"login": "other"}}, False),
+            ("", "1", {"state": "rejected"}, False),
+            ("", "1", {"comment": "mac-direct " + "b" * 40}, False),
+            ("", "1", {"environments": [{"name": "release"}]}, False),
+            ("notarize", "1", {}, False),
+            ("notarize", "1", {"comment": f"mac-notarize {sha}"}, True),
+            ("build", "1", {"comment": f"mac-notarize {sha}"}, False),
+        ):
+            result = subprocess.run(
+                ["bash", "-ec", 'git() { echo "$SHA"; }\ngh() { echo "$REVIEWS"; }\n' + script],
+                env={**os.environ, "GITHUB_REPOSITORY_OWNER": "owner", "SHA": sha, "ACTION": action,
+                     "GITHUB_REPOSITORY": "owner/project", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": attempt,
+                     "REVIEWS": json.dumps([{**approval, **change}])})
+            self.assertEqual(result.returncode == 0, allowed)
+
     def test_release_gate(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         check, rest = workflow.split("\n  sign-mac:")
         sign, publish = rest.split("\n  publish:")
         self.assertIn("steps.version.outputs.mac_mode == 'adhoc'", check)
         self.assertIn("needs.build.result == 'success'", sign)
+        self.assertIn("needs.check.outputs.release == 'true' || inputs.action == 'notarize'", sign)
+        self.assertIn("inputs.action != 'notarize' && needs.check.outputs.release == 'true'", publish)
         self.assertIn("github.ref == 'refs/heads/main'", sign)
         self.assertIn("environment: mac-direct", sign)
         self.assertLess(sign.index(".user.login == $owner"), sign.index("secrets.MAC_P12"))

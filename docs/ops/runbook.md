@@ -50,4 +50,4 @@ Copies from 0.2.x check a SHA-256 published on the same GitHub release. They do 
 
 If you suspect the admin key leaked, rotate `ADMIN_KEY` on the worker. The admin key alone cannot read pages. It also needs a Cloudflare Access login, and admin still sees counts and limits only.
 
-Mac builds are ad-hoc signed by default. See [direct Mac signing](mac-signing.md) for the separate owner approval, credentials and release switch for Developer ID and notarization. Neither mode replaces the update signature.
+New releases require [direct Mac signing](mac-signing.md) before any platform publishes. The owner's `mac-direct` approval authorizes notarization and automatic publication. To get signed DMGs without publishing, use Release action `notarize` and the separate `mac-notarize` approval comment. Neither replaces the update signature.
