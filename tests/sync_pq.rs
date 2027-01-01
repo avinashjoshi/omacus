@@ -1,5 +1,8 @@
 #![cfg(feature = "sync-pq-preview")]
 
+#[path = "sync_pq/records.rs"]
+mod records;
+
 use omacus_engine::sync_keys::{auth_message, preview};
 use omacus_relay::auth::read_auth;
 use omacus_sync_web::desk::hex;

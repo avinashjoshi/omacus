@@ -25,6 +25,14 @@ Pass a previous build's `omacus_sync_web.js` as a third argument to the Node scr
 
 The native tests exercise recovery, an interrupted in-memory rewrap, stale generations, legacy device and signature sizes, and restoration of a manifest with its sealed objects. The Node test exchanges signed samples both ways, also verifying them independently with Node WebCrypto. It does not establish Cloudflare runtime support. Target checks do not run a phone app.
 
+## Offline record budget
+
+`tests/sync_pq/records.rs` is compiled only into the feature-gated integration test. Its `OMACUS-TEST/1` marker is not a Sync version. A separately supplied identity verifies the exact fixture bytes, including the signer ID. The list entries, inner signatures, wraps and page are padding, not evidence of authority or decryptability. Signed legacy records go through the existing readers separately.
+
+The fixture borrows slices within a 1 MiB record and a **test-only** 256 KiB history budget, with at most 64 snapshots and 64 members per snapshot. Using today's framing with wider fields costs 18 bytes plus 3,367 bytes per snapshot and 3,152 per member in each snapshot. Including the recovery row, four devices need 64,133 bytes and five need 86,412. Even two devices after joins and removals (successive row counts 1, 2, 3, 2, 3, 2, 3) need 74,019. Local storage and relay approval stop at 65,536. A projected device wrap including the recovery receive key needs 2,336 bytes, independently over the approval limit.
+
+Raising the history limit only delays exhaustion. A production version needs a reviewed way to bound authenticated history while preserving continuity, recovery and rollback checks. Budget stored records, approvals, encoded requests and backups separately. The fixture does not choose a history representation or change any limits.
+
 ## Before changing the protocol
 
 1. Require a reviewed profile, provider and independent vectors for every target, including a verifier-only implementation for both relays. Never ship the client opener to a relay. Verify entropy failure handling, stack use and CPU budgets on target.
