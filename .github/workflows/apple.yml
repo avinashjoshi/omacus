@@ -57,6 +57,7 @@ jobs:
           test -z "$(find "$archive/Products" -name _CodeSignature -o -name embedded.mobileprovision)"
       - name: Check TestFlight controls without signing or uploading
         run: |
+          python3 apple/signing_identity_test.py
           python3 apple/testflight_test.py
           python3 -I apple/testflight.py dry-run
 
