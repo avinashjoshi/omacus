@@ -31,6 +31,16 @@ fn tools(dir: &Path) -> (PathBuf, PathBuf) {
         &dbus,
         r#"#!/bin/sh
 mode="${OMACUS_E2E_COLLECTION:-none}"
+if printf '%s\n' "$@" | grep -q SearchItems; then
+  echo 'method return'
+  if [ -f "$OMACUS_E2E_SLOT" ]; then
+    echo 'array [ object path "/org/freedesktop/secrets/collection/login/1" ]'
+  else
+    echo 'array [ ]'
+  fi
+  echo 'array [ ]'
+  exit 0
+fi
 if printf '%s\n' "$@" | grep -q ReadAlias; then
   if [ "$mode" = "healthy" ] || [ "$mode" = "locked" ]; then
     if printf '%s\n' "$@" | grep -q 'string:default'; then
@@ -73,6 +83,10 @@ if [ "$1" = "store" ]; then
   exit 1
 fi
 if [ "$1" = "lookup" ] && [ -f "$OMACUS_E2E_SLOT" ]; then
+  case "${OMACUS_E2E_LOOKUP:-}" in
+    fail) exit 1 ;;
+    malformed) echo 'omacus-wrap:invalid'; exit 0 ;;
+  esac
   cat "$OMACUS_E2E_SLOT"
   exit 0
 fi
@@ -174,6 +188,74 @@ fn the_desktop_binary_reopens_a_key_longer_than_secret_tool_keeps() {
     assert_eq!(text(&output.stdout), "reopened", "{}", text(&output.stderr));
     let slot = fs::metadata(dir.join("slot")).unwrap().len();
     assert!(slot < 200, "the keyring holds {slot} bytes, not just a key");
+}
+
+#[test]
+fn failed_saves_keep_the_original_key_and_record_readable() {
+    let dir = root("retry");
+    let run = |extra: &[(&str, &str)]| text(&run_with(&dir, "healthy", false, extra).0.stdout);
+    assert_eq!(run(&[]), "stored");
+    let file = dir.join("data/sync/device.bin");
+    let tmp = file.with_extension("bin.tmp");
+    let slot = dir.join("slot");
+    let original = fs::read(&file).unwrap();
+    let key = fs::read(&slot).unwrap();
+    fs::create_dir(&tmp).unwrap();
+    for lookup in ["normal", "fail", "malformed"] {
+        assert_eq!(
+            run(&[("OMACUS_E2E_LARGE", "1"), ("OMACUS_E2E_LOOKUP", lookup)]),
+            "fallback"
+        );
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(run(&[("OMACUS_E2E_KEYRING_READ", "1")]), "reopened");
+        assert!(fs::read(&slot).unwrap() == key);
+    }
+    fs::remove_dir(tmp).unwrap();
+    assert_eq!(run(&[("OMACUS_E2E_LOOKUP", "fail")]), "fallback");
+    assert_eq!(run(&[("OMACUS_E2E_LARGE", "1")]), "stored");
+    assert!(fs::read(slot).unwrap() == key);
+    assert_eq!(
+        run(&[("OMACUS_E2E_LARGE", "1"), ("OMACUS_E2E_KEYRING_READ", "1")]),
+        "reopened"
+    );
+}
+
+#[test]
+fn a_new_profile_cannot_replace_an_unreadable_shared_slot() {
+    let dir = root("shared");
+    let slot = dir.join("slot");
+    fs::write(&slot, b"existing").unwrap();
+    let (output, _) = run_with(&dir, "healthy", false, &[("OMACUS_E2E_LOOKUP", "fail")]);
+    assert_eq!(text(&output.stdout), "fallback");
+    assert_eq!(fs::read(slot).unwrap(), b"existing");
+    assert!(!dir.join("data/sync/device.bin").exists());
+}
+
+#[test]
+fn legacy_keyring_records_require_a_successful_lookup_before_conversion() {
+    let dir = root("legacy");
+    let file = dir.join("data/sync/device.bin");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, b"OMACUS-LOCAL/1\nsecret\n").unwrap();
+    fs::write(dir.join("slot"), b"omacus-base64:AAAAiG9tYWN1cy1lMmX/").unwrap();
+    let run = |extra: &[(&str, &str)]| text(&run_with(&dir, "healthy", false, extra).0.stdout);
+    let read = [("OMACUS_E2E_KEYRING_READ", "1")];
+    assert_eq!(run(&[("OMACUS_E2E_LOOKUP", "fail")]), "fallback");
+    assert_eq!(run(&read), "reopened");
+    assert_eq!(run(&[("OMACUS_E2E_LOOKUP", "malformed")]), "fallback");
+    assert_eq!(run(&read), "reopened");
+    let tmp = file.with_extension("bin.tmp");
+    fs::create_dir(&tmp).unwrap();
+    assert_eq!(run(&[]), "fallback");
+    assert_eq!(run(&read), "reopened");
+    fs::remove_dir(tmp).unwrap();
+    assert_eq!(run(&[]), "stored");
+    assert!(
+        fs::read(file)
+            .unwrap()
+            .starts_with(b"OMACUS-LOCAL/1\nwrapped\n")
+    );
+    assert_eq!(run(&read), "reopened");
 }
 
 #[test]

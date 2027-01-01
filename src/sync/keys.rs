@@ -32,6 +32,7 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join("sync").join("device.bin")
 }
 
+#[cfg(any(test, windows, target_os = "macos"))]
 pub fn save(dir: &Path, plain: &[u8]) -> Result<(), String> {
     let sealed = seal(plain)?;
     write_private(dir, &sealed)
@@ -177,6 +178,7 @@ fn plain_file(bytes: &[u8]) -> bool {
     rest.starts_with(b"file\n")
 }
 
+#[cfg(any(test, windows, target_os = "macos"))]
 fn seal(plain: &[u8]) -> Result<Vec<u8>, String> {
     // The test build never writes a plain key, and it does not use the login
     // keychain. Each profile carries its own wrapped blob, so two devices in
@@ -212,27 +214,61 @@ fn os_seal(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(all(not(test), unix, not(target_os = "macos")))]
-fn os_seal(plain: &[u8]) -> Result<Vec<u8>, String> {
+fn secret_slot_empty() -> Result<bool, String> {
+    let out = dbus_call(&[
+        "--session",
+        "--print-reply",
+        "--dest=org.freedesktop.secrets",
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service.SearchItems",
+        "dict:string:string:app,omacus,kind,device",
+    ])?;
+    let reply = String::from_utf8_lossy(&out.stdout);
+    let mut lines = reply.lines();
+    Ok(out.status.success()
+        && lines
+            .next()
+            .is_some_and(|line| line.starts_with("method return"))
+        && lines
+            .flat_map(str::split_whitespace)
+            .eq(["array", "[", "]", "array", "[", "]"]))
+}
+
+#[cfg(all(not(test), unix, not(target_os = "macos")))]
+pub fn save(dir: &Path, plain: &[u8]) -> Result<(), String> {
     if !collection_unlocked() {
         return Err(SETUP_REASON.into());
     }
     // Reuse the wrap key the keyring already holds, so a save only replaces
     // device.bin, and that file is renamed into place.
-    let key = match secret_lookup().ok().and_then(wrap_key) {
+    let fresh = !path(dir).try_exists().map_err(|e| e.to_string())? && secret_slot_empty()?;
+    let existing = if fresh {
+        None
+    } else {
+        let stored = secret_lookup()?;
+        let legacy = !stored.is_empty() && !stored.starts_with(WRAP_PREFIX.as_bytes());
+        let key = wrap_key(stored);
+        if key.is_none() && !(legacy && stored_in_keyring_whole(dir)) {
+            return Err("That copy could not be read.".into());
+        }
+        key
+    };
+    let create = existing.is_none();
+    let key = match existing {
         Some(key) => key,
         None => {
-            let key = zeroize::Zeroizing::new(
-                omacus_engine::lock::new_device_wrap().map_err(pass_error)?,
-            );
-            secret_put(&wrap_text(&key))?;
-            key
+            zeroize::Zeroizing::new(omacus_engine::lock::new_device_wrap().map_err(pass_error)?)
         }
     };
     let sealed = omacus_engine::lock::seal_with_device_wrap(&key, plain).map_err(pass_error)?;
     let mut out = MARK.to_vec();
     out.extend_from_slice(b"wrapped\n");
     out.extend_from_slice(&sealed);
-    Ok(out)
+    let tmp = stage_private(dir, &out)?;
+    if create {
+        secret_put(&wrap_text(&key))?;
+    }
+    fs::rename(tmp, path(dir)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -431,6 +467,10 @@ pub fn open_pass(dir: &Path, password: &str) -> Result<(Vec<u8>, PassLock), Stri
 }
 
 fn write_private(dir: &Path, sealed: &[u8]) -> Result<(), String> {
+    fs::rename(stage_private(dir, sealed)?, path(dir)).map_err(|e| e.to_string())
+}
+
+fn stage_private(dir: &Path, sealed: &[u8]) -> Result<PathBuf, String> {
     let file = path(dir);
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -450,7 +490,7 @@ fn write_private(dir: &Path, sealed: &[u8]) -> Result<(), String> {
     out.write_all(sealed).map_err(|e| e.to_string())?;
     out.sync_all().map_err(|e| e.to_string())?;
     drop(out);
-    fs::rename(&tmp, &file).map_err(|e| e.to_string())
+    Ok(tmp)
 }
 
 fn pass_error(error: omacus_engine::lock::LockError) -> String {
