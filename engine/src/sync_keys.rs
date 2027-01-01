@@ -19,6 +19,9 @@ use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 use x25519_dalek::{PublicKey, StaticSecret};
+
+#[cfg(feature = "sync-pq-preview")]
+pub mod preview;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// The vault these keys open. The same id the page library uses.

@@ -87,6 +87,11 @@ jobs:
           cargo audit
       - run: &workspace cargo test --workspace --locked
         if: *full
+      - name: Offline Sync migration rehearsal
+        if: *full
+        run: |
+          cargo test --locked -p omacus-engine --lib --features sync-pq-preview sync_keys::preview
+          cargo test --locked -p omacus --features sync-pq-preview --test sync_pq
       - name: Offline notebook C API
         if: *full
         run: bash mobile/tests/smoke.sh

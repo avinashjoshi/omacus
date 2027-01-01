@@ -9,6 +9,13 @@ description = "Private sync test for the browser. Not the app."
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+sync-pq-preview = ["omacus-engine/sync-pq-preview"]
+
+[[example]]
+name = "sync-pq-peer"
+required-features = ["sync-pq-preview"]
+
 [dependencies]
 omacus-engine = { path = "../engine" }
 # Pinned exactly: the generated JS glue must match the wasm-bindgen CLI version.

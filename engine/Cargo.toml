@@ -6,6 +6,9 @@ description = "The Omacus math engine: notepad conventions on top of fend, dates
 license = "MIT"
 publish = false  # internal; the version is the workspace version in ../Cargo.toml
 
+[features]
+sync-pq-preview = ["dep:hpke", "dep:ml-dsa", "dep:preview-rng"]
+
 # Pure computation, no files, network or UI, so the same code runs in the desktop
 # app and, compiled to WebAssembly, in the browser.
 [dependencies]
@@ -18,6 +21,8 @@ ed25519-dalek = "3.0.0"
 fend-core = "1.5.8"
 getrandom = "0.2"
 hkdf = "0.13.0"
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "aes", "mlkem", "getrandom"], optional = true }
+ml-dsa = { version = "0.1.3", default-features = false, features = ["alloc", "zeroize"], optional = true }
 miniz_oxide = "0.9"
 regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
 sha2 = "0.11.1"
@@ -36,3 +41,4 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # so the desktop build does not pull in wasm-bindgen.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
+preview-rng = { package = "getrandom", version = "0.4", features = ["wasm_js"], optional = true }

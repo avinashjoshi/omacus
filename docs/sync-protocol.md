@@ -1,5 +1,7 @@
 # Sync protocol
 
+The [offline post-quantum rehearsal](sync-pq-preview.md) is not a protocol version. No deployed endpoint accepts its samples.
+
 This is the wire format for the private sync test. The server stores opaque bytes. It does not receive recovery words, vault keys, content keys, page ids, page names, or page text.
 
 Integers are big-endian. A chunk is a `u32` length followed by that many bytes. Text is UTF-8. Binary fields in JSON are standard base64. Object ids in JSON are 32 lowercase hex characters (16 random bytes). The account id is 64 lowercase hex characters (the account public key).
