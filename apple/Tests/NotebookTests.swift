@@ -116,11 +116,13 @@ final class NotebookTests: XCTestCase {
         let presenter = try XCTUnwrap(window.rootViewController)
         let parent = UIViewController()
         parent.modalPresentationStyle = .overFullScreen
+        var presented = false
+        presenter.present(parent, animated: false) { presented = true }
+        try await waitFor { presented }
         let controller = UIHostingController(rootView: NotebookView(workspace: workspace))
         parent.addChild(controller)
         parent.view.addSubview(controller.view)
         controller.didMove(toParent: parent)
-        presenter.present(parent, animated: false)
         defer {
             controller.view.endEditing(true)
             parent.dismiss(animated: false)
@@ -138,8 +140,10 @@ final class NotebookTests: XCTestCase {
         editor.selectedRange = NSRange(location: 1, length: 0)
         workspace.startQuickCalculation()
         try await waitFor { editor.text == "12 × 50\n" }
+        XCTAssertTrue(editor.isFirstResponder)
+        editor.selectedRange = NSRange(location: 1, length: 0)
         workspace.startQuickCalculation()
-        await nextFrame()
+        try await waitFor { editor.selectedRange.location == 8 }
         XCTAssertTrue(editor.isFirstResponder)
         XCTAssertEqual(editor.selectedRange, NSRange(location: 8, length: 0))
         XCTAssertEqual(editor.text, "12 × 50\n")
