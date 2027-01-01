@@ -5,6 +5,9 @@ use omacus_engine::sync_keys::*;
 use omacus_relay::store::{Store, StoreError};
 use omacus_sync_web::desk::hex;
 
+#[path = "pages.rs"]
+mod pages;
+
 const MAGIC: &[u8] = b"OMACUS-TEST/1\n";
 const SIGNATURE: usize = 3309;
 const MEMBER: usize = 16 + 1952 + 1184;
