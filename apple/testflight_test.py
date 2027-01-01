@@ -23,6 +23,7 @@ CERT = b"synthetic fixture"
 FINGERPRINT = hashlib.sha1(CERT).hexdigest().upper()
 OWNER = "avinashjoshi"
 APPROVAL = f"internal-only {SHA} 1.2.3 42"
+EXTERNAL_APPROVAL = f"external-eligible {SHA} 1.2.3 42"
 
 
 def entitlements(bundle):
@@ -41,9 +42,14 @@ class TestFlight(unittest.TestCase):
             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA,
             "GITHUB_WORKFLOW_REF": f"{tf.REPO}/.github/workflows/testflight.yml@refs/heads/main",
             "GITHUB_WORKFLOW_SHA": SHA, "REVIEWED_SHA": SHA, "IOS_VERSION": "1.2.3", "IOS_BUILD": "42",
+            "IOS_AUDIENCE": "internal-only",
         }
         self.assertEqual(tf.check_dispatch(env), APPROVAL)
+        self.assertEqual(tf.check_dispatch({**env, "IOS_AUDIENCE": "external-eligible"}), EXTERNAL_APPROVAL)
+        with self.assertRaises(ValueError):
+            tf.check_dispatch({k: v for k, v in env.items() if k != "IOS_AUDIENCE"})
         for key, value in (
+            ("IOS_AUDIENCE", ""), ("IOS_AUDIENCE", "external-eligible\n"), ("IOS_AUDIENCE", "false"),
             ("GITHUB_REPOSITORY", "fork/omacus"), ("GITHUB_ACTOR", "another"),
             ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_RUN_ATTEMPT", "2"),
             ("GITHUB_REF", "refs/tags/main"), ("GITHUB_WORKFLOW_SHA", "b" * 40),
@@ -68,6 +74,12 @@ class TestFlight(unittest.TestCase):
         approval = {"state": "approved", "user": {"login": OWNER}, "comment": APPROVAL,
                     "environments": [environment]}
         tf.check_approval(environment, [approval], APPROVAL)
+        external = {**approval, "comment": EXTERNAL_APPROVAL}
+        tf.check_approval(environment, [external], EXTERNAL_APPROVAL)
+        with self.assertRaises(ValueError):
+            tf.check_approval(environment, [approval], EXTERNAL_APPROVAL)
+        with self.assertRaises(ValueError):
+            tf.check_approval(environment, [external], APPROVAL)
         for approvals in ([], [{**approval, "user": {"login": "another"}}], [{**approval, "state": "rejected"}],
                           [{**approval, "comment": APPROVAL + "0"}], [{**approval, "environments": []}],
                           [{**approval, "environments": [{**environment, "id": 2}]}]):
@@ -76,7 +88,7 @@ class TestFlight(unittest.TestCase):
 
     def test_internal_only(self):
         profiles = {APP: "first", WIDGET: "second"}
-        options = plistlib.loads(plistlib.dumps(tf.export_options(TEAM, profiles, FINGERPRINT)))
+        options = plistlib.loads(plistlib.dumps(tf.export_options(TEAM, profiles, FINGERPRINT, "internal-only")))
         self.assertEqual(options["method"], "app-store-connect")
         self.assertEqual(options["destination"], "upload")
         self.assertIs(options["testFlightInternalTestingOnly"], True)
@@ -84,6 +96,11 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(options["signingStyle"], "manual")
         self.assertEqual(options["signingCertificate"], FINGERPRINT)
         self.assertEqual(options["provisioningProfiles"], profiles)
+        external = plistlib.loads(plistlib.dumps(tf.export_options(TEAM, profiles, FINGERPRINT, "external-eligible")))
+        self.assertIs(external["testFlightInternalTestingOnly"], False)
+        self.assertEqual(external, {**options, "testFlightInternalTestingOnly": False})
+        with self.assertRaises(KeyError):
+            tf.export_options(TEAM, profiles, FINGERPRINT, "unknown")
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
             [], 0, "app-store-connect manageAppVersionAndBuildNumber", ""
         )), self.assertRaises(ValueError):
@@ -151,7 +168,7 @@ class TestFlight(unittest.TestCase):
             tf.main()
         deliver.assert_not_called()
 
-    def test_failed_archive_or_changed_main_never_exports(self):
+    def exercise_upload(self, audience, failure=None):
         encoded = base64.b64encode(b"fixture").decode()
         config = {
             "TF_TEAM": TEAM, "TF_APP_ID": "org.invalid.Notebook", "TF_PASSWORD": "fixture",
@@ -159,19 +176,50 @@ class TestFlight(unittest.TestCase):
             "TF_KEY_ID": TEAM, "TF_ISSUER": "00000000-0000-0000-0000-000000000001",
             "TF_KEY": base64.b64encode(b"-----BEGIN PRIVATE KEY-----fixture").decode(),
         }
-        for failure in ("verify_archive", "check_main"):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp, \
-                 patch.dict(os.environ, {"IOS_VERSION": "1.2.3", "IOS_BUILD": "42", "RUNNER_TEMP": tmp}), \
-                 patch.object(Path, "home", return_value=Path(tmp)), patch.object(tf, "check_xcode"), \
-                 patch("builtins.print"), patch.object(tf, "import_identity"), patch.object(tf, "settings", return_value=[]), \
-                 patch.object(tf, "check_profile", side_effect=["one", "two"]), \
-                 patch.object(tf, "run", return_value=plistlib.dumps({})) as run, \
-                 patch.object(tf, "verify_archive") as verify, patch.object(tf, "check_main") as check:
+        exports = []
+
+        def simulate(*args):
+            if "-exportArchive" in args:
+                options = args[args.index("-exportOptionsPlist") + 1]
+                exports.append(plistlib.loads(options.read_bytes()))
+                if failure == "upload":
+                    raise ValueError(failure)
+            return plistlib.dumps({})
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, {"IOS_AUDIENCE": audience, "IOS_VERSION": "1.2.3", "IOS_BUILD": "42", "RUNNER_TEMP": tmp}), \
+             patch.object(Path, "home", return_value=Path(tmp)), patch.object(tf, "check_xcode"), \
+             patch("builtins.print"), patch.object(tf, "import_identity", return_value=FINGERPRINT), \
+             patch.object(tf, "settings", return_value=[]), patch.object(tf, "check_profile", side_effect=["one", "two"]), \
+             patch.object(tf, "run", side_effect=simulate) as run, \
+             patch.object(tf, "verify_archive") as verify, patch.object(tf, "check_main") as check:
+            if failure in ("verify_archive", "check_main"):
                 (verify if failure == "verify_archive" else check).side_effect = ValueError(failure)
+            if failure:
                 with self.assertRaisesRegex(ValueError, failure):
                     tf.deliver("fixture", config)
+            else:
+                tf.deliver("fixture", config)
+            if failure in ("verify_archive", "check_main"):
                 self.assertFalse(any("-exportArchive" in call.args for call in run.call_args_list))
-                self.assertFalse(list(Path(tmp).rglob("*.mobileprovision")))
+            else:
+                verify.assert_called_once()
+                check.assert_called_once_with("fixture", approved=True)
+                self.assertEqual(len(exports), 1)
+                self.assertIs(exports[0]["testFlightInternalTestingOnly"], audience == "internal-only")
+            self.assertFalse(list(Path(tmp).rglob("*.mobileprovision")))
+
+    def test_failed_archive_or_changed_main_never_exports(self):
+        for audience in ("internal-only", "external-eligible"):
+            for failure in ("verify_archive", "check_main"):
+                with self.subTest(audience=audience, failure=failure):
+                    self.exercise_upload(audience, failure)
+
+    def test_one_export_no_fallback(self):
+        for audience in ("internal-only", "external-eligible"):
+            for failure in (None, "upload"):
+                with self.subTest(audience=audience, failure=failure):
+                    self.exercise_upload(audience, failure)
 
 
 if __name__ == "__main__":

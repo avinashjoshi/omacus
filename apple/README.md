@@ -35,7 +35,7 @@ xcodebuild -project apple/Omacus.xcodeproj -scheme Omacus -configuration Release
 python3 apple/check_archive.py "$archive" org.example.Notebook 1.2.3 42
 ```
 
-For the owner’s private hosted build see [TestFlight Internal Only](TESTFLIGHT.md).
+For the owner’s private hosted build see [TestFlight uploads](TESTFLIGHT.md).
 It is a separate, manually approved workflow, not a release or a PR build.
 
 For a local signed archive use the approved Apple Developer team and the app’s
