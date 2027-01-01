@@ -1,10 +1,13 @@
-"""Exercise the release gate without a signing identity or network access."""
+"""Exercise the release gate without Apple credentials or network access."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -14,9 +17,33 @@ from unittest.mock import call, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import sign_mac as mac
+from signing_identity import openssl
 
 
 class DirectMac(unittest.TestCase):
+    def test_intermediate(self):
+        der = ssl.PEM_cert_to_DER_cert(mac.G2.read_text())
+        self.assertEqual(hashlib.sha256(der).hexdigest().upper(), mac.G2_SHA256)
+
+    @patch.object(subprocess, "run")
+    def test_safe_failures(self, run):
+        for detail, category in (
+            (b"No space left on device", "disk space"),
+            (b"unable to build chain to self-signed root\nerrSecInternalComponent", "certificate trust"),
+            (b"User interaction is not allowed.", "key access"),
+            (b"no identity found", "identity lookup"),
+            (b"The timestamp service is not available", "timestamp service"),
+            (b"resource fork, Finder information", "bundle metadata"),
+            (b"Read-only file system", "filesystem access"),
+            (b"codesign_allocate", "signature allocation"),
+            (b"errSecInternalComponent", "security framework"),
+            (b"\xff::warning::fixture", "unclassified"),
+        ):
+            run.return_value = subprocess.CompletedProcess([], 1, b"private", b"private " + detail)
+            with self.assertRaises(RuntimeError) as error:
+                mac.run("codesign", "--force", "private")
+            self.assertEqual(str(error.exception), "codesign failed: " + category)
+
     def test_activation_only_for_confirmed_new_version(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         version = workflow.split("      - id: version\n", 1)[1].split("      - name:", 1)[0]
@@ -107,13 +134,16 @@ class DirectMac(unittest.TestCase):
 
     @patch.object(mac, "run")
     def test_wrong_identity_and_cleanup(self, run):
+        search = ("security", "list-keychains", "-d", "user")
         for label in ("Apple Distribution: Example (ABCDEFGHIJ)",
                       "Developer ID Application: Example (KLMNOPQRST)"):
-            run.return_value = f'1) {"A" * 40} "{label}"'
+            run.side_effect = lambda *args: ('"first path"\n"second"' if args == search
+                                             else f'1) {"A" * 40} "{label}"')
             with TemporaryDirectory() as temp, self.assertRaises(ValueError):
                 with mac.identity(Path(temp), "ABCDEFGHIJ", "YQ==", "fixture"):
                     self.fail("accepted wrong identity")
             self.assertEqual(run.call_args.args[:2], ("security", "delete-keychain"))
+            self.assertEqual(run.call_args_list[-2], call(*search, "-s", "first path", "second"))
 
     @patch.object(mac, "run")
     def test_notary_decision(self, run):
@@ -134,6 +164,8 @@ class DirectMac(unittest.TestCase):
     @patch.object(mac, "run")
     def test_both_images(self, run, check):
         def fake(*args):
+            if args[1] in ("find-certificate", "list-keychains"):
+                return ""
             if args[:2] == ("security", "find-identity"):
                 return f'1) {"B" * 40} "Developer ID Application: Example (ABCDEFGHIJ)"'
             if args[2:4] == ("hdiutil", "convert"):
@@ -150,6 +182,11 @@ class DirectMac(unittest.TestCase):
                 os.chdir(previous)
         self.assertEqual([c.args[1] for c in check.call_args_list], ["arm64"] * 2 + ["x86_64"] * 2)
         signatures = [c.args for c in run.call_args_list if "--sign" in c.args]
+        operations = [c.args[3] if c.args[2:3] == ("hdiutil",) else c.args[1]
+                      for c in run.call_args_list]
+        self.assertEqual(operations[operations.index("convert"):operations.index("notarytool")],
+                         ["convert", "resize", "attach", "--force", "--verify", "detach",
+                          "resize", "convert", "--timestamp"])
         self.assertEqual(len(signatures), 4)
         for index, args in enumerate(signatures):
             self.assertIn("--timestamp", args)
@@ -158,6 +195,55 @@ class DirectMac(unittest.TestCase):
                 self.assertIn("runtime", args)
             else:
                 run.assert_any_call("xcrun", "stapler", "validate", args[-1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
+    def test_disposable_keychain(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            pem = subprocess.run(
+                [openssl(), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=Disposable", "-addext", "basicConstraints=critical,CA:FALSE",
+                 "-addext", "extendedKeyUsage=critical,codeSigning", "-keyout", "-"],
+                capture_output=True, check=True).stdout
+            data = subprocess.run([openssl(), "pkcs12", "-export", "-passout", "pass:example"],
+                                  input=pem, capture_output=True, check=True).stdout
+            with mac.signing_keychain(directory, data, "example") as chain:
+                paths = mac.run("security", "list-keychains", "-d", "user")
+                self.assertTrue(any(Path(p).resolve() == chain.resolve() for p in re.findall(r'"([^"]+)"', paths)))
+                self.assertTrue(mac.G2_SHA256 in mac.run("security", "find-certificate", "-a", "-Z", chain))
+                self.assertTrue('"Disposable"' in mac.run("security", "find-identity", "-p", "codesigning", chain))
+            self.assertFalse(chain.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
+    def test_replace_signature(self):
+        version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+        chip = platform.machine()
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            signer = ["--sign", "-", "--timestamp=none"]
+
+            def sign(app):
+                mac.run("codesign", "--force", "--options", "runtime", *signer, app)
+                mac.run("codesign", "--verify", "--strict", app)
+
+            source = Path("omacus-macos-debug.dmg")
+            small = directory / "small.dmg"
+            mac.image("convert", source, "-format", "UDRW", "-o", small)
+            with mac.mounted(small, directory / "mnt", "-readwrite") as app:
+                fits = shutil.disk_usage(app).free >= (app / "Contents/MacOS/omacus").stat().st_size
+                print(f"Original volume has room for another executable: {fits}")
+                try:
+                    sign(app)
+                except RuntimeError as error:
+                    print(f"Original volume: {error}")
+                else:
+                    print("Original volume: signed")
+            output = directory / "repacked.dmg"
+            mac.repack(source, output, directory, chip, version, sign)
+            mac.run("codesign", *signer, output)
+            mac.run("codesign", "--verify", "--strict", output)
+            with mac.mounted(output, directory / "mnt", "-readonly") as app:
+                mac.run("codesign", "--verify", "--deep", "--strict", app)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
     def test_unsigned_roundtrip(self):
