@@ -1,9 +1,9 @@
 use super::{linked_pair, start_relay};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 #[ignore = "runs the built Apple simulator suite with a disposable desktop peer"]
@@ -57,6 +57,83 @@ enum Client {
     AndroidUi,
 }
 
+fn request(listener: &TcpListener, action: &str) -> TcpStream {
+    let (socket, _) = listener.accept().unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut lines = BufReader::new(&socket).lines();
+    let line = lines.next().unwrap().unwrap();
+    assert!(line.starts_with(&format!("GET /v1/{action} ")));
+    while !lines.next().unwrap().unwrap().is_empty() {}
+    socket
+}
+
+fn prepare_invite(
+    listener: &TcpListener,
+    mut socket: TcpStream,
+    prepare: impl FnOnce() + Send,
+) -> TcpStream {
+    std::thread::scope(|scope| {
+        let started = Instant::now();
+        let invite = scope.spawn(prepare);
+        let mut polls = 0;
+        loop {
+            socket
+                .write_all(
+                    b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            drop(socket);
+            socket = request(listener, "start");
+            polls += 1;
+            if invite.is_finished() {
+                invite.join().unwrap();
+                eprintln!(
+                    "Desktop invitation ready after {polls} polls ({:?})",
+                    started.elapsed()
+                );
+                return socket;
+            }
+        }
+    })
+}
+
+#[test]
+fn slow_invite_does_not_hold_start_open_or_issue_a_second_code() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let socket = request(&listener, "start");
+        let mut ready = prepare_invite(&listener, socket, move || {
+            gate.recv_timeout(Duration::from_secs(10)).unwrap();
+        });
+        ready.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let start = || {
+        assert!(Instant::now() < deadline, "invitation never became ready");
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        socket.write_all(b"GET /v1/start HTTP/1.1\r\n\r\n").unwrap();
+        BufReader::new(socket).lines().next().unwrap().unwrap()
+    };
+    assert_eq!(start(), "HTTP/1.1 202 Accepted");
+    assert_eq!(start(), "HTTP/1.1 202 Accepted");
+    release.send(()).unwrap();
+    loop {
+        let status = start();
+        if status == "HTTP/1.1 200 OK" {
+            break;
+        }
+        assert_eq!(status, "HTTP/1.1 202 Accepted");
+    }
+    server.join().unwrap();
+}
+
 fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -79,14 +156,7 @@ fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
             ]
         };
         for &action in actions {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut lines = BufReader::new(&socket).lines();
-            let line = lines.next().unwrap().unwrap();
-            assert!(line.starts_with(&format!("GET /v1/{action} ")));
-            while !lines.next().unwrap().unwrap().is_empty() {}
+            let mut socket = request(&listener, action);
             let body = match action {
                 "redirect" => {
                     write!(
@@ -105,7 +175,11 @@ fn peer(client: Client) -> (u16, u16, std::sync::mpsc::Receiver<()>) {
                     continue;
                 }
                 "start" => {
-                    desktop.start_invite().unwrap();
+                    if matches!(client, Client::Apple) {
+                        socket = prepare_invite(&listener, socket, || desktop.start_invite().unwrap());
+                    } else {
+                        desktop.start_invite().unwrap();
+                    }
                     json!({"port":relay,"code":desktop.invite_code()})
                 }
                 "match" => {
