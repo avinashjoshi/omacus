@@ -10,7 +10,11 @@ no App Store record, provisioning profiles, new bundle ID or iOS secrets are nee
    [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
    (not Installer or Apple Distribution). Install the certificate and export
    just that identity with its private key as a password-protected `.p12`.
-   Include the matching Apple Developer ID intermediate if needed for trust.
+   The disposable keychain includes Apple's public
+   [Developer ID G2 intermediate](https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer)
+   even for a leaf-only export. The repository copy is PEM-encoded; compare
+   its DER SHA-256 with `G2_SHA256` in `sign_mac.py` when rotating it.
+   The intermediate is not a trust anchor. macOS must validate the identity.
    Back up the key and password privately.
 2. In App Store Connect → Users and Access → Integrations, create a **separate
    team API key** for notarization on the same team (Developer role). Team
@@ -87,17 +91,24 @@ after notarization. Signing requires the first attempt of a run so an earlier
 approval cannot be reused. After investigating a signing failure, start a
 fresh dispatch with the intended action rather than re-running jobs.
 
-A fresh hosted Mac replaces the ad-hoc signatures with timestamped, hardened
+A fresh hosted Mac expands a writable copy of each minimum-size image so
+`codesign` can rewrite the executable. It shrinks the volume again after
+verifying the app and before compressing and signing the image.
+It replaces the ad-hoc signatures with timestamped, hardened
 Developer ID signatures, signs each DMG, submits the outer image to Apple,
 requires `Accepted`, staples and validates the DMG, and assesses the image and
 mounted app. The app isn't separately stapled. Only then does publish replace
 both images before checksums, minisign, tagging, release and downstream deploys.
 The original CI artifacts are not the published downloads.
 
-On failure stop and inspect the failing stage. For rejection use the submission
+On failure stop and inspect the failing stage. `codesign` errors report
+only a fixed category, never command output. `security framework` alone
+doesn't distinguish trust problems from private-key access problems.
+For rejection use the submission
 ID to retrieve `notarytool log` privately. A timeout need not cancel Apple's
 processing. Check the submission history and existing tags before any retry;
 don't switch to ad-hoc as a retry. Replacing credentials requires updating
 the environment, not changing the updater key. Verify actual browser downloads
 on clean Macs of both architectures with quarantine intact, including a fresh
-launch and upgrade. CI's unsigned fixture does not prove Apple acceptance.
+launch and upgrade. CI's disposable self-signed fixture tests key access and
+repacking, not Developer ID trust, timestamping or Apple acceptance.
