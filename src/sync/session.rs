@@ -2034,6 +2034,12 @@ impl Session {
             self.error = "Those numbers don't match.".into();
             return Err(self.error.clone());
         }
+        let desk = self.desk.as_mut().ok_or("Sync is off.")?;
+        let mut prior = desk.export_local().ok();
+        let approval = desk.approve_new(&device).map_err(|e| {
+            prior.zeroize();
+            e.message().to_string()
+        })?;
         if let Ok(id) = <[u8; 16]>::try_from(device.get(..16).unwrap_or(&[])) {
             let asked = self.pending_name.clone();
             if let Some(row) = self.meta_device_mut(&id)
@@ -2042,12 +2048,6 @@ impl Session {
                 row.name = asked;
             }
         }
-        let mut prior = self.desk.as_ref().and_then(|desk| desk.export_local().ok());
-        let approval = {
-            let desk = self.desk.as_mut().ok_or("Sync is off.")?;
-            desk.approve_new(&device)
-                .map_err(|e| e.message().to_string())?
-        };
         if let Err(error) = self.seal_and_publish_approval(&approval.chain, &approval.wrap) {
             if !self.approval_sent {
                 self.restore_desk(prior.take());
@@ -5366,6 +5366,36 @@ mod list_note_tests {
         assert_ne!(session.screen, Screen::KeyUnread);
         assert_ne!(session.screen, Screen::Intro);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn approval_over_the_byte_limit_keeps_the_checkpoint_and_skips_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::blank(dir.path().to_owned(), "http://127.0.0.1:9");
+        session.leader = lock_leader(&session.dir);
+        let mut desk = Desk::start_new().unwrap();
+        let words = desk.words().unwrap();
+        let picks: Vec<_> = desk::CONFIRM_AT
+            .into_iter()
+            .map(|n| (n, words[n as usize - 1]))
+            .collect();
+        desk.confirm_saved(&picks).unwrap();
+        for _ in 3..=38 {
+            desk.approve_new(&Desk::start_join().unwrap().public_device())
+                .unwrap();
+        }
+        let file = desk.export_local().unwrap();
+        session.desk = Some(desk);
+        session.pending_id = "harbor".into();
+        session.pending_name = "Kitchen".into();
+        session.pending_device = Desk::start_join().unwrap().public_device();
+        assert_eq!(
+            session.approve().unwrap_err(),
+            omacus_engine::sync_keys::HISTORY_FULL
+        );
+        assert!(!session.approval_sent);
+        assert!(session.labels.is_empty());
+        assert!(session.desk.as_ref().unwrap().export_local().unwrap() == file);
     }
 
     #[test]

@@ -317,12 +317,14 @@ impl Desk {
             self.epoch,
             self.recovery_public.as_ref(),
         )?;
+        let chain = self.with_recovery(&chain)?;
+        let chain_bytes = chain.approval_bytes()?;
+        let mut wraps = self.wraps.clone();
+        wraps.push(wrap.clone());
+        let record = self.record_with(1, chain.clone(), wraps)?;
         self.chain = Some(chain);
         self.wraps.push(wrap.clone());
-        self.ensure_recovery()?;
         self.signed_seen = true;
-        let record = self.record()?;
-        let chain_bytes = self.chain.as_ref().ok_or(SyncKeyError::Corrupt)?.to_bytes();
         Ok(Approval {
             chain: chain_bytes,
             wrap,
@@ -1068,12 +1070,22 @@ impl Desk {
     }
 
     fn record_at(&self, version: u8) -> Result<Vec<u8>, SyncKeyError> {
+        let chain = self.chain.clone().ok_or(SyncKeyError::Corrupt)?;
+        self.record_with(version, chain, self.wraps.clone())
+    }
+
+    fn record_with(
+        &self,
+        version: u8,
+        chain: DeviceChain,
+        device_wraps: Vec<Vec<u8>>,
+    ) -> Result<Vec<u8>, SyncKeyError> {
         let view = ServerView {
             epoch: self.epoch,
             account: self.account.ok_or(SyncKeyError::Corrupt)?,
-            chain: self.chain.clone().ok_or(SyncKeyError::Corrupt)?,
+            chain,
             phrase_wrap: self.phrase_wrap.clone(),
-            device_wraps: self.wraps.clone(),
+            device_wraps,
             key_id: *self.vault.as_ref().ok_or(SyncKeyError::Corrupt)?.id(),
             page: self.sealed_page.clone(),
             version,
@@ -1081,19 +1093,19 @@ impl Desk {
             signature: None,
         };
         let prefix = view.to_bytes(version);
-        let (signer, mut secret) = self.record_secret()?;
+        let (signer, mut secret) = self.record_secret(&view.chain)?;
         let signed = sync_keys::append_record_signature(&prefix, &signer, &secret);
         secret.fill(0);
         Ok(signed)
     }
 
-    fn record_secret(&self) -> Result<([u8; 16], [u8; 32]), SyncKeyError> {
+    fn record_secret(&self, chain: &DeviceChain) -> Result<([u8; 16], [u8; 32]), SyncKeyError> {
         if self.sign_recovery
             && let Some(root) = &self.root
         {
             return Ok((sync_keys::RECOVERY_ID, root.account_signing_secret()?));
         }
-        if self.member() {
+        if self.require_self(chain).is_ok() {
             return Ok((*self.device.public().id(), *self.device.signing_secret()));
         }
         if let Some(root) = &self.root {
@@ -1103,23 +1115,19 @@ impl Desk {
     }
 
     fn ensure_recovery(&mut self) -> Result<(), SyncKeyError> {
-        if !self.member() {
+        if !self.member() || self.account.is_none() {
             return Ok(());
         }
-        let Some(account) = self.account else {
-            return Ok(());
-        };
-        let Some(chain) = self.chain.clone() else {
-            return Ok(());
-        };
-        let receive = self.recovery_public.unwrap_or([0u8; 32]);
-        self.chain = Some(sync_keys::admit_recovery(
-            &self.device,
-            &chain,
-            &account,
-            &receive,
-        )?);
+        if let Some(chain) = &self.chain {
+            self.chain = Some(self.with_recovery(chain)?);
+        }
         Ok(())
+    }
+
+    fn with_recovery(&self, chain: &DeviceChain) -> Result<DeviceChain, SyncKeyError> {
+        let account = self.account.ok_or(SyncKeyError::Corrupt)?;
+        let receive = self.recovery_public.unwrap_or([0u8; 32]);
+        sync_keys::admit_recovery(&self.device, chain, &account, &receive)
     }
 
     /// `Ok(true)` when the record is an older unsigned copy.
@@ -1795,6 +1803,59 @@ mod tests {
             .collect();
         let record = desk.confirm_saved(&picks).unwrap();
         (desk, record)
+    }
+
+    fn assert_approval_refused(desk: &mut Desk, device: &[u8]) {
+        let file = desk.export_local().unwrap();
+        let record = desk.record().unwrap();
+        assert!(matches!(
+            desk.approve_new(device),
+            Err(SyncKeyError::NotApproved(sync_keys::HISTORY_FULL))
+        ));
+        assert!(desk.export_local().unwrap() == file);
+        assert!(desk.record().unwrap() == record);
+        let mut restored = Desk::import_local(&file).unwrap();
+        restored.absorb_record(&record).unwrap();
+        assert!(restored.record().unwrap() == record);
+    }
+
+    #[test]
+    fn approval_counts_the_recovery_step_and_keeps_the_last_readable_list() {
+        let (mut desk, _) = confirmed_desk();
+        let mut chain = sync_keys::found_devices(&desk.device).unwrap();
+        let guest = DeviceKeys::generate().unwrap().public();
+        for step in 2..=62 {
+            chain = if step % 2 == 0 {
+                sync_keys::approve(
+                    &desk.device,
+                    &chain,
+                    &guest,
+                    desk.vault.as_ref().unwrap(),
+                    desk.epoch,
+                    None,
+                )
+                .unwrap()
+                .0
+            } else {
+                sync_keys::remove_device(&desk.device, &chain, guest.id()).unwrap()
+            };
+        }
+        let without_recovery = sync_keys::remove_device(&desk.device, &chain, guest.id()).unwrap();
+        desk.chain = Some(chain);
+        let original_wraps = desk.wraps.clone();
+        let joiner = start_join_confirmed().public_device();
+        let approval = desk.approve_new(&joiner).unwrap();
+        assert_eq!(&approval.chain[16..18], &64u16.to_be_bytes());
+        DeviceChain::from_bytes(&approval.chain)
+            .unwrap()
+            .verify()
+            .unwrap();
+        assert_approval_refused(&mut desk, &start_join_confirmed().public_device());
+
+        desk.chain = Some(without_recovery);
+        desk.wraps = original_wraps;
+        desk.signed_seen = false;
+        assert_approval_refused(&mut desk, &joiner);
     }
 
     #[test]
