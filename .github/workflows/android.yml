@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'android/**'
+      - 'tests/mobile-signatures/**'
       - 'src/sync/parity/apple_peer.rs'
       - 'mobile/**'
       - 'doc/**'
@@ -69,6 +70,11 @@ jobs:
           python3 android/quick.py
           python3 android/smoke.py
           bash android/tests/build.sh
+          python3 tests/mobile-signatures/packages.py target/android/x86_64/omacus-debug.apk \
+            target/android/fixture/fixture.apk
+          adb -e shell am instrument -w -r com.omacus.syncfixture/com.omacus.notebook.SignatureTest \
+            | tee "$RUNNER_TEMP/signatures.txt"
+          grep -q '^INSTRUMENTATION_RESULT: signatures=1' "$RUNNER_TEMP/signatures.txt"
           cargo test --locked -p omacus android_foreground_peer -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

@@ -3,6 +3,14 @@ import SwiftUI
 import XCTest
 @testable import Omacus
 
+#if SIGNATURE_FIXTURE
+final class SignatureTests: XCTestCase {
+    func testPortableSignatures() {
+        XCTAssertEqual(check_mobile_signatures(), 1)
+    }
+}
+#endif
+
 final class SyncTests: XCTestCase {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private let account = UUID().uuidString

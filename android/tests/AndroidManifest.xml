@@ -12,4 +12,6 @@
     </application>
     <instrumentation android:name="com.omacus.notebook.SyncTest"
         android:targetPackage="com.omacus.syncfixture" />
+    <instrumentation android:name="com.omacus.notebook.SignatureTest"
+        android:targetPackage="com.omacus.syncfixture" />
 </manifest>
