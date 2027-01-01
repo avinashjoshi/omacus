@@ -169,6 +169,7 @@ class TestFlight(unittest.TestCase):
                 if str(args[-2]).startswith("--extract-certificates="):
                     Path(args[-2].split("=", 1)[1] + "0").write_bytes(CERT)
                 if "--entitlements" in args:
+                    self.assertIn("--xml", args)
                     return plistlib.dumps(entitlements(APP if args[-1] == app else WIDGET))
 
             args = (root, archive, TEAM, APP, "1.2.3", "42", profiles, FINGERPRINT)

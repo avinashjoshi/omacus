@@ -67,7 +67,7 @@ class SigningIdentity(unittest.TestCase):
             self.assertIn(self.fingerprint, run("security", "find-identity", "-p", "codesigning"))
             run("codesign", "--force", "--timestamp=none", "--sign", "-", "--entitlements", entitlements, path)
             run("codesign", "--verify", "--strict", path)
-            tf.check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
+            tf.check_entitlements(tf.signed_entitlements(path), team, bundle)
         self.assertFalse(chain.exists())
         self.assertTrue(before == shlex.split(run(*search).decode()))
 

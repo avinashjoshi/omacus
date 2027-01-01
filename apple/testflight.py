@@ -218,13 +218,17 @@ def signing_fingerprint(directory, path, bundle):
     return hashlib.sha1(Path(prefix + "0").read_bytes()).hexdigest().upper()
 
 
+def signed_entitlements(path):
+    return plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", path))
+
+
 def verify_signature(directory, path, team, bundle, fingerprint):
     print("Checking signature integrity.", flush=True)
     run("codesign", "--verify", "--strict", path)
     print("Checking signing certificate.", flush=True)
     require(signing_fingerprint(directory, path, bundle) == fingerprint)
     print("Checking signed entitlements.", flush=True)
-    check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
+    check_entitlements(signed_entitlements(path), team, bundle)
 
 
 def verify_archive(directory, archive, team, app, version, build, embedded, fingerprint):
