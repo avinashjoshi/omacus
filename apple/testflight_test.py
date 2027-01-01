@@ -36,6 +36,29 @@ def entitlements(bundle):
 
 
 class TestFlight(unittest.TestCase):
+    def test_diagnostics_never_repeat_command_or_output(self):
+        for message, category in (
+            (b"unable to build chain to self-signed root", "certificate trust"),
+            (b"errSecInternalComponent", "key access"),
+            (b"No profiles for fixture", "provisioning"),
+            (b"unknown", "command failed"),
+        ):
+            error = subprocess.CalledProcessError(65, ["private"], b"entitlements\nerror: " + message, b"private")
+            self.assertEqual(tf.failure_category(error), category)
+        self.assertEqual(tf.failure_category(ValueError("private")), "validation")
+
+    def test_failed_import_restores_keychain_search_before_deletion(self):
+        search = ("security", "list-keychains", "-d", "user")
+        root = Path("/fixture")
+        chain = root / "private.keychain-db"
+        with patch.object(tf, "run", return_value=b'"/first chain"\n"/second"') as run, \
+             patch.object(tf, "import_p12", side_effect=ValueError), self.assertRaises(ValueError), \
+             tf.ExitStack() as stack:
+            tf.import_identity(stack, root, b"fixture", "fixture")
+        run.assert_any_call(*search, "-s", chain, "/first chain", "/second")
+        self.assertEqual(run.call_args_list[-2].args, (*search, "-s", "/first chain", "/second"))
+        self.assertEqual(run.call_args.args, ("security", "delete-keychain", chain))
+
     def test_dispatch(self):
         env = {
             "GITHUB_REPOSITORY": tf.REPO, "GITHUB_ACTOR": OWNER, "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -146,6 +169,7 @@ class TestFlight(unittest.TestCase):
                 if str(args[-2]).startswith("--extract-certificates="):
                     Path(args[-2].split("=", 1)[1] + "0").write_bytes(CERT)
                 if "--entitlements" in args:
+                    self.assertIn("--xml", args)
                     return plistlib.dumps(entitlements(APP if args[-1] == app else WIDGET))
 
             args = (root, archive, TEAM, APP, "1.2.3", "42", profiles, FINGERPRINT)

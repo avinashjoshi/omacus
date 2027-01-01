@@ -72,6 +72,9 @@ the signed archive before a single `xcodebuild -exportArchive` upload. Only
 that manual export gets `-allowProvisioningUpdates` for portal access (manual
 signing may download profiles; no automatic signing or device registration).
 No shared caches, raw signing logs or archive artifacts are published.
+Use the last stage marker and fixed failure category for triage. Before
+“Uploading to App Store Connect” the upload command has not run. From that
+marker onward, a failure does not rule out receipt by Apple.
 On failure, check Apple’s build list before another dispatch. Never change
 audience as a fallback.
 
@@ -102,3 +105,7 @@ and both targets’ resolved settings with synthetic IDs, and checks both
 export plists without invoking export. Neither command signs
 or uploads. The [unsigned private archive check](README.md#private-testflight-rust-build) verifies
 the real iPhoneOS products separately; it does not prove Apple acceptance.
+On a disposable Mac, `python3 apple/signing_identity_test.py` checks keychain
+lookup with a generated identity, an ad hoc executable’s signature and
+entitlements, and leaf extraction from a signed system tool. The test never
+trusts the generated certificate.
