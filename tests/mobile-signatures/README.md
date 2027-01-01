@@ -13,9 +13,18 @@ cases 32 and 33, and five synthetic RustCrypto 0.1.3 signatures over preview
 request, list and record messages from Omacus 128d9f5. The test also signs
 each preview message with portable libcrux, with and without context, and
 checks the result with both providers. It never reads a notebook or contacts
-a peer. A failed fill at either entropy boundary must return no signature.
+a peer. There is no persistent state. The test entry point returns only
+pass/fail.
 
-The two direct OS random fills are for disposable test keys only. The
-[libcrux README](https://docs.rs/crate/libcrux-ml-dsa/0.0.13/source/README.md)
-recommends a DRBG rather than direct OS randomness. This test neither defines
-a production entropy policy nor guarantees erasure of keys or intermediates.
+Each disposable key and signature uses a fresh [libcrux HMAC-DRBG](https://docs.rs/libcrux-hmac-drbg/0.0.4/libcrux_hmac_drbg/)
+seeded by fallible `SysRng`, with separate 32-byte requests for key generation
+and signing. The test fails the entropy and nonce reads individually, injects
+an instantiation error and a generation error at each request, and passes an
+oversized signing context. Each failure must return neither public key nor
+signature. Injected provider errors test handling, not provider internals.
+
+`generate_key_pair_mut` writes into a fixed, preallocated `Zeroizing` private
+buffer; `sign_mut` borrows it. Normal drop clears that allocation and the
+caller’s randomness buffer, including on early returns. This does not cover
+by-value arguments, provider state, temporary or compiler copies, or aborts.
+It does not establish production entropy policy or secure storage.
