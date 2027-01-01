@@ -14,6 +14,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signing_identity import import_p12
+
 
 REPO = "avinashjoshi/omacus"
 ENVIRONMENT = "ios-internal"
@@ -161,10 +164,7 @@ def import_identity(stack, directory, p12, password):
     run("security", "create-keychain", "-p", key, keychain)
     stack.callback(run, "security", "delete-keychain", keychain)
     run("security", "unlock-keychain", "-p", key, keychain)
-    certificate = directory / "identity.p12"
-    certificate.write_bytes(p12)
-    run("security", "import", certificate, "-k", keychain, "-P", password, "-T", "/usr/bin/codesign")
-    certificate.unlink()
+    import_p12(run, keychain, p12, password)
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", key, keychain)
     run("security", "list-keychains", "-d", "user", "-s", keychain)
     identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).decode()

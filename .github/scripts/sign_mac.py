@@ -12,6 +12,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apple"))
+from signing_identity import import_p12
+
 
 def run(*args):
     result = subprocess.run(args, capture_output=True)
@@ -56,15 +59,13 @@ def repack(source, output, directory, chip, version, sign):
 @contextmanager
 def identity(directory, team, p12, password):
     keychain = directory / "direct.keychain-db"
-    certificate = directory / "direct.p12"
-    certificate.write_bytes(base64.b64decode(p12, validate=True))
+    data = base64.b64decode(p12, validate=True)
     unlock = secrets.token_hex(32)
     run("security", "create-keychain", "-p", unlock, keychain)
     try:
         run("security", "set-keychain-settings", "-lut", "3600", keychain)
         run("security", "unlock-keychain", "-p", unlock, keychain)
-        run("security", "import", certificate, "-k", keychain, "-P", password,
-            "-T", "/usr/bin/codesign")
+        import_p12(run, keychain, data, password)
         run("security", "set-key-partition-list", "-S", "apple-tool:,apple:",
             "-s", "-k", unlock, keychain)
         identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain)

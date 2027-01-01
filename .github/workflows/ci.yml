@@ -157,6 +157,7 @@ jobs:
           python3 .github/scripts/bundle-macos.py target/debug/omacus "$RUNNER_TEMP/bundle"
           .github/scripts/dmg-retry.sh 180 dmgbuild -s installer/dmg-settings.py -D app="$RUNNER_TEMP/bundle/Omacus.app" Omacus omacus-macos-debug.dmg
           python3 tests/check_mac_signing.py
+          python3 apple/signing_identity_test.py
           .github/scripts/dmg-retry.sh 60 hdiutil attach -quiet -nobrowse -readonly -mountpoint mnt omacus-macos-debug.dmg
           ls -la mnt
           test -x mnt/Omacus.app/Contents/MacOS/omacus
