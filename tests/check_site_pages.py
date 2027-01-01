@@ -190,6 +190,14 @@ class SitePages(unittest.TestCase):
             self.assertIn(SENTENCE, path.read_text(), path)
             self.assertNotIn("Turn on sync in the sidebar explains sync and continues", path.read_text())
 
+    def test_apple_privacy_destination(self):
+        page = (SITE / "privacy" / "index.html").read_text()
+        self.assertIn('<h2 id="ios">', page)
+        section = page.split('<h2 id="ios">')[1].split("<h2")[0]
+        for topic in ("Quick calculation", "Sync", "TestFlight"):
+            self.assertIn(topic, section)
+        self.assertIn("https://omacus.com/privacy/#ios", (ROOT / "apple/Omacus/NotebookView.swift").read_text())
+
     def test_the_mac_download_says_how_to_open_it(self):
         note = "On macOS 15 or later, open it once, then"
         older = "On an older Mac, right-click the app and choose Open."

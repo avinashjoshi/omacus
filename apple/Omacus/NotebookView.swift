@@ -122,6 +122,18 @@ struct NotebookView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("pages-sync")
+            Link(destination: URL(string: "https://omacus.com/privacy/#ios")!) {
+                HStack(spacing: Theme.gap) {
+                    Image(systemName: "arrow.up.right.square").accessibilityHidden(true)
+                    Text("Privacy policy")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Theme.gap)
+                .frame(minHeight: Theme.touch)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("Opens omacus.com in your browser")
+            .accessibilityIdentifier("pages-privacy")
         }
         .padding(Theme.gap)
         .background(Color(Theme.side).ignoresSafeArea())

@@ -1,14 +1,25 @@
 <!--
 path: /privacy/
 title: Privacy: where Omacus saves your pages and what it sends
-description: Omacus saves pages on your device. Optional, invite-only sync sends an encrypted copy on desktop and web. Learn what a share link contains.
+description: How Omacus saves pages on iPhone, iPad, desktop and web, what optional Sync sends, and what a share link contains.
 kicker: privacy
 h1: Privacy
-lede: The Omacus app has no ads or analytics. Pages stay on this device by default. Optional, invite-only <a href="/sync/">sync</a> sends an encrypted copy on desktop and web. This page lists what is sent, and why.
+lede: Omacus has no ads or built-in analytics. It saves pages on your device by default. Optional, invite-only <a href="/sync/">Sync</a> sends an encrypted copy of shared pages.
 card: Privacy
 blurb: Where your pages live and what Omacus sends.
 related: /docs/, /use-cases/
 -->
+    <h2 id="ios">Omacus on iPhone and iPad</h2>
+    <ul>
+      <li><strong>On this device.</strong> Omacus calculates locally. It saves your pages, the open page and cursor positions in files protected by iOS. Your device backups may include local pages. Tapping an answer copies it to the system clipboard.</li>
+      <li><strong>Quick calculation.</strong> The widget opens the same local page each time. It doesn’t display your calculations. Omacus saves what you type on that page and never includes it in Sync.</li>
+      <li><strong>Optional Sync.</strong> In Pages → Sync, you can join an existing notebook. You choose which local pages to copy when you join. The originals and new local pages stay separate. Omacus exchanges encrypted shared pages when you join or request a sync. It encrypts the local Sync copy with a key in this device’s Keychain and excludes that copy from backups.</li>
+      <li><strong>What the server sees.</strong> Cloudflare hosts the Omacus Sync service. It handles your IP address, request times, account and device identifiers, public keys and encrypted data sizes to connect devices, check access and store changes. The device name you enter is visible during pairing. The server can’t read page names or text.</li>
+      <li><strong>Stopping Sync and deleting data.</strong> On a linked computer, open Settings → Sync → Devices and remove this device to stop future access. That doesn’t erase existing copies. Deleting the app removes its local files, not device backups, pages on other devices or the shared notebook on the server. Encrypted backups can remain after the shared notebook is deleted from the server.</li>
+      <li><strong>TestFlight.</strong> When you test a beta, Apple automatically collects crash logs and usage information and shares them with the developer to help improve Omacus. Apple also shares feedback you send. These reports may include your name and email address. See <a href="https://www.apple.com/legal/privacy/data/en/test-flight/">TestFlight &amp; Privacy</a>.</li>
+      <li><strong>Deletion requests for beta testers.</strong> If you’re testing Omacus through TestFlight, use the developer contact in TestFlight to request deletion of Sync or beta testing data. Don’t include page contents, join codes or recovery words.</li>
+    </ul>
+
     <h2 id="desktop">The desktop app</h2>
     <ul>
       <li><strong>Your pages</strong> live in a folder on your computer (see <a href="/docs/#files">where files live</a>). With sync on, a sealed copy can leave this computer. The server cannot read it. The <strong>Turn on sync</strong> button in the sidebar explains sync, then sets it up in that window. This site does not collect an email.</li>
@@ -21,7 +32,7 @@ related: /docs/, /use-cases/
 
     <h2 id="web-app">The web app</h2>
     <ul>
-      <li><strong>Your pages</strong> are saved in your browser. If you turn on sync, it sends a sealed copy of synced pages. The server cannot read the pages, the names, or the recovery words. A sealed copy is also saved each night and kept for about 30 days. That copy is not opened. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
+      <li><strong>Your pages</strong> are saved in your browser. If you turn on sync, it sends a sealed copy of synced pages. The server cannot read the pages, the names, or the recovery words. Encrypted backups can remain after the shared notebook is deleted from the server. Clearing the site's data in your browser deletes the local copy, so export a copy (⋯ menu) if the pages matter.</li>
       <li><strong>In this browser.</strong> Pages that are not locked stay in the browser's storage. Lock a page when the note is sensitive. The sync key for this browser is in that storage too.</li>
       <li><strong>Exchange rates</strong> come from the same source as the desktop app, kept in the browser for 12 hours.</li>
       <li><strong>The app itself</strong> is downloaded from app.omacus.com and cached so it works offline.</li>
