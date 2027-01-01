@@ -1,4 +1,5 @@
 name: Release
+run-name: ${{ inputs.action == 'notarize' && 'Notarize Mac DMGs only' || 'Release' }} · ${{ github.ref_name }}
 
 # One change carries its own version bump. Run prepare-release.sh on that pull
 # request (version, lockfile, web app version, and the changelog section).
@@ -27,6 +28,7 @@ name: Release
 #
 # Action `build` packages the current main without opening a pull request, and
 # publishes only when that version has no tag yet.
+# Action `notarize` only signs main and uploads workflow artifacts, even for a tagged version.
 
 on:
   push:
@@ -34,12 +36,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: prepare opens the release pull request; build packages current main
+        description: prepare opens a release PR; build can publish main; notarize only returns Mac artifacts
         type: choice
         default: prepare
         options:
           - prepare
           - build
+          - notarize
       bump:
         description: Used when action is prepare
         type: choice
@@ -54,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: ${{ inputs.action == 'notarize' && 'mac-notarize-only' || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -152,7 +155,8 @@ jobs:
       (
         needs.wait.result == 'success' ||
         (needs.wait.result == 'skipped' && github.event_name == 'push') ||
-        (needs.wait.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.action == 'build')
+        (needs.wait.result == 'skipped' && github.event_name == 'workflow_dispatch' &&
+          (inputs.action == 'build' || inputs.action == 'notarize'))
       )
     runs-on: ubuntu-latest
     permissions:
@@ -172,13 +176,22 @@ jobs:
           ref: ${{ needs.wait.outputs.sha || github.sha }}
       - id: version
         env:
-          # Change to developer-id only after docs/ops/mac-signing.md.
-          MAC_MODE: adhoc
+          MAC_MODE: developer-id
+          ACTION: ${{ inputs.action }}
         run: |
+          set -euo pipefail
           echo "mac_mode=$MAC_MODE" >> "$GITHUB_OUTPUT"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=${{ needs.wait.outputs.sha || github.sha }}" >> "$GITHUB_OUTPUT"
+          if [[ "$ACTION" == notarize ]]; then
+            test "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+            test "$MAC_MODE" = developer-id
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "web_catchup=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           release=true
           web_catchup=false
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
@@ -190,14 +203,19 @@ jobs:
               web_catchup=true
             fi
           else
+            if [[ $? != 2 ]]; then
+              echo "Could not check the release tag." >&2
+              exit 1
+            fi
             echo "v$version is new: releasing."
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "web_catchup=$web_catchup" >> "$GITHUB_OUTPUT"
       - name: Check mac-direct protection before requesting approval
-        if: steps.version.outputs.release == 'true' && steps.version.outputs.mac_mode == 'developer-id'
+        if: (steps.version.outputs.release == 'true' || inputs.action == 'notarize') && steps.version.outputs.mac_mode == 'developer-id'
         env:
           GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = avinashjoshi/omacus
@@ -208,7 +226,11 @@ jobs:
               any(.protection_rules[]; .type == "required_reviewers" and
                 (.reviewers | length) == 1 and .reviewers[0].type == "User" and
                 .reviewers[0].reviewer.login == $owner)' >/dev/null
-          echo "Review the built commit before approving: mac-direct ${{ steps.version.outputs.sha }}"
+          if [[ "$ACTION" == notarize ]]; then
+            echo "Apple submission and workflow artifacts only: mac-notarize ${{ steps.version.outputs.sha }}"
+          else
+            echo "Apple submission AND automatic publication: mac-direct ${{ steps.version.outputs.sha }}"
+          fi
       - id: candidate
         if: steps.version.outputs.release == 'true' && steps.version.outputs.mac_mode == 'adhoc'
         env:
@@ -231,7 +253,8 @@ jobs:
     needs: [check, build]
     if: >-
       always() && !cancelled() && needs.build.result == 'success' &&
-      needs.check.outputs.release == 'true' && needs.check.outputs.mac_mode == 'developer-id' &&
+      (needs.check.outputs.release == 'true' || inputs.action == 'notarize') &&
+      needs.check.outputs.mac_mode == 'developer-id' &&
       github.repository == 'avinashjoshi/omacus' && github.ref == 'refs/heads/main'
     runs-on: macos-latest
     timeout-minutes: 60
@@ -248,13 +271,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.check.outputs.sha }}
+          ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
+          # Approval history is per run, not per attempt.
+          test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git rev-parse HEAD)" = "$SHA"
+          approval="mac-direct $SHA"
+          if [[ "$ACTION" == notarize ]]; then
+            approval="mac-notarize $SHA"
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
-            jq -e --arg sha "$SHA" --arg owner "$GITHUB_REPOSITORY_OWNER" '
+            jq -e --arg approval "$approval" --arg owner "$GITHUB_REPOSITORY_OWNER" '
               any(.[]; .user.login == $owner and .state == "approved" and
-                .comment == ("mac-direct " + $sha) and any(.environments[]; .name == "mac-direct"))' >/dev/null
+                .comment == $approval and any(.environments[]; .name == "mac-direct"))' >/dev/null
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: images
@@ -314,7 +344,7 @@ jobs:
       actions: read
     if: >-
       always() && !cancelled() && needs.check.result == 'success' &&
-      needs.check.outputs.release == 'true' &&
+      inputs.action != 'notarize' && needs.check.outputs.release == 'true' &&
       (needs.check.outputs.mac_mode == 'adhoc' ||
        (needs.check.outputs.mac_mode == 'developer-id' && needs.sign-mac.result == 'success')) &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.check.outputs.artifact_run))
