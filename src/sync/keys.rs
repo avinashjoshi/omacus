@@ -95,7 +95,7 @@ pub fn load(dir: &Path) -> Result<Option<Vec<u8>>, String> {
         let _ = fs::remove_file(&file);
         return Ok(None);
     }
-    Ok(Some(open_sealed(&bytes)?))
+    Ok(Some(open_sealed(dir, &bytes)?))
 }
 
 pub fn remove(dir: &Path) -> Result<(), String> {
@@ -241,6 +241,8 @@ pub fn save(dir: &Path, plain: &[u8]) -> Result<(), String> {
     }
     // Reuse the wrap key the keyring already holds, so a save only replaces
     // device.bin, and that file is renamed into place.
+    fs::create_dir_all(dir.join("sync")).map_err(|e| e.to_string())?;
+    let folder = lock_folder(dir)?;
     let fresh = !path(dir).try_exists().map_err(|e| e.to_string())? && secret_slot_empty()?;
     let existing = if fresh {
         None
@@ -248,7 +250,7 @@ pub fn save(dir: &Path, plain: &[u8]) -> Result<(), String> {
         let stored = secret_lookup()?;
         let legacy = !stored.is_empty() && !stored.starts_with(WRAP_PREFIX.as_bytes());
         let key = wrap_key(stored);
-        if key.is_none() && !(legacy && stored_in_keyring_whole(dir)) {
+        if stored_in_keyring_whole(dir) != legacy || (!legacy && key.is_none()) {
             return Err("That copy could not be read.".into());
         }
         key
@@ -261,14 +263,90 @@ pub fn save(dir: &Path, plain: &[u8]) -> Result<(), String> {
         }
     };
     let sealed = omacus_engine::lock::seal_with_device_wrap(&key, plain).map_err(pass_error)?;
-    let mut out = MARK.to_vec();
-    out.extend_from_slice(b"wrapped\n");
-    out.extend_from_slice(&sealed);
-    let tmp = stage_private(dir, &out)?;
+    if create && !fresh {
+        let mut slot = zeroize::Zeroizing::new(pending_prefix(dir, &sealed)?);
+        slot.push_str(&wrap_text(&key));
+        write_private(dir, &[MARK, TRANSITION, &sealed].concat())?;
+        folder.sync_all().map_err(|e| e.to_string())?;
+        secret_put(&slot)?;
+        if zeroize::Zeroizing::new(secret_lookup()?).as_slice() != slot.as_bytes() {
+            return Err("The keyring did not keep the key.".into());
+        }
+        return finish_conversion(dir, &folder, &sealed, &key);
+    }
+    let tmp = stage_private(dir, &[MARK, b"wrapped\n", &sealed].concat())?;
     if create {
         secret_put(&wrap_text(&key))?;
     }
     fs::rename(tmp, path(dir)).map_err(|e| e.to_string())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const TRANSITION: &[u8] = b"secret\nconverting\n";
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const PENDING: &str = "omacus-wrap:pending:";
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn lock_folder(dir: &Path) -> Result<fs::File, String> {
+    let folder = fs::File::open(dir.join("sync")).map_err(|e| e.to_string())?;
+    folder.try_lock().map_err(|e| e.to_string())?;
+    Ok(folder)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn pending_prefix(dir: &Path, sealed: &[u8]) -> Result<String, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    let folder = dir.join("sync").canonicalize().map_err(|e| e.to_string())?;
+    let id = Sha256::new()
+        .chain_update(folder.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(sealed)
+        .finalize();
+    Ok(format!("{PENDING}{}:", STANDARD.encode(id)))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn finish_conversion(
+    dir: &Path,
+    folder: &fs::File,
+    sealed: &[u8],
+    key: &[u8; 32],
+) -> Result<(), String> {
+    write_private(dir, &[MARK, b"wrapped\n", sealed].concat())?;
+    folder.sync_all().map_err(|e| e.to_string())?;
+    secret_put(&wrap_text(key))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn recover_conversion(dir: &Path, bytes: &[u8], stored: Vec<u8>) -> Result<Vec<u8>, String> {
+    let unreadable = "That copy could not be read.";
+    let stored = zeroize::Zeroizing::new(stored);
+    let folder = lock_folder(dir)?;
+    let rest = bytes.strip_prefix(MARK).ok_or(unreadable)?;
+    let sealed = rest
+        .strip_prefix(TRANSITION)
+        .or_else(|| rest.strip_prefix(b"wrapped\n"))
+        .ok_or(unreadable)?;
+    let prefix = pending_prefix(dir, sealed)?;
+    let text = stored.strip_prefix(prefix.as_bytes()).ok_or(unreadable)?;
+    let key = wrap_key(text.to_vec()).ok_or(unreadable)?;
+    let mut plain = zeroize::Zeroizing::new(
+        omacus_engine::lock::open_with_device_wrap(&key, sealed).map_err(|_| unreadable)?,
+    );
+    if fs::read(path(dir)).map_err(|e| e.to_string())? != bytes
+        || zeroize::Zeroizing::new(secret_lookup()?) != stored
+    {
+        return Err(unreadable.into());
+    }
+    if rest.starts_with(TRANSITION) {
+        finish_conversion(dir, &folder, sealed, &key)?;
+    } else {
+        folder.sync_all().map_err(|e| e.to_string())?;
+        secret_put(&wrap_text(&key))?;
+    }
+    Ok(std::mem::take(&mut *plain))
 }
 
 #[cfg(test)]
@@ -285,7 +363,7 @@ fn unwrap_test(blob: &[u8]) -> Vec<u8> {
     wrap_test(blob)
 }
 
-fn open_sealed(bytes: &[u8]) -> Result<Vec<u8>, String> {
+fn open_sealed(_dir: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let rest = bytes
         .strip_prefix(MARK)
         .ok_or_else(|| "That copy could not be read.".to_string())?;
@@ -327,21 +405,21 @@ fn open_sealed(bytes: &[u8]) -> Result<Vec<u8>, String> {
                 Err("That copy could not be read.".into())
             }
         }
-        b"secret" => {
+        b"secret" | b"wrapped" => {
             #[cfg(all(unix, not(target_os = "macos")))]
             {
-                secret_bytes(secret_lookup()?)
-            }
-            #[cfg(not(all(unix, not(target_os = "macos"))))]
-            {
-                Err("That copy could not be read.".into())
-            }
-        }
-        b"wrapped" => {
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                let key = wrap_key(secret_lookup()?)
-                    .ok_or_else(|| "That copy could not be read.".to_string())?;
+                let stored = secret_lookup()?;
+                if stored.starts_with(PENDING.as_bytes()) {
+                    return recover_conversion(_dir, bytes, stored);
+                }
+                if kind == b"secret" && !stored.starts_with(WRAP_PREFIX.as_bytes()) {
+                    return secret_bytes(stored);
+                }
+                let key =
+                    wrap_key(stored).ok_or_else(|| "That copy could not be read.".to_string())?;
+                if kind != b"wrapped" {
+                    return Err("That copy could not be read.".into());
+                }
                 omacus_engine::lock::open_with_device_wrap(&key, payload)
                     .map_err(|_| "That copy could not be read.".to_string())
             }
@@ -1323,7 +1401,6 @@ const SECRET_TOOL_LIMIT: usize = 8192;
 #[cfg(all(unix, not(target_os = "macos")))]
 const WRAP_PREFIX: &str = "omacus-wrap:";
 
-#[cfg_attr(test, allow(dead_code))]
 #[cfg(all(unix, not(target_os = "macos")))]
 fn wrap_text(key: &[u8; 32]) -> zeroize::Zeroizing<String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -1347,7 +1424,6 @@ fn wrap_key(mut stored: Vec<u8>) -> Option<zeroize::Zeroizing<[u8; 32]>> {
     key
 }
 
-#[cfg_attr(test, allow(dead_code))]
 #[cfg(all(unix, not(target_os = "macos")))]
 fn secret_put(text: &str) -> Result<(), String> {
     use std::io::Write;
