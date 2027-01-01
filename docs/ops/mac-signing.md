@@ -110,5 +110,6 @@ processing. Check the submission history and existing tags before any retry;
 don't switch to ad-hoc as a retry. Replacing credentials requires updating
 the environment, not changing the updater key. Verify actual browser downloads
 on clean Macs of both architectures with quarantine intact, including a fresh
-launch and upgrade. CI's disposable self-signed fixture tests key access and
-repacking, not Developer ID trust, timestamping or Apple acceptance.
+launch and upgrade. CI tests disposable keychain setup and ad-hoc signature
+replacement separately. It cannot establish Developer ID key access, trust,
+timestamping or Apple acceptance.

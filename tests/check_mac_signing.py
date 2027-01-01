@@ -197,9 +197,7 @@ class DirectMac(unittest.TestCase):
                 run.assert_any_call("xcrun", "stapler", "validate", args[-1])
 
     @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
-    def test_disposable_signature(self):
-        version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
-        chip = platform.machine()
+    def test_disposable_keychain(self):
         with TemporaryDirectory() as temp:
             directory = Path(temp)
             pem = subprocess.run(
@@ -213,31 +211,39 @@ class DirectMac(unittest.TestCase):
                 paths = mac.run("security", "list-keychains", "-d", "user")
                 self.assertTrue(any(Path(p).resolve() == chain.resolve() for p in re.findall(r'"([^"]+)"', paths)))
                 self.assertTrue(mac.G2_SHA256 in mac.run("security", "find-certificate", "-a", "-Z", chain))
-                fingerprint = re.search(r'([A-F0-9]{40}) "Disposable"',
-                                        mac.run("security", "find-identity", chain))[1]
-                signer = ["--keychain", chain, "--sign", fingerprint, "--timestamp=none"]
-                def sign(app):
-                    mac.run("codesign", "--force", "--options", "runtime", *signer, app)
-                    mac.run("codesign", "--verify", "--strict", app)
+                self.assertTrue('"Disposable"' in mac.run("security", "find-identity", "-p", "codesigning", chain))
+            self.assertFalse(chain.exists())
 
-                source = Path("omacus-macos-debug.dmg")
-                small = directory / "small.dmg"
-                mac.image("convert", source, "-format", "UDRW", "-o", small)
-                with mac.mounted(small, directory / "mnt", "-readwrite") as app:
-                    fits = shutil.disk_usage(app).free >= (app / "Contents/MacOS/omacus").stat().st_size
-                    print(f"Original volume has room for another executable: {fits}")
-                    try:
-                        sign(app)
-                    except RuntimeError as error:
-                        print(f"Original volume: {error}")
-                    else:
-                        print("Original volume: signed")
-                output = directory / "repacked.dmg"
-                mac.repack(source, output, directory, chip, version, sign)
-                mac.run("codesign", *signer, output)
-                mac.run("codesign", "--verify", "--strict", output)
-                with mac.mounted(output, directory / "mnt", "-readonly") as app:
-                    mac.run("codesign", "--verify", "--deep", "--strict", app)
+    @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
+    def test_replace_signature(self):
+        version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+        chip = platform.machine()
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            signer = ["--sign", "-", "--timestamp=none"]
+
+            def sign(app):
+                mac.run("codesign", "--force", "--options", "runtime", *signer, app)
+                mac.run("codesign", "--verify", "--strict", app)
+
+            source = Path("omacus-macos-debug.dmg")
+            small = directory / "small.dmg"
+            mac.image("convert", source, "-format", "UDRW", "-o", small)
+            with mac.mounted(small, directory / "mnt", "-readwrite") as app:
+                fits = shutil.disk_usage(app).free >= (app / "Contents/MacOS/omacus").stat().st_size
+                print(f"Original volume has room for another executable: {fits}")
+                try:
+                    sign(app)
+                except RuntimeError as error:
+                    print(f"Original volume: {error}")
+                else:
+                    print("Original volume: signed")
+            output = directory / "repacked.dmg"
+            mac.repack(source, output, directory, chip, version, sign)
+            mac.run("codesign", *signer, output)
+            mac.run("codesign", "--verify", "--strict", output)
+            with mac.mounted(output, directory / "mnt", "-readonly") as app:
+                mac.run("codesign", "--verify", "--deep", "--strict", app)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires hosted Mac debug image")
     def test_unsigned_roundtrip(self):
