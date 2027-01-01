@@ -91,7 +91,18 @@ final class SyncTests: XCTestCase {
             let code: String
             let port: UInt16
         }
-        let invite = try JSONDecoder().decode(Invitation.self, from: desktop("start"))
+        func invitation() async throws -> Invitation {
+            let deadline = ContinuousClock.now + .seconds(30)
+            repeat {
+                let (status, data) = try control.send(method: "GET", path: "/v1/start",
+                                                      headers: [], body: Data())
+                if status == 200 { return try JSONDecoder().decode(Invitation.self, from: data) }
+                guard status == 202 else { throw SyncFailure.http }
+                try await Task.sleep(for: .milliseconds(250))
+            } while ContinuousClock.now < deadline
+            throw SyncFailure.offline
+        }
+        let invite = try await invitation()
         let localURL = root.appendingPathComponent("Notebook.plist")
         let local = Library(url: localURL)
         var book = try await local.open()
