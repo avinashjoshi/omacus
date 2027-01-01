@@ -74,9 +74,19 @@ if [ "${OMACUS_E2E_SECRET_SLEEP:-}" = "1" ]; then
 fi
 if [ "$1" = "store" ]; then
   if [ "${OMACUS_E2E_COLLECTION:-}" = "healthy" ]; then
+    case "$OMACUS_E2E_INTERRUPT" in
+      before) exit 1 ;;
+      finalize) grep -q '^omacus-wrap:pending:' "$OMACUS_E2E_SLOT" && exit 1 ;;
+    esac
     # Like the real secret-tool: it reads at most 8192 bytes and keeps them.
     head -c 8192 > "$OMACUS_E2E_SLOT"
     cat >/dev/null
+    case "$OMACUS_E2E_INTERRUPT" in
+      kill) kill -KILL "$PPID" ;;
+      block)
+        rm -f "$OMACUS_E2E_DIR/sync/device.bin.tmp"
+        mkdir "$OMACUS_E2E_DIR/sync/device.bin.tmp" || exit 1 ;;
+    esac
     exit 0
   fi
   cat >/dev/null
@@ -255,6 +265,89 @@ fn legacy_keyring_records_require_a_successful_lookup_before_conversion() {
             .unwrap()
             .starts_with(b"OMACUS-LOCAL/1\nwrapped\n")
     );
+    assert_eq!(run(&read), "reopened");
+}
+
+#[test]
+fn interrupted_conversion_recovers_only_the_committed_profile_checkpoint() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = root("interrupted");
+    let file = dir.join("data/sync/device.bin");
+    let tmp = file.with_extension("bin.tmp");
+    let slot = dir.join("slot");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, b"OMACUS-LOCAL/1\nsecret\n").unwrap();
+    fs::write(&slot, b"omacus-base64:AAAAiG9tYWN1cy1lMmX/").unwrap();
+    let run = |extra: &[(&str, &str)]| text(&run_with(&dir, "healthy", false, extra).0.stdout);
+    let read = ("OMACUS_E2E_KEYRING_READ", "1");
+    let large = ("OMACUS_E2E_LARGE", "1");
+    let fault = "OMACUS_E2E_INTERRUPT";
+    assert_eq!(run(&[large, (fault, "before")]), "fallback");
+    assert_eq!(run(&[read]), "reopened");
+    let abandoned = fs::read(&file).unwrap();
+    let killed = run_with(&dir, "healthy", false, &[large, (fault, "kill")]).0;
+    assert_eq!(killed.status.signal(), Some(9));
+    let committed = fs::read(&file).unwrap();
+    let pending = fs::read(&slot).unwrap();
+    assert!(committed.starts_with(b"OMACUS-LOCAL/1\nsecret\nconverting\n"));
+    assert!(pending.starts_with(b"omacus-wrap:pending:"));
+    assert_eq!(run(&[]), "fallback");
+    let mut wrong_key = pending.clone();
+    let index = wrong_key.iter().rposition(|&b| b == b':').unwrap() + 1;
+    wrong_key[index] = if wrong_key[index] == b'A' { b'B' } else { b'A' };
+    fs::write(&slot, &wrong_key).unwrap();
+    assert_eq!(run(&[read, large]), "unreadable");
+    assert_eq!(fs::read(&file).unwrap(), committed);
+    fs::write(&slot, &pending).unwrap();
+    let other = root("wrong-profile");
+    fs::create_dir_all(other.join("data/sync")).unwrap();
+    fs::write(other.join("data/sync/device.bin"), &committed).unwrap();
+    fs::write(other.join("slot"), &pending).unwrap();
+    assert_eq!(
+        text(&run_with(&other, "healthy", false, &[read, large]).0.stdout),
+        "unreadable"
+    );
+    fs::write(&tmp, &committed).unwrap();
+    fs::write(&file, &abandoned).unwrap();
+    assert_eq!(run(&[read, large]), "unreadable");
+    assert_eq!(fs::read(&file).unwrap(), abandoned);
+    fs::write(&file, &committed).unwrap();
+    fs::write(&tmp, &abandoned).unwrap();
+    assert_eq!(run(&[read, large, (fault, "finalize")]), "unreadable");
+    assert!(fs::read(&slot).unwrap() == pending);
+    assert!(
+        fs::read(&file)
+            .unwrap()
+            .starts_with(b"OMACUS-LOCAL/1\nwrapped\n")
+    );
+    assert_eq!(run(&[read, large]), "reopened");
+    let final_key = fs::read(&slot).unwrap();
+    assert!(!final_key.starts_with(b"omacus-wrap:pending:"));
+    assert_eq!(run(&[]), "stored");
+    let current = fs::read(&file).unwrap();
+    fs::write(&file, committed).unwrap();
+    assert_eq!(run(&[read, large]), "unreadable");
+    assert!(fs::read(&slot).unwrap() == final_key);
+    fs::write(&file, current).unwrap();
+    assert_eq!(run(&[read]), "reopened");
+}
+
+#[test]
+fn conversion_retries_when_the_final_file_cannot_be_written() {
+    let dir = root("blocked-conversion");
+    let file = dir.join("data/sync/device.bin");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, b"OMACUS-LOCAL/1\nsecret\n").unwrap();
+    fs::write(dir.join("slot"), b"omacus-base64:AAAAiG9tYWN1cy1lMmX/").unwrap();
+    let run = |extra: &[(&str, &str)]| text(&run_with(&dir, "healthy", false, extra).0.stdout);
+    let large = ("OMACUS_E2E_LARGE", "1");
+    let read = [large, ("OMACUS_E2E_KEYRING_READ", "1")];
+    assert_eq!(run(&[large, ("OMACUS_E2E_INTERRUPT", "block")]), "fallback");
+    let committed = fs::read(&file).unwrap();
+    assert_eq!(run(&read), "unreadable");
+    assert_eq!(fs::read(&file).unwrap(), committed);
+    fs::remove_dir(file.with_extension("bin.tmp")).unwrap();
+    assert_eq!(run(&read), "reopened");
     assert_eq!(run(&read), "reopened");
 }
 

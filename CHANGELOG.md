@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Finish a Sync key update on Linux**
+
+If Omacus stops while moving your Sync key out of an older keyring format, reopen it with this version to finish the update.
+
 **Keep your Sync key on Linux**
 
 If Omacus can’t read your keyring while saving, it leaves your key alone. You can try again when the keyring is available.
