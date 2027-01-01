@@ -248,6 +248,7 @@ jobs:
     with:
       ref: ${{ needs.check.outputs.sha }}
       prepare_web_release: ${{ needs.check.outputs.release == 'true' }}
+      notarize_only: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'notarize' }}
 
   sign-mac:
     needs: [check, build]

@@ -54,6 +54,30 @@ if "cargo install cargo-bundle" in macos:
 if "pattern: release-*" not in publish:
     errors.append("publish must download only desktop artifacts into the signed manifest")
 ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+if "notarize_only: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'notarize' }}" not in job("build", "sign-mac"):
+    errors.append("only a notarize dispatch may narrow the release build")
+if "notarize_only: ${{ inputs.notarize_only }}" not in build_job("ci"):
+    errors.append("pass the notarization scope to CI")
+for workflow in (build, ci):
+    if not re.search(r"notarize_only:\n(?: +description:.*\n)? +type: boolean\n +default: false", workflow):
+        errors.append("reusable workflows must default to all platforms")
+for name in ("linux", "windows"):
+    if "if: ${{ !inputs.notarize_only }}" not in build_job(name):
+        errors.append(f"skip {name} packaging for notarization")
+ubuntu = ci.split("\n  test:\n")[1].split("\n  windows:\n")[0]
+mac_tests = ci.split("\n  macos:\n")[1].split("\n  wasm:\n")[0]
+if "notarize_only" in macos + mac_tests or "*full" in mac_tests:
+    errors.append("notarization must keep both Mac builds and native tests")
+for step in ("macOS packaging checks", "Audit dependencies", "Release notes", "Installer download check"):
+    if "if:" in ubuntu.split(f"name: {step}\n")[1].split("\n      - ")[0]:
+        errors.append(f"notarization must keep {step}")
+if "name: Linux build dependencies\n        if: &full ${{ !inputs.notarize_only }}" not in ubuntu:
+    errors.append("skip Linux build dependencies for notarization")
+for step in ("run: &workspace", "run: &clippy", "name: Offline notebook C API", "name: Accuracy"):
+    if "if: *full" not in ubuntu.split(step)[1].split("\n      - ")[0]:
+        errors.append(f"skip Linux {step} for notarization")
+if "  wasm:\n    if: *full" not in ci or "!cancelled() && !inputs.notarize_only" not in ci:
+    errors.append("skip wasm and Windows tests for notarization")
 if "prepare_web_release: ${{ inputs.prepare_web_release }}" not in build_job("ci"):
     errors.append("release CI must prepare the web app during the wasm job")
 if "name: web-app" not in ci[ci.index("  wasm:"):]:

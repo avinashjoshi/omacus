@@ -9,6 +9,9 @@ on:
       prepare_web_release:
         type: boolean
         default: true
+      notarize_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,9 +22,11 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
       prepare_web_release: ${{ inputs.prepare_web_release }}
+      notarize_only: ${{ inputs.notarize_only }}
 
   # Build while CI runs. Only publish may expose the resulting packages.
   linux:
+    if: ${{ !inputs.notarize_only }}
     runs-on: ubuntu-22.04 # older glibc, so the binary runs on more distros
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -53,6 +58,7 @@ jobs:
             install.sh
 
   windows:
+    if: ${{ !inputs.notarize_only }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
