@@ -5522,6 +5522,96 @@ mod list_note_tests {
 }
 
 #[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_checkpoint_keeps_the_readable_library_and_local_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = "http://127.0.0.1:9";
+        let password = "synthetic notebook passphrase";
+        let mut session = Session::blank(dir.path().into(), origin);
+        let mut desk = Desk::start_new().unwrap();
+        let words = desk.words().unwrap();
+        let picks: Vec<_> = desk::CONFIRM_AT
+            .into_iter()
+            .map(|n| (n, words[n as usize - 1]))
+            .collect();
+        desk.confirm_saved(&picks).unwrap();
+        session.pages.push(("harbor".into(), "Harbor\n12".into()));
+        session.sync_membership_lines();
+        let plan = desk
+            .seal_library(&session.packed_bytes().unwrap(), &[])
+            .unwrap();
+        let record = desk.library_record().unwrap();
+        let objects: Vec<_> = plan
+            .objects
+            .into_iter()
+            .map(|object| Incoming {
+                id: object.id,
+                revision: 1,
+                body: object.body,
+            })
+            .collect();
+        assert!(!objects.is_empty());
+        let device = desk.export_local().unwrap();
+        session.desk = Some(desk);
+        session.slots = plan.slots;
+        let slots = slots_value(&session.slots);
+        session.pass_lock = Some(keys::new_pass_lock(password).unwrap());
+        session.save_secret().unwrap();
+        session.pages[0].1.push_str("\n7");
+        session.write_pages().unwrap();
+
+        let file = keys::path(dir.path());
+        let original = fs::read(&file).unwrap();
+        let tmp = file.with_file_name("device.bin.tmp");
+        let reopen = || {
+            assert!(fs::read(&file).unwrap() == original);
+            let mut loaded = Session::open(dir.path().into(), origin);
+            assert!(loaded.pass_locked);
+            loaded.pass_buf.push_str(password);
+            loaded.submit_pass().unwrap();
+            assert_eq!(loaded.pages[0].1, "Harbor\n12\n7");
+            assert!(slots_value(&loaded.slots) == slots);
+            let desk = loaded.desk.as_mut().unwrap();
+            assert!(desk.export_local().unwrap() == device);
+            let opened = desk
+                .open_library(&record, &objects, &loaded.slots, &[])
+                .unwrap();
+            let pages = PageSet::from_bytes(&opened.packed).unwrap().pages;
+            assert_eq!(pages, [("harbor".into(), "Harbor\n12".into())]);
+            loaded
+        };
+
+        let next = Desk::start_join().unwrap().public_device();
+        session.desk.as_mut().unwrap().approve_new(&next).unwrap();
+        fs::create_dir(&tmp).unwrap();
+        assert!(session.save_secret().is_err());
+        drop(session);
+        fs::remove_dir(&tmp).unwrap();
+
+        let mut staged = reopen();
+        staged.desk.as_mut().unwrap().approve_new(&next).unwrap();
+        staged.dir = dir.path().join("staging");
+        staged.save_secret().unwrap();
+        fs::copy(keys::path(&staged.dir), &tmp).unwrap();
+        drop(staged);
+
+        let mut retry = reopen();
+        retry.desk.as_mut().unwrap().approve_new(&next).unwrap();
+        let updated = retry.desk.as_ref().unwrap().export_local().unwrap();
+        assert!(updated != device);
+        retry.save_secret().unwrap();
+        drop(retry);
+        assert!(!tmp.exists());
+        let (plain, _) = keys::open_pass(dir.path(), password).unwrap();
+        let (saved, _) = split_blob(&plain).unwrap();
+        assert!(saved == updated);
+    }
+}
+
+#[cfg(test)]
 mod tomb_tests {
     use super::*;
 
