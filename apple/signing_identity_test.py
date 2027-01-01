@@ -4,8 +4,8 @@ from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
-import secrets
 import plistlib
+import secrets
 import shlex
 import subprocess
 import sys
@@ -65,11 +65,19 @@ class SigningIdentity(unittest.TestCase):
         with ExitStack() as stack:
             chain = tf.signing_keychain(stack, self.directory, self.data, "example")
             self.assertIn(self.fingerprint, run("security", "find-identity", "-p", "codesigning"))
-            run("codesign", "--force", "--timestamp=none", "--sign", self.fingerprint.decode(),
-                "--entitlements", entitlements, path)
-            tf.verify_signature(self.directory, path, team, bundle, self.fingerprint.decode())
+            run("codesign", "--force", "--timestamp=none", "--sign", "-", "--entitlements", entitlements, path)
+            run("codesign", "--verify", "--strict", path)
+            tf.check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
         self.assertFalse(chain.exists())
         self.assertTrue(before == shlex.split(run(*search).decode()))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires a signed macOS system tool")
+    def test_leaf_extraction(self):
+        fingerprint = tf.signing_fingerprint(self.directory, Path("/usr/bin/codesign"), "fixture")
+        certificate = (self.directory / "fixture.cert0").read_bytes()
+        expected = run(signing.openssl(), "x509", "-inform", "DER", "-noout", "-sha1", "-fingerprint",
+                       data=certificate)
+        self.assertEqual(fingerprint, expected.decode().strip().split("=")[1].replace(":", ""))
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS Keychain")
     def test_import(self):

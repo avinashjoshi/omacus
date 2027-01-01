@@ -105,6 +105,7 @@ and both targets’ resolved settings with synthetic IDs, and checks both
 export plists without invoking export. Neither command signs
 or uploads. The [unsigned private archive check](README.md#private-testflight-rust-build) verifies
 the real iPhoneOS products separately; it does not prove Apple acceptance.
-On a disposable Mac, `python3 apple/signing_identity_test.py` signs a tiny
-local executable with a generated self-signed identity and checks the
-signature, leaf certificate and entitlements without changing trust settings.
+On a disposable Mac, `python3 apple/signing_identity_test.py` checks keychain
+lookup with a generated identity, an ad hoc executable’s signature and
+entitlements, and leaf extraction from a signed system tool. The test never
+trusts the generated certificate.

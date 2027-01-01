@@ -212,13 +212,17 @@ def import_identity(stack, directory, p12, password):
     return fingerprint
 
 
+def signing_fingerprint(directory, path, bundle):
+    prefix = str(directory / bundle) + ".cert"
+    run("codesign", "-d", f"--extract-certificates={prefix}", path)
+    return hashlib.sha1(Path(prefix + "0").read_bytes()).hexdigest().upper()
+
+
 def verify_signature(directory, path, team, bundle, fingerprint):
     print("Checking signature integrity.", flush=True)
     run("codesign", "--verify", "--strict", path)
     print("Checking signing certificate.", flush=True)
-    prefix = str(directory / bundle) + ".cert"
-    run("codesign", "-d", f"--extract-certificates={prefix}", path)
-    require(hashlib.sha1(Path(prefix + "0").read_bytes()).hexdigest().upper() == fingerprint)
+    require(signing_fingerprint(directory, path, bundle) == fingerprint)
     print("Checking signed entitlements.", flush=True)
     check_entitlements(plistlib.loads(run("codesign", "-d", "--entitlements", "-", path)), team, bundle)
 
