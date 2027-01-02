@@ -183,9 +183,12 @@ final class TypingTests: XCTestCase {
         settings.activate()
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
         XCTAssertTrue(back.waitForExistence(timeout: 15))
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 15))
         XCTAssertFalse(done.exists)
         back.tap()
+        XCTAssertEqual(editor.value as? String, "17 + 250")
         editor.typeText("1")
         XCTAssertEqual(editor.value as? String, "17 + 2501")
     }
