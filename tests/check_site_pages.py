@@ -199,15 +199,19 @@ class SitePages(unittest.TestCase):
         self.assertIn("https://omacus.com/privacy/#ios", (ROOT / "apple/Omacus/NotebookView.swift").read_text())
 
     def test_the_mac_download_says_how_to_open_it(self):
-        note = "On macOS 15 or later, open it once, then"
-        older = "On an older Mac, right-click the app and choose Open."
+        note = "signed and notarized starting with Omacus 1.0.25"
+        older = "The Open Anyway instructions were for earlier versions."
         download = (SITE / "download" / "index.html").read_text()
         docs = (SITE / "docs" / "index.html").read_text()
-        self.assertIn(note, download)
-        self.assertIn(older, download)
-        self.assertIn("Privacy &amp; Security → Open Anyway", download)
-        self.assertEqual(docs.count(note), 3)
-        self.assertEqual(docs.count(older), 3)
+        markdown = (SITE / "llms-full.txt").read_text()
+        for text in (download, docs, markdown, (SITE.parent / "README.md").read_text()):
+            self.assertIn("drag Omacus to Applications, then open Omacus from Applications", text)
+            self.assertIn(note, text)
+            self.assertNotIn("Open Anyway", text.replace(older, ""))
+            self.assertNotIn("right-click the app and choose Open", text)
+        self.assertNotIn("Open Anyway", download)
+        self.assertEqual(docs.count(older), 2)
+        self.assertIn(older, markdown)
 
     def test_the_home_faq_names_what_you_do_not_make(self):
         text = (SITE / "index.html").read_text()

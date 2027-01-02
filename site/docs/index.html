@@ -103,7 +103,7 @@
      "name": "macOS says it can't verify the app.",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "First, check that you downloaded Omacus from the official release. On macOS 15 or later, open it once, then System Settings → Privacy & Security → Open Anyway. On an older Mac, right-click the app and choose Open."
+      "text": "Mac downloads are signed and notarized starting with Omacus 1.0.25. The Open Anyway instructions were for earlier versions. Download the latest version from omacus.com. If macOS still can't verify it, don't open it."
      }
     },
     {
@@ -210,9 +210,9 @@
     <h3 id="mac">macOS</h3>
     <pre>curl -fsSL https://omacus.com/install | bash</pre>
     <p>Installs <code>Omacus.app</code> into <code>/Applications</code> (or <code>~/Applications</code>) and links the command-line tool at <code>~/.local/bin/omacus</code>.</p>
-    <p>Or with Homebrew, which also opens without a prompt:</p>
+    <p>Or with Homebrew:</p>
     <pre>brew install --cask avinashjoshi/tap/omacus</pre>
-    <p>You can also <a href="/download/#mac">download the .dmg</a> for your Mac's chip and drag Omacus to Applications. If macOS can’t verify the app, check the source before opening it. On macOS 15 or later, open it once, then <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. On an older Mac, right-click the app and choose Open.</p>
+    <p>You can also <a href="/download/#mac">download the .dmg</a> for your Mac's chip. Open it, drag Omacus to Applications, then open Omacus from Applications. Mac downloads are signed and notarized starting with Omacus 1.0.25.</p>
 
     <h3 id="windows">Windows</h3>
     <pre>irm https://omacus.com/install.ps1 | iex</pre>
@@ -636,7 +636,7 @@ o.window("^omacus$", { float = true, size = { 980, 600 }, center = true })</pre>
     <h3>Does it need the internet?</h3>
     <p>Calculations work offline, including currency math with cached rates. Open the web app online first so it can cache its files. Fresh exchange rates, <a href="#updating">desktop update checks</a> and optional sync need a connection.</p>
     <h3>macOS says it can't verify the app.</h3>
-    <p>First, check that you downloaded Omacus from the official release. On macOS 15 or later, open it once, then <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. On an older Mac, right-click the app and choose Open.</p>
+    <p>Mac downloads are signed and notarized starting with Omacus 1.0.25. The Open Anyway instructions were for earlier versions. <a href="/download/#mac">Download the latest version</a> from omacus.com. If macOS still can't verify it, don't open it.</p>
     <h3>Windows SmartScreen warns about an unknown publisher.</h3>
     <p>Choose <strong>More info → Run anyway</strong>. The warning appears because the executable isn't code-signed yet.</p>
     <h3>Who can see a page I share?</h3>
