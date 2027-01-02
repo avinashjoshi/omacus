@@ -1,18 +1,46 @@
 # Changelog
 
-## Unreleased
+## 1.0.25
 
-**Finish a Sync key update on Linux**
+**Keep answers close to the math**
 
-If Omacus stops while moving your Sync key out of an older keyring format, reopen it with this version to finish the update.
+On desktop and the web, answers sit closer to the calculations they belong to. On a phone, the notebook fits the space above the keyboard.
+
+**Find your way around Settings**
+
+On wider screens, the list of sections stays in place as you scroll through your settings. On smaller screens, choose a section to give it the whole window.
+
+**Organize pages without losing your place**
+
+On desktop and the web, use the menu beside a page or folder to rename it or organize its contents without leaving the page you’re editing. Choose where answers appear on each page and sort individual folders A–Z on this device.
+
+**Review a page before you switch**
+
+Press Shift+Enter in Go to page to preview a result, then go back to your search. You can also check what you’re sharing or read a deleted page before restoring it.
+
+**Choose which edits to keep**
+
+When two edits overlap, compare them before saving your choice. Select Decide later to leave both versions available for review.
+
+**See what’s saved and what’s synced**
+
+Open Sync in Settings to set up a notebook or manage linked devices. On the web, you can tell when a page is saved in this browser even if it hasn’t reached your other devices.
+
+**Update from your notebook**
+
+When the update arrow appears, open it to see what’s new or choose Later. Omacus checks that your work is saved before restarting on desktop or reloading on the web.
 
 **Keep your Sync key on Linux**
 
-If Omacus can’t read your keyring while saving, it leaves your key alone. You can try again when the keyring is available.
+If Omacus can’t read your keyring while saving, it leaves your key alone. If this version stops while moving a key out of an older format, reopen Omacus to finish the move.
 
 **Keep your notebook open when the device history is full**
 
 If adding another device would make the history too large to reopen, Sync stops before changing your notebook. You can keep using it on your linked devices.
+
+**Signed downloads for Mac**
+
+Both the Apple silicon and Intel downloads are now signed with a Developer ID and notarized by Apple.
 
 ## 1.0.24
 

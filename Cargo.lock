@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "omacus"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "arboard",
  "base64",
@@ -3009,7 +3009,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-doc"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "automerge",
  "serde_json",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-engine"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "argon2",
  "base64",
@@ -3044,7 +3044,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-mobile"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "libc",
  "omacus-doc",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-relay"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-sync-web"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "base64",
  "hmac",
@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "omacus-web"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "omacus-doc",
  "omacus-engine",
