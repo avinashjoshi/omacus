@@ -515,7 +515,7 @@ def download_cards(indent):
 
   <article class="dl" id="mac">
     <header><svg aria-hidden="true"><use href="/img/sprite.svg#apple"/></svg><h2>macOS <small>Apple Silicon &amp; Intel</small></h2></header>
-    <p>Open the .dmg for your chip and drag Omacus to Applications. Or run this command to pick the right build automatically.</p>
+    <p>Open the .dmg for your chip, drag Omacus to Applications, then open Omacus from Applications. Or run this command to pick the right build automatically.</p>
     {INSTALL_CMD}
     <p class="or-ps">Or with Homebrew:</p>
     <div class="cmd"><span class="prompt">$</span><code>brew install --cask avinashjoshi/tap/omacus</code><button class="copy" data-copy="brew install --cask avinashjoshi/tap/omacus"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
@@ -523,7 +523,7 @@ def download_cards(indent):
       {btn(f"{DL}/omacus-macos-arm64.dmg", "download", "Apple Silicon .dmg", attrs=' data-arch="arm64"')}
       {btn(f"{DL}/omacus-macos-x86_64.dmg", "download", "Intel .dmg", attrs=' data-arch="x86_64"')}
     </div>
-    <p class="note">Apple menu → About This Mac shows the chip. If macOS can’t verify the app, check that you downloaded it from this release before proceeding. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
+    <p class="note">Apple menu → About This Mac shows the chip. Mac downloads are signed and notarized starting with Omacus 1.0.25.</p>
   </article>
 
   <article class="dl" id="windows">

@@ -207,14 +207,15 @@ Colors follow your Omarchy theme and switch with it.
 curl -fsSL https://omacus.com/install | bash
 ```
 
-Installs `Omacus.app` into Applications (Apple Silicon and Intel) and opens without a security
-prompt. Or with Homebrew:
+Installs `Omacus.app` into Applications (Apple Silicon and Intel). Or with Homebrew:
 
 ```sh
 brew install --cask avinashjoshi/tap/omacus
 ```
 
-Or download the .dmg for your chip ([omacus.com/download](https://omacus.com/download/#mac)) and drag Omacus to Applications. The app isn't notarized yet. On macOS 15 or later, open it once, then **System Settings → Privacy & Security → Open Anyway**. On an older Mac, right-click the app and choose Open.
+Or [download the .dmg](https://omacus.com/download/#mac) for your chip. Open it, drag Omacus to Applications, then open Omacus from Applications.
+
+Mac downloads are signed and notarized starting with Omacus 1.0.25. If macOS can't verify an older copy, download the latest version instead of changing your security settings.
 
 ### Windows
 

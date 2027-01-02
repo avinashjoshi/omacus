@@ -144,7 +144,7 @@
 
     <article class="dl" id="mac">
       <header><svg aria-hidden="true"><use href="/img/sprite.svg#apple"/></svg><h2>macOS <small>Apple Silicon &amp; Intel</small></h2></header>
-      <p>Open the .dmg for your chip and drag Omacus to Applications. Or run this command to pick the right build automatically.</p>
+      <p>Open the .dmg for your chip, drag Omacus to Applications, then open Omacus from Applications. Or run this command to pick the right build automatically.</p>
       <div class="cmd"><span class="prompt">$</span><code>curl -fsSL https://omacus.com/install | bash</code><button class="copy" data-copy="curl -fsSL https://omacus.com/install | bash"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
       <p class="or-ps">Or with Homebrew:</p>
       <div class="cmd"><span class="prompt">$</span><code>brew install --cask avinashjoshi/tap/omacus</code><button class="copy" data-copy="brew install --cask avinashjoshi/tap/omacus"><svg aria-hidden="true"><use href="/img/sprite.svg#copy"/></svg>Copy</button></div>
@@ -152,7 +152,7 @@
         <a class="btn" href="https://github.com/avinashjoshi/omacus/releases/latest/download/omacus-macos-arm64.dmg" data-arch="arm64"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>Apple Silicon .dmg</a>
         <a class="btn" href="https://github.com/avinashjoshi/omacus/releases/latest/download/omacus-macos-x86_64.dmg" data-arch="x86_64"><svg aria-hidden="true"><use href="/img/sprite.svg#download"/></svg>Intel .dmg</a>
       </div>
-      <p class="note">Apple menu → About This Mac shows the chip. If macOS can’t verify the app, check that you downloaded it from this release before proceeding. On macOS 15 or later, open it once, then <b>System Settings → Privacy &amp; Security → Open Anyway</b>. On an older Mac, right-click the app and choose Open.</p>
+      <p class="note">Apple menu → About This Mac shows the chip. Mac downloads are signed and notarized starting with Omacus 1.0.25.</p>
     </article>
 
     <article class="dl" id="windows">
